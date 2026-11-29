@@ -101,8 +101,9 @@ type dispatchOptions struct {
 	TierChoices map[string]map[string]dispatchTierModels `json:"tier_choices"`
 
 	RepoRoots []string `json:"repo_roots"`
-	// DispatcherEngines is the engines `dispatch --engines` reports,
-	// narrowed to the ones in dispatch's tier map and in its order.
+	// DispatcherEngines is every engine `dispatch --engines` reports (what
+	// validateDispatcher accepts): the tier map's engines first, in its
+	// order, then the rest in their own order.
 	DispatcherEngines      []string `json:"dispatcher_engines"`
 	DispatcherEnginesError string   `json:"dispatcher_engines_error,omitempty"`
 	// DispatchModelsError is why the models above are empty: dispatch's tier
@@ -399,11 +400,14 @@ func (s *Server) handleDispatchOptions(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.Warn("dispatch options: engine lookup failed", "error", err)
 		enginesErr = err.Error()
-	case modelsErr != nil:
-		engines = listed
 	default:
 		for _, e := range models.EngineOrder {
 			if slices.Contains(listed, e) {
+				engines = append(engines, e)
+			}
+		}
+		for _, e := range listed {
+			if !slices.Contains(engines, e) {
 				engines = append(engines, e)
 			}
 		}

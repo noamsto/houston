@@ -5,6 +5,8 @@ import {
   crewAgeLabel,
   defaultCrew,
   defaultModel,
+  engineForTier,
+  workerEngines,
   tierModels,
   findDispatchedRun,
   isValidIssue,
@@ -125,6 +127,48 @@ describe('tierModels / defaultModel with tier_choices', () => {
     expect(ok.model).toBe('opus')
     const other = resolveInitial(choiceOptions, { engine: 'claude', tier: 'trivial', model: 'opus' }, null)
     expect(other.model).toBe('haiku')
+  })
+})
+
+describe('engines per tier', () => {
+  const noClaudeStandard: DispatchOptions = {
+    ...options,
+    tier_choices: {
+      claude: {
+        trivial: { default: 'haiku', models: ['haiku'] },
+        deep: { default: 'opus', models: ['opus'] },
+      },
+      codex: {
+        standard: { models: ['gpt-5.6-terra'] },
+        deep: { models: ['gpt-5.6-sol'] },
+      },
+    },
+  }
+
+  it('lists only engines with models at the tier', () => {
+    expect(workerEngines(noClaudeStandard, 'standard')).toEqual(['codex'])
+    expect(workerEngines(noClaudeStandard, 'deep')).toEqual(['claude', 'codex'])
+    expect(workerEngines(noClaudeStandard)).toEqual(['claude', 'codex'])
+  })
+
+  it('keeps the engine when it has models, else switches to the first that does', () => {
+    expect(engineForTier(noClaudeStandard, 'claude', 'deep')).toBe('claude')
+    expect(engineForTier(noClaudeStandard, 'claude', 'standard')).toBe('codex')
+  })
+
+  it('resolves an engine that has models at the resolved tier', () => {
+    const r = resolveInitial(noClaudeStandard, {}, null)
+    expect(r).toMatchObject({ tier: 'standard', engine: 'codex', model: 'gpt-5.6-terra' })
+    const saved = resolveInitial(noClaudeStandard, { engine: 'claude', tier: 'standard' }, null)
+    expect(saved).toMatchObject({ engine: 'codex', model: 'gpt-5.6-terra' })
+  })
+
+  it('moves to a tier that has an engine when the preferred one has none', () => {
+    const o: DispatchOptions = {
+      ...noClaudeStandard,
+      tier_choices: { claude: { deep: { models: ['opus'] } } },
+    }
+    expect(resolveInitial(o, {}, null)).toMatchObject({ tier: 'deep', engine: 'claude', model: 'opus' })
   })
 })
 

@@ -18,6 +18,7 @@ import {
   defaultCrew,
   defaultModel,
   tierModels,
+  engineForTier,
   findDispatchedRun,
   isValidIssue,
   loadPrefs,
@@ -330,12 +331,15 @@ export function DispatchView({ runs }: { runs: Run[] }) {
 
   function chooseTier(t: string): void {
     setTier(t)
-    if (options) setModel(defaultModel(options, engine, t))
+    if (!options) return
+    const eng = engineForTier(options, engine, t)
+    setEngine(eng)
+    setModel(defaultModel(options, eng, t))
   }
 
   async function handleSubmit(e: FormEvent): Promise<void> {
     e.preventDefault()
-    if (busy || !title.trim() || !isValidIssue(issue)) return
+    if (busy || !title.trim() || !model || !isValidIssue(issue)) return
     const req: DispatchRequest = {
       repo,
       title: title.trim(),
@@ -387,15 +391,18 @@ export function DispatchView({ runs }: { runs: Run[] }) {
     workerImages.clear()
   }
 
+  const modelsBlocked = !!shown?.dispatch_models_error && workerEngines(shown).length === 0
   const issueValid = isValidIssue(issue)
   const imagesBlocked = workerImages.staged.length > 0 && !shown?.dispatch_attach
   const submitDisabledReason = !title.trim()
     ? 'Title is required.'
-    : !issueValid
-      ? 'Fix the issue id to dispatch.'
-      : imagesBlocked
-        ? "Remove the images — this host can't attach them."
-        : null
+    : !model
+      ? 'No model for this engine at this tier.'
+      : !issueValid
+        ? 'Fix the issue id to dispatch.'
+        : imagesBlocked
+          ? "Remove the images — this host can't attach them."
+          : null
 
   const worker = results.worker
   const outcome = worker?.outcome
@@ -485,14 +492,18 @@ export function DispatchView({ runs }: { runs: Run[] }) {
         </div>
       )}
 
-      {!loadingOptions && shown && mode === 'worker' && shown.dispatch_models_error && (
+      {!loadingOptions && shown && mode === 'worker' && modelsBlocked && (
         <div className="fleet-empty">
           {`Couldn't read this host's dispatch models: ${shown.dispatch_models_error}`}
           <div><button type="button" onClick={retryOptions}>Retry</button></div>
         </div>
       )}
 
-      {!loadingOptions && shown && mode === 'worker' && !shown.dispatch_models_error && (
+      {!loadingOptions && shown && mode === 'worker' && !modelsBlocked && shown.dispatch_models_error && (
+        <p className="dispatch-hint">{`Couldn't read this host's dispatch models: ${shown.dispatch_models_error}`}</p>
+      )}
+
+      {!loadingOptions && shown && mode === 'worker' && !modelsBlocked && (
         <form className="dispatch-form" onSubmit={(e) => { void handleSubmit(e) }}>
           <div className="dispatch-field">
             <label htmlFor="dispatch-title">Title</label>
@@ -555,7 +566,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
             <div className="dispatch-field">
               <label htmlFor="dispatch-engine">Engine</label>
               <select id="dispatch-engine" value={engine} onChange={(e) => chooseEngine(e.target.value)}>
-                {workerEngines(shown).map((eng) => <option key={eng} value={eng}>{eng}</option>)}
+                {workerEngines(shown, tier).map((eng) => <option key={eng} value={eng}>{eng}</option>)}
               </select>
             </div>
 
@@ -600,7 +611,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
             )}
           </div>
 
-          <button type="submit" className="dispatch-submit" disabled={busy || !title.trim() || !issueValid || imagesBlocked}>
+          <button type="submit" className="dispatch-submit" disabled={busy || !title.trim() || !model || !issueValid || imagesBlocked}>
             {submitting ? 'Dispatching…' : 'Dispatch'}
           </button>
           {!submitting && submitDisabledReason && (

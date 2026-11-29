@@ -38,12 +38,20 @@ export function savePrefs(p: DispatchPrefs, host?: string): void {
   }
 }
 
-/** Engines the worker form offers: those with models, narrowed to what this
- *  host can dispatch unless that lookup failed. */
-export function workerEngines(o: DispatchOptions): string[] {
-  const withModels = o.engine_order.filter((e) => (o.engines[e] ?? []).length > 0)
+/** Engines the worker form offers: those with models (for `tier`, when given),
+ *  narrowed to what this host can dispatch unless that lookup failed. */
+export function workerEngines(o: DispatchOptions, tier?: string): string[] {
+  const withModels = o.engine_order.filter((e) =>
+    tier === undefined ? (o.engines[e] ?? []).length > 0 : tierModels(o, e, tier).length > 0,
+  )
   if (o.dispatcher_engines_error) return withModels
   return withModels.filter((e) => (o.dispatcher_engines ?? []).includes(e))
+}
+
+/** `engine` if it has models at `tier`, else the first engine that does. */
+export function engineForTier(o: DispatchOptions, engine: string, tier: string): string {
+  const offered = workerEngines(o, tier)
+  return offered.includes(engine) ? engine : (offered[0] ?? engine)
 }
 
 /** The models selectable for an engine+tier. A peer too old to send
@@ -98,20 +106,22 @@ export function resolveInitial(
           ? prefs.repo
           : (o.repos[0]?.path ?? '')
 
-  const offered = workerEngines(o)
+  const preferredTier =
+    prefs.tier && o.tiers.includes(prefs.tier)
+      ? prefs.tier
+      : o.tiers.includes('standard')
+        ? 'standard'
+        : (o.tiers[0] ?? '')
+  // A tier no engine has models for would leave the form with no engine.
+  const tier = [preferredTier, ...o.tiers].find((t) => workerEngines(o, t).length > 0) ?? preferredTier
+
+  const offered = workerEngines(o, tier)
   const engine =
     prefs.engine && offered.includes(prefs.engine)
       ? prefs.engine
       : offered.includes('claude')
         ? 'claude'
         : (offered[0] ?? '')
-
-  const tier =
-    prefs.tier && o.tiers.includes(prefs.tier)
-      ? prefs.tier
-      : o.tiers.includes('standard')
-        ? 'standard'
-        : (o.tiers[0] ?? '')
 
   const effort =
     prefs.effort && o.efforts.includes(prefs.effort)

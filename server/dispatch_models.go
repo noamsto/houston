@@ -145,8 +145,11 @@ func parseDispatchModels(raw []byte) (dispatchModelSet, error) {
 					tm.Models = append(tm.Models, tm.Trial)
 				}
 			}
-			if t.Default != nil && slices.Contains(tm.Models, *t.Default) {
+			if t.Default != nil && dispatchLiteralModelRe.MatchString(*t.Default) {
 				tm.Default = *t.Default
+				if !slices.Contains(tm.Models, tm.Default) {
+					tm.Models = append([]string{tm.Default}, tm.Models...)
+				}
 			}
 			if len(tm.Models) == 0 {
 				continue

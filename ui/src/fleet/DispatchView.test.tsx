@@ -191,6 +191,47 @@ describe('DispatchView tier models', () => {
     expect(models()).toEqual(['opus', 'sonnet', 'haiku', 'fable'])
   })
 
+  it('switches engine when the new tier has no models for the current one', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(
+      choiceOptions({
+        tier_choices: {
+          claude: { trivial: { default: 'haiku', models: ['haiku'] }, deep: { models: ['opus'] } },
+          codex: { standard: { models: ['gpt-5.6-terra'] }, deep: { models: ['gpt-5.6-sol'] } },
+        },
+      }),
+    )
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    expect(value('Engine')).toBe('codex')
+    expect(Array.from((field('Engine') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['codex'])
+    expect(value('Model')).toBe('gpt-5.6-terra')
+
+    change('Tier', 'trivial')
+    expect(value('Engine')).toBe('claude')
+    expect(value('Model')).toBe('haiku')
+  })
+
+  it('disables submit with a reason when no model is offered', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(
+      choiceOptions({ tier_choices: {} }),
+    )
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    fireEvent.change(field('Title'), { target: { value: 'x' } })
+    expect(screen.getByText('No model for this engine at this tier.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Dispatch' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('keeps the form with a warning when an older peer sends the error and built-in lists', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(
+      choiceOptions({ tier_choices: undefined, dispatch_models_error: 'dispatch models: boom' }),
+    )
+    render(<DispatchView runs={[]} />)
+    expect(await screen.findByText(/dispatch models: boom/)).toBeTruthy()
+    expect(visibleFields('Title')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
   it('shows the models error instead of the worker form, with Retry', async () => {
     fetchDispatchOptionsMock.mockResolvedValueOnce(
       choiceOptions({ engines: {}, tier_models: {}, tier_choices: {}, dispatch_models_error: 'dispatch models: boom' }),

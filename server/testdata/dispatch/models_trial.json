@@ -10,6 +10,15 @@
           "models": ["openrouter/m/one", "openrouter/m/*", "x[y]", "-bad", "a b"],
           "regex": ["^openrouter/z/.*$"],
           "conditional": []
+        },
+        "deep": {
+          "class": "premium",
+          "admits": ["premium"],
+          "default": "openrouter/m/unlisted",
+          "trial": null,
+          "models": ["openrouter/m/one"],
+          "regex": [],
+          "conditional": []
         }
       },
       "models": ["openrouter/m/one", "openrouter/m/*"],

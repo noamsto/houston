@@ -925,8 +925,8 @@ func TestHandleDispatchOptionsRepoRootsAndEngines(t *testing.T) {
 	if !slices.Equal(opts.RepoRoots, []string{root}) {
 		t.Errorf("repo_roots = %q, want [%s]", opts.RepoRoots, root)
 	}
-	if want := []string{"claude", "pi"}; !slices.Equal(opts.DispatcherEngines, want) {
-		t.Errorf("dispatcher_engines = %q, want the tier map's order %q without unknown engines", opts.DispatcherEngines, want)
+	if want := []string{"claude", "pi", "bogus"}; !slices.Equal(opts.DispatcherEngines, want) {
+		t.Errorf("dispatcher_engines = %q, want the tier map's order then the remaining --engines lines %q", opts.DispatcherEngines, want)
 	}
 	if opts.DispatcherEnginesError != "" {
 		t.Errorf("dispatcher_engines_error = %q, want empty", opts.DispatcherEnginesError)
@@ -1109,7 +1109,8 @@ func TestParseDispatchModelsRealRun(t *testing.T) {
 }
 
 // models_trial.json is hand-derived, not a real run: the real tier map has no
-// trial model, a non-literal default or an unusable engine.
+// trial model, a non-literal default, a literal default missing from its
+// list or an unusable engine.
 func TestParseDispatchModelsTrialAndOrder(t *testing.T) {
 	set, err := parseDispatchModels(readDispatchFixture(t, "models_trial.json"))
 	if err != nil {
@@ -1124,6 +1125,16 @@ func TestParseDispatchModelsTrialAndOrder(t *testing.T) {
 	}
 	if got := set.TierModels["pi"]["standard"]; got != "openrouter/m/one" {
 		t.Errorf("pi standard tier_models = %q, want the first model", got)
+	}
+	piDeep := set.Tiers["pi"]["deep"]
+	if want := (dispatchTierModels{Default: "openrouter/m/unlisted", Models: []string{"openrouter/m/unlisted", "openrouter/m/one"}}); !reflect.DeepEqual(piDeep, want) {
+		t.Errorf("pi deep = %+v, want %+v (a literal default not listed is prepended)", piDeep, want)
+	}
+	if got := set.TierModels["pi"]["deep"]; got != "openrouter/m/unlisted" {
+		t.Errorf("pi deep tier_models = %q, want the default", got)
+	}
+	if !slices.Contains(set.Engines["pi"], "openrouter/m/unlisted") {
+		t.Errorf("pi union = %q, want it to include the unlisted default", set.Engines["pi"])
 	}
 	triv := set.Tiers["claude"]["trivial"]
 	if want := (dispatchTierModels{Default: "haiku", Trial: "haiku", Models: []string{"haiku"}}); !reflect.DeepEqual(triv, want) {
