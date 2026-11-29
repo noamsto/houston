@@ -2,6 +2,7 @@ package runs
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -76,5 +77,26 @@ func TestScanNamesTheCrewOfAWorkerInAnotherRepo(t *testing.T) {
 	}
 	if r := got[sessionKeyFor("sid-live")]; r.Crew == nil || r.Crew.Name != "c1" {
 		t.Errorf("session named by a dispatch row's engine_session not attributed: %+v", r)
+	}
+}
+
+// git writes a row's repo symlink-resolved while a bus is built from the
+// window's unresolved @git_root: a same-repo worker must still join.
+func TestRepoBusOfFollowsASymlinkedRepo(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	bus := filepath.Join(link, "crew")
+	id := crewIdentity{crew: "c1", repo: real}
+	if got := repoBusOf("/home/crew", "c1", id, map[string]string{"/wt/a": bus}); got != bus {
+		t.Errorf("repoBusOf = %q, want the known bus %q", got, bus)
+	}
+	if got := repoBusOf(bus, "c1", id, nil); got != filepath.Join(real, "crew") {
+		t.Errorf("unknown repo bus = %q, want the row's spelling", got)
+	}
+	if got := repoBusOf(bus, "other", id, nil); got != bus {
+		t.Errorf("another crew's row redirected the join to %q", got)
 	}
 }

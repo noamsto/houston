@@ -441,7 +441,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 				continue
 			}
 			join := func(stuckOK bool) (string, bool) {
-				p, n := resolvePaneWith(workerBus(bus, id.crew, id), branch, FromCrewState(id.state), id.statusTS/1000, id.session, id.engineSession, hookPanes, wins, panes, s.crewDir, s.procStart, stuckOK, promptFree)
+				p, n := resolvePaneWith(s.workerBus(bus, id.crew, id), branch, FromCrewState(id.state), id.statusTS/1000, id.session, id.engineSession, hookPanes, wins, panes, s.crewDir, s.procStart, stuckOK, promptFree)
 				return p, n == 1
 			}
 			if p, ok := join(false); ok {
@@ -475,7 +475,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 
 		project := ProjectFromCommonDir(filepath.Dir(bus))
 		for branch, b := range vr.local {
-			joinBus := workerBus(bus, b.Crew.Name, ids[branch])
+			joinBus := s.workerBus(bus, b.Crew.Name, ids[branch])
 			routed := routeCrewQuestion(b, dispatcherLive(joinedOn, b.Crew.Name), now)
 			if home := homes[b.Crew.Name]; home != "" {
 				routed.Crew.Home = home
@@ -542,7 +542,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		}
 		s.checkouts.beginTick(cwds)
 	}
-	for key, r := range attributeSessions(snap, paneSessions, rehomeByRepo(idsByBus), homes, s.checkouts, pathExists) {
+	for key, r := range attributeSessions(snap, paneSessions, rehomeByRepo(idsByBus, s.crewDirs), homes, s.checkouts, pathExists) {
 		if _, taken := out[key]; !taken {
 			out[key] = r
 		}
@@ -571,11 +571,11 @@ func unfinishedWorker(r Run) bool {
 // names, so a session in that repo's checkout attributes to a crew read on
 // another bus. An identity is moved, never copied: engine-session ids stay
 // unambiguous. On a (bus, branch) clash the newer activity wins.
-func rehomeByRepo(idsByBus map[string]map[string]crewIdentity) map[string]map[string]crewIdentity {
+func rehomeByRepo(idsByBus map[string]map[string]crewIdentity, known map[string]string) map[string]map[string]crewIdentity {
 	out := make(map[string]map[string]crewIdentity, len(idsByBus))
 	for _, bus := range slices.Sorted(maps.Keys(idsByBus)) {
 		for branch, id := range idsByBus[bus] {
-			to := workerBus(bus, id.crew, id)
+			to := repoBusOf(bus, id.crew, id, known)
 			if out[to] == nil {
 				out[to] = map[string]crewIdentity{}
 			}
@@ -601,12 +601,37 @@ func viewCrews(ov crewview.Overview) map[string]bool {
 // workerBus is the bus of the repo a worker runs in. A crew dispatched into
 // another repo is read on its home bus, but the worker's window sits in its own
 // repo, so the pane join compares against that repo's bus. An identity naming
-// no repo, or another crew's, is joined on bus itself.
-func workerBus(bus, crew string, id crewIdentity) string {
+// no repo, or another crew's, is joined on bus itself. The row's repo is
+// symlink-resolved by git while a bus here is built from the window's
+// unresolved @git_root, so a known bus naming the same directory wins over the
+// row's spelling.
+func (s *CrewSource) workerBus(bus, crew string, id crewIdentity) string {
+	return repoBusOf(bus, crew, id, s.crewDirs)
+}
+
+func repoBusOf(bus, crew string, id crewIdentity, known map[string]string) string {
 	if id.repo == "" || id.crew != crew {
 		return bus
 	}
-	return filepath.Join(id.repo, "crew")
+	want := filepath.Join(id.repo, "crew")
+	if want == bus {
+		return bus
+	}
+	wantReal := realDir(id.repo)
+	for _, root := range slices.Sorted(maps.Keys(known)) {
+		if b := known[root]; b != "" && realDir(filepath.Dir(b)) == wantReal {
+			return b
+		}
+	}
+	return want
+}
+
+// realDir is p with symlinks resolved, or p cleaned when it cannot be.
+func realDir(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // busIdentity is the identity per branch folded from bus's log.
