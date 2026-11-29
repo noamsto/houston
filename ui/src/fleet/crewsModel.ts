@@ -10,6 +10,20 @@ export interface CrewCounts {
   ended: number
 }
 
+// A crew worker's past or extra session: it nests in the crew's group but is not a worker.
+export function isCrewHistory(run: Run): boolean {
+  return run.crew?.history === true
+}
+
+export function workersByBranch(runs: Run[], crew: string, host: string): Map<string, Run> {
+  const byBranch = new Map<string, Run>()
+  for (const r of runs) {
+    if (isCrewHistory(r)) continue
+    if (r.role === 'worker' && r.crew?.name === crew && (r.host || 'local') === host && r.branch) byBranch.set(r.branch, r)
+  }
+  return byBranch
+}
+
 // Flags are gated on freshness like Fleet's badge; unflagged runs bucket by state.
 export function bucket(run: Run, now: number): keyof CrewCounts {
   // Standby is not a bucket: a dispatcher waiting on its workers counts by state.

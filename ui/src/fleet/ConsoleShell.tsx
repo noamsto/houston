@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import type { Run } from '../api/runs'
+import { isCrewHistory } from './crewsModel'
 import { isHistory, needsYou } from './staleness'
 import { filterRuns, groupByHost, crewShortId, stuckCount, type Filter } from './fleetList'
 import { entryRuns } from './entryRuns'
@@ -65,15 +66,16 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
       const name = r.crew?.name
       if (r.role !== 'worker' || !name) continue
       // The rail is a navigation of work in flight; a crew whose only runs are
-      // history (a merged PR with no session left) is not offered here.
-      if (isHistory(r, now)) continue
+      // history (a merged PR with no session left) is not offered here. A
+      // history run that needs you still counts as blocked.
+      if (isCrewHistory(r) ? !needsYou(r, now) : isHistory(r, now)) continue
       const list = byCrew.get(name)
       if (list) list.push(r)
       else byCrew.set(name, [r])
     }
     const entries = Array.from(byCrew.entries()).map(([name, members]) => ({
       name,
-      members: members.length,
+      members: members.filter((m) => !isCrewHistory(m)).length,
       blocked: members.filter((m) => needsYou(m, now)).length,
     }))
     entries.sort((a, b) => {

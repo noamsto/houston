@@ -1,0 +1,38 @@
+direction: right
+
+hub: "hub.Snapshot()\nhook sessions" {shape: cylinder}
+bus: "crew bus log\n<common>/crew" {shape: cylinder}
+
+hooks: "HookSource" {
+  pane: "pane-keyed"
+  sess: "claude/<sid>\nagent · state · chat"
+}
+
+crew: "CrewSource.scan" {
+  fold: "identityFold\n+ engineSessions sid→crew" {style.stroke: "#2a7"}
+  attr: "attributeSessions (new)\n1 sid · 2 git cwd · 3 reaped layout" {style.stroke: "#2a7"}
+  res: "checkoutResolver (new)\ncached rev-parse" {style.stroke: "#2a7"}
+  join: "resolvePane"
+}
+
+registry: "Registry.composeLocked" {
+  merge: "mergeInto\n+ crew.history" {style.stroke: "#2a7"}
+  caps: "deriveCaps\nno Reply for history" {style.stroke: "#2a7"}
+}
+
+ui: "fleetEntries" {
+  group: "dispatcher / crew group\nhistory rows nested, not counted" {style.stroke: "#2a7"}
+}
+
+hub -> hooks.pane
+hub -> hooks.sess
+hub -> crew.attr
+bus -> crew.fold
+crew.fold -> crew.attr
+crew.res -> crew.attr
+crew.fold -> crew.join
+crew.attr -> registry.merge: "claude/<sid>: worker · crew · history\n(identity only)" {style.stroke: "#2a7"}
+crew.join -> registry.merge: "pane key"
+hooks.sess -> registry.merge
+hooks.pane -> registry.merge
+registry -> ui.group

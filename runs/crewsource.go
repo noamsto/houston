@@ -72,6 +72,11 @@ type CrewSource struct {
 	// nil disables it (tests, tmux mode).
 	feed *crewfeed.Store
 
+	// checkouts resolves a session's cwd to its repo and branch for session
+	// attribution (attributeSessions); nil disables that rule (tests that do
+	// not care). Same single-goroutine rule as crewDirs.
+	checkouts *checkoutResolver
+
 	// now is the clock scan uses; nil means time.Now. A field so tests can pin it.
 	now func() time.Time
 }
@@ -97,7 +102,7 @@ func NewCrewSource(c lister, sessions hookSessions, feed *crewfeed.Store, views 
 	if every <= 0 {
 		every = 3 * time.Second
 	}
-	return &CrewSource{client: c, sessions: sessions, feed: feed, views: views, every: every, crewDirs: map[string]string{}, procStart: foregroundStart, procs: hostProcs{}}
+	return &CrewSource{client: c, sessions: sessions, feed: feed, views: views, every: every, crewDirs: map[string]string{}, checkouts: newCheckoutResolver(), procStart: foregroundStart, procs: hostProcs{}}
 }
 
 func (s *CrewSource) Name() string { return "crew" }
@@ -240,6 +245,8 @@ func crewRunAbandoned(b crewBranch, windowless, dispatcherAlive bool, now time.T
 // its dispatcher pane (joinDispatchers) — Role, crew id, bus, its
 // unfinished-worker count, the crew's own attention items and the view's notice
 // and errors, so the key lists only while another layer supplies an agent.
+// Likewise, under sessionKeyFor, an identity-only history layer for every hub
+// session attributeSessions files under a crew worker.
 //
 // ok=false means a tmux query failed — a transient error, not evidence every
 // crew-sourced branch vanished. The caller must skip the tick entirely rather
@@ -273,11 +280,12 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	// The pane → hook session map the terminal join consults, built from the
 	// same listing and the hooks layer's own trust rules (paneSetFrom,
 	// paneHookSessions).
+	var snap []hub.SessionView
 	var hookPanes map[string]hub.SessionView
 	var paneSessions map[string]string
 	var promptFree promptFreeFunc
 	if s.sessions != nil {
-		snap := s.sessions.Snapshot()
+		snap = s.sessions.Snapshot()
 		hookPanes = paneHookViews(snap, paneSetFrom(panes, now))
 		paneSessions = make(map[string]string, len(hookPanes))
 		for id, v := range hookPanes {
@@ -375,11 +383,15 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	notices := map[string]string{}
 	viewErrs := map[string][]string{}
 	liveWorkers := map[string]int{} // crew id -> unfinished workers
+	idsByBus := map[string]map[string]crewIdentity{}
 	for _, bus := range buses {
 		if s.views == nil {
 			continue
 		}
 		ids := s.busIdentity(bus)
+		// Before the view check: a bus whose view is unavailable still
+		// attributes sessions from its log.
+		idsByBus[bus] = ids
 		bv := busViews[bus]
 		if bv.st.State == crewview.StateUnsupported || bv.st.State == crewview.StateUnavailable {
 			notices[bus] = bv.st.Notice
@@ -511,6 +523,19 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		}
 	}
 	s.rosters = rosters
+
+	if s.checkouts != nil {
+		cwds := make(map[string]bool, len(snap))
+		for _, v := range snap {
+			cwds[v.CWD] = true
+		}
+		s.checkouts.beginTick(cwds)
+	}
+	for key, r := range attributeSessions(snap, paneSessions, idsByBus, homes, s.checkouts, pathExists) {
+		if _, taken := out[key]; !taken {
+			out[key] = r
+		}
+	}
 
 	// Sorted so that two buses naming one pane resolve the same way every tick.
 	for _, bus := range buses {

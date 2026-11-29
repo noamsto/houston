@@ -228,7 +228,7 @@ func CrewRemoteKey(crew, branch string) string { return crewRemotePrefix + crew 
 // crewRemoteKeyOf is the crewremote key a peer layer's crew worker would
 // duplicate, if it is one.
 func crewRemoteKeyOf(peer Run) (string, bool) {
-	if peer.Role != RoleWorker || peer.Crew == nil || peer.Crew.Name == "" || peer.Branch == "" {
+	if peer.Role != RoleWorker || peer.Crew == nil || peer.Crew.Name == "" || peer.Crew.History || peer.Branch == "" {
 		return "", false
 	}
 	return CrewRemoteKey(peer.Crew.Name, peer.Branch), true
@@ -367,7 +367,8 @@ func attentionOf(out Run, bySource map[string]Run) (Attention, string) {
 // run's — a lower layer's Agent must never grant it. The one other grant is a
 // crew-named session (the bus's engine_session) whose engine, from that same
 // bus record, has a reader. A crew layer grants Reply only for a local worker:
-// crew's view reports remote and peer workers this host has no bus for. A peer
+// crew's view reports remote and peer workers this host has no bus for, and
+// never for a history session, which is not the worker. A peer
 // key's caps are its peer layer's own, already intersected with what this host
 // can forward.
 func deriveCaps(bySource map[string]Run) Caps {
@@ -380,7 +381,7 @@ func deriveCaps(bySource map[string]Run) Caps {
 	return Caps{
 		Terminal: hasTmux,
 		Kill:     hasTmux,
-		Reply:    hasTmux || hasCrew && (crew.Crew == nil || crew.Crew.Origin == "" || crew.Crew.Origin == "local"),
+		Reply:    hasTmux || hasCrew && (crew.Crew == nil || (crew.Crew.Origin == "" || crew.Crew.Origin == "local") && !crew.Crew.History),
 		Chat: hasHooks && hooks.Session != "" && chat.For(hooks.Agent) != nil ||
 			hasCrew && crew.CrewSession != "" && chat.For(crew.Agent) != nil,
 	}
@@ -428,6 +429,7 @@ type signature struct {
 	crewModel, crewDetail                                  string
 	crewSessions                                           int
 	crewHome                                               string
+	crewHistory                                            bool
 	crewOrigin, crewHost, crewViewNotice                   string
 	// crewAttention encodes the items as a string; the struct must stay comparable.
 	crewAttention string
@@ -517,6 +519,7 @@ func runSignature(r Run) signature {
 		s.crewTitle, s.crewModel, s.crewDetail = r.Crew.Title, r.Crew.Model, r.Crew.Detail
 		s.crewSessions = r.Crew.Sessions
 		s.crewHome = r.Crew.Home
+		s.crewHistory = r.Crew.History
 		s.crewOrigin, s.crewHost, s.crewViewNotice = r.Crew.Origin, r.Crew.Host, r.Crew.ViewNotice
 		s.crewAttention = attentionDigest(r.Crew.Attention)
 	}
@@ -705,6 +708,9 @@ func mergeInto(dst *Run, src Run) {
 		}
 		if src.Crew.Attention != nil {
 			dst.Crew.Attention = src.Crew.Attention
+		}
+		if src.Crew.History {
+			dst.Crew.History = true
 		}
 	}
 	if src.Question != nil {

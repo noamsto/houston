@@ -19,7 +19,8 @@ func TestIdentityFromDispatchRow(t *testing.T) {
 		crew: "c1", codename: "otter", color: tmuxColorToHex("colour12"),
 		engineSession: "S1", sessions: 1, workerSilent: true, lastActivity: 1000, state: "working",
 	}
-	if got := ids["feat/a"]; got != want {
+	want.engineSessions = map[string]string{"S1": "c1"}
+	if got := ids["feat/a"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
@@ -320,5 +321,54 @@ func TestIdentityStatusFold(t *testing.T) {
 		if bad := tc.want(identityFromCrewLog(strings.NewReader(tc.log))[b]); bad != "" {
 			t.Errorf("%s: got %s", tc.name, bad)
 		}
+	}
+}
+
+func TestIdentityRecordsEveryEngineSession(t *testing.T) {
+	rows := idDispatch + "\n" +
+		`{"ts":1500,"crew_id":"c1","kind":"dispatch","branch":"feat/a","engine_session":"S1b"}` + "\n" +
+		idResume + "\n"
+	got := identityFromCrewLog(strings.NewReader(rows))["feat/a"].engineSessions
+	want := map[string]string{"S1": "c1", "S1b": "c1", "S2": "c1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestIdentityEngineSessionsKeepOlderCrew(t *testing.T) {
+	redispatch := `{"ts":4000,"crew_id":"c2","kind":"dispatch","branch":"feat/a","engine_session":"S3"}`
+	got := identityFromCrewLog(strings.NewReader(idDispatch + "\n" + redispatch + "\n"))["feat/a"].engineSessions
+	want := map[string]string{"S1": "c1", "S3": "c2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestIdentityEngineSessionsFallBackToBranchCrew(t *testing.T) {
+	noCrew := `{"ts":2000,"kind":"resume","branch":"feat/a","engine_session":"S2"}`
+	got := identityFromCrewLog(strings.NewReader(idDispatch + "\n" + noCrew + "\n"))["feat/a"].engineSessions
+	if got["S2"] != "c1" {
+		t.Fatalf("got %v, want S2 -> c1", got)
+	}
+}
+
+func TestIdentityEngineSessionsIgnoreNullAndAbsent(t *testing.T) {
+	rows := `{"ts":1000,"crew_id":"c1","kind":"dispatch","branch":"feat/a","engine_session":null}` + "\n" +
+		`{"ts":2000,"crew_id":"c1","kind":"resume","branch":"feat/a"}` + "\n"
+	if got := identityFromCrewLog(strings.NewReader(rows))["feat/a"].engineSessions; len(got) != 0 {
+		t.Fatalf("got %v, want none", got)
+	}
+}
+
+func TestIdentityEngineSessionsCopyOnWrite(t *testing.T) {
+	var f identityFold
+	f.Row([]byte(idDispatch))
+	before := f.result()["feat/a"]
+	f.Row([]byte(idResume))
+	if want := map[string]string{"S1": "c1"}; !reflect.DeepEqual(before.engineSessions, want) {
+		t.Fatalf("earlier copy saw a later write: %v", before.engineSessions)
+	}
+	if got := f.result()["feat/a"].engineSessions; len(got) != 2 {
+		t.Fatalf("got %v, want two sessions", got)
 	}
 }

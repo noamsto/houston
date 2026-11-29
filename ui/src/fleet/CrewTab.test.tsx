@@ -76,6 +76,16 @@ describe('CrewTab roster', () => {
     expect(names.sort()).toEqual(['Local', 'Mine'])
   })
 
+  it('omits a history run from the roster and counts', () => {
+    const { container } = renderTab([
+      run({ id: 'a', crew: { name: 'c', codename: 'Live' } }),
+      run({ id: 'sess-a', state: 'done', crew: { name: 'c', codename: 'Live', history: true } }),
+    ])
+
+    expect(container.querySelectorAll('.crews-codename')).toHaveLength(1)
+    expect(container.querySelector('.crews-counts')?.textContent).toBe('1 working')
+  })
+
   it('shows the repo-less header: unknown repo, short crew id titled with the full id, counts', () => {
     const { container } = renderTab([
       run({ id: 'a', crew: { name: 'c' }, state: 'running' }),

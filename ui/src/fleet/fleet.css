@@ -215,6 +215,8 @@
 .worker-row.needs-you.muted { border-color: color-mix(in srgb, var(--state-blocked) 22%, var(--line)); }
 .worker-row.stuck.muted { border-color: color-mix(in srgb, var(--state-failed) 18%, var(--line)); }
 .worker-row.done.muted { border-color: color-mix(in srgb, var(--state-running) 12%, var(--line)); }
+.worker-row-history { opacity: 0.6; }
+.worker-row-session { background: var(--bg-sunken); color: var(--text-faint); }
 .worker-row-main {
   flex: 1 1 0; min-width: 0; min-height: var(--tap); padding: 6px 10px;
   display: flex; flex-direction: column; justify-content: center; gap: 3px;

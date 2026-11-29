@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"maps"
 	"strings"
 )
 
@@ -24,6 +25,8 @@ type crewIdentity struct {
 	hasStatus                  bool   // any status row, the worker's or the watchdog's, since the last dispatch/resume
 	watchdog                   watchdogItem
 	watchdogTS                 int64 // ts (ms) of the row that set watchdog
+
+	engineSessions map[string]string // every engine session id a dispatch/resume row named -> that row's crew id; copy-on-write, shared by identity copies
 }
 
 // watchdogItem is the attention item the newest classified watchdog status
@@ -84,6 +87,18 @@ func (f *identityFold) Row(line []byte) {
 	switch rec.Kind {
 	case "dispatch", "resume":
 		id.engineSession = rec.EngineSession
+		if rec.EngineSession != "" {
+			owner := rec.CrewID
+			if owner == "" {
+				owner = id.crew
+			}
+			sessions := maps.Clone(id.engineSessions)
+			if sessions == nil {
+				sessions = map[string]string{}
+			}
+			sessions[rec.EngineSession] = owner
+			id.engineSessions = sessions
+		}
 		id.sessions++
 		id.workerSilent = true
 		id.lastActivity = max(id.lastActivity, rec.TS)

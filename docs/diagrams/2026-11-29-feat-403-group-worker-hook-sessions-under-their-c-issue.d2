@@ -1,0 +1,33 @@
+direction: right
+
+hub: "hub.Snapshot()\nhook sessions" {shape: cylinder}
+bus: "crew bus log\n<common>/crew" {shape: cylinder}
+
+hooks: "HookSource\nrunFromSessionView" {
+  pane: "pane-keyed\n(live, trusted pane)"
+  sess: "claude/<sid>\nended · foreign · paneless\nno role · no crew · no branch" {style.stroke: "#d33"}
+}
+
+crew: "CrewSource.scan" {
+  fold: "identityFold\nnewest engine_session only"
+  join: "resolvePane\nbranch → one pane"
+}
+
+registry: "Registry.composeLocked" {
+  shadowed: "shadowedLocked\nhides sess-<newest sid> only"
+}
+
+ui: "fleetEntries\nrole=worker && crew.name" {
+  group: "dispatcher group"
+  plain: "plain (top level)" {style.stroke: "#d33"}
+}
+
+hub -> hooks.pane
+hub -> hooks.sess
+bus -> crew.fold
+crew.fold -> crew.join
+crew.join -> registry: "pane key: worker layer"
+hooks.pane -> registry
+hooks.sess -> registry: "no crew layer at this key" {style.stroke: "#d33"}
+registry -> ui.group: "worker card"
+registry -> ui.plain: "older · /clear · role-grid sessions" {style.stroke: "#d33"}

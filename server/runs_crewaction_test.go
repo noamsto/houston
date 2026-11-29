@@ -438,3 +438,25 @@ func TestCrewActionPeerRunIsNeverForwarded(t *testing.T) {
 		}
 	}
 }
+
+func TestCrewActionHistoryRunOwnsNoItem(t *testing.T) {
+	f := newActionServer(t)
+	f.s.runs.Apply(runs.Delta{Source: "hooks", Key: "claude/h1", Run: runs.Run{Agent: "claude", State: runs.StateDone, Session: "h1"}})
+	f.s.runs.Apply(runs.Delta{Source: "crew", Key: "claude/h1", Run: runs.Run{
+		Role: runs.RoleWorker, Branch: "feat/e", CrewBus: actionBus,
+		Crew: &runs.CrewRef{Name: actionCrew, History: true},
+	}})
+	var id string
+	for _, r := range f.s.runs.Snapshot() {
+		if r.Crew != nil && r.Crew.History {
+			id = r.ID
+		}
+	}
+	if id == "" {
+		t.Fatal("history run not listed")
+	}
+	wantAction(t, f.post(t, id, `{"item":"stall:c1:feat/e"}`), http.StatusNotFound, "no such item")
+	if n := f.runner.count(); n != 0 {
+		t.Fatalf("runner called %d times", n)
+	}
+}

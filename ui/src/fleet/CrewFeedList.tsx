@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react'
 import type { Run } from '../api/runs'
 import type { FeedEntry, FeedKind } from '../api/crewFeed'
 import { useCrewFeed } from '../hooks/useCrewFeed'
+import { workersByBranch } from './crewsModel'
 import { runHash } from './routes'
 import { onAppLink, openRun } from './nav'
 import './fleet.css'
@@ -74,11 +75,7 @@ export function CrewFeedList({ runId, crew, host, runs }: CrewFeedListProps) {
   const { status, entries, more, loadOlder, retry } = useCrewFeed(runId, true)
 
   const workers = useMemo(() => {
-    const byBranch = new Map<string, Run>()
-    for (const r of runs) {
-      if (r.role === 'worker' && r.crew?.name === crew && (r.host || 'local') === host && r.branch) byBranch.set(r.branch, r)
-    }
-    return byBranch
+    return workersByBranch(runs, crew, host)
   }, [runs, crew, host])
 
   const newestFirst = useMemo(() => [...entries].reverse(), [entries])

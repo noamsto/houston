@@ -157,6 +157,19 @@ describe('ConsoleShell layout', () => {
     expect(within(rail).getByRole('button', { name: /^Active/ }).querySelector('.console-count')?.textContent).toBe('1')
   })
 
+  it('counts only non-history runs as rail members, and lists a crew whose only fresh run is a blocked history run', () => {
+    const runs = [
+      run({ id: 'a', role: 'worker', crew: { name: 'A' } }),
+      run({ id: 'a-h', role: 'worker', state: 'done', crew: { name: 'A', history: true } }),
+      run({ id: 'b-h', role: 'worker', state: 'blocked', attention: 'needs-you', crew: { name: 'B', history: true } }),
+    ]
+    render(<ConsoleShell runs={runs} connected hasSnapshot now={now} mode="dispatcher" />)
+
+    const rail = screen.getByLabelText('rail')
+    expect(within(rail).getByTitle('A').querySelector('.console-count')?.textContent).toBe('1')
+    expect(within(rail).getByTitle('B').querySelector('.console-count')?.textContent).toBe('0 · 1 blocked')
+  })
+
   it('narrows the fleet list to one crew and shows a clearable "N of M" chip', () => {
     const runs = [
       run({ id: 'x1', role: 'worker', crew: { name: 'X' }, repo: 'r-x1', branch: 'b-x1' }),

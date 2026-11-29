@@ -59,3 +59,16 @@ describe('entryRuns', () => {
     expect(fleetEntries([worker('o', { crew: { name: 'other' } })], 'all', now, 'dispatcher').flatMap(entryRuns)).toHaveLength(1)
   })
 })
+
+describe('dispatcherCrewLine with history sessions', () => {
+  it('ignores a live-looking history run', () => {
+    const hist = worker('sess-a', { branch: 'feat/x', crew: { ...crew, history: true } })
+    expect(dispatcherCrewLine(dispatcherEntry([head, worker('a'), hist]), now)).toBe('1 worker')
+    expect(dispatcherCrewLine(dispatcherEntry([head, hist]), now)).toBeNull()
+  })
+
+  it('reports a blocked history run as needing you with no live worker', () => {
+    const hist = worker('sess-a', { state: 'blocked', attention: 'needs-you', branch: 'feat/x', crew: { ...crew, history: true } })
+    expect(dispatcherCrewLine(dispatcherEntry([head, hist]), now)).toBe('1 need you')
+  })
+})

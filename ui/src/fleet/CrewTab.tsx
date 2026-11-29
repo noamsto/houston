@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { Run } from '../api/runs'
 import { agoLabel, BLOCKED_FALLBACK, isWebUrl } from './format'
 import { crewShortId } from './fleetList'
-import { bucket, countsLabel, dispatchHref, type CrewCounts } from './crewsModel'
+import { bucket, countsLabel, isCrewHistory, dispatchHref, type CrewCounts } from './crewsModel'
 import { CrewFeedList } from './CrewFeedList'
 import { RestartDispatcher } from './RestartDispatcher'
 import { CrewAttention } from './CrewAttention'
@@ -103,7 +103,7 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
   const members = useMemo(
     () =>
       runs
-        .filter((r) => r.role === 'worker' && r.crew?.name === crew && (r.host || 'local') === host)
+        .filter((r) => !isCrewHistory(r) && r.role === 'worker' && r.crew?.name === crew && (r.host || 'local') === host)
         .sort((a, b) => rank(b, now) - rank(a, now) || b.updated_at - a.updated_at),
     [runs, crew, host, now],
   )
