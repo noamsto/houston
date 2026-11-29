@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/noamsto/houston/chat"
 	"github.com/noamsto/houston/crewview"
 	"github.com/noamsto/houston/mode"
 )
@@ -1768,5 +1769,87 @@ func TestStartedAtNotStampedUntilListed(t *testing.T) {
 	r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{Agent: "claude"}})
 	if got := firstRun(t, r).StartedAt; got != 2000 {
 		t.Fatalf("StartedAt = %d, want 2000 (the time it became listed)", got)
+	}
+}
+
+func historyLayers(agent, sid string) (hooks, crew Run) {
+	hooks = Run{Agent: agent, State: StateDone, Session: sid, Repo: "repo", Worktree: "/wt"}
+	crew = Run{Role: RoleWorker, Branch: "feat/1-x", Project: "proj", Crew: &CrewRef{Name: "c1", Codename: "rose", Title: "T", History: true}}
+	return hooks, crew
+}
+
+func TestHistoryAttributionComposes(t *testing.T) {
+	for _, agent := range []string{"claude", "pi"} {
+		t.Run(agent, func(t *testing.T) {
+			key := "claude/s1"
+			hooks, crew := historyLayers(agent, "s1")
+			r := NewRegistry(DefaultOrder)
+			r.Apply(Delta{Source: "hooks", Key: key, Run: hooks})
+			r.Apply(Delta{Source: "crew", Key: key, Run: crew})
+
+			got := firstRun(t, r)
+			if got.Role != RoleWorker || got.Crew == nil || got.Crew.Name != "c1" || !got.Crew.History {
+				t.Fatalf("role %q crew %+v, want worker of c1 marked history", got.Role, got.Crew)
+			}
+			if got.Branch != "feat/1-x" || got.Project != "proj" || got.State != StateDone {
+				t.Errorf("branch %q project %q state %q", got.Branch, got.Project, got.State)
+			}
+			if got.Caps.Reply {
+				t.Error("Caps.Reply = true, want false for a history session")
+			}
+			if want := chat.For(agent) != nil; got.Caps.Chat != want {
+				t.Errorf("Caps.Chat = %v, want %v", got.Caps.Chat, want)
+			}
+			if got.Attention != AttentionNone {
+				t.Errorf("Attention = %q, want none", got.Attention)
+			}
+		})
+	}
+}
+
+func TestHistoryAttributionStillBlocksOnQuestion(t *testing.T) {
+	key := "claude/s1"
+	hooks, crew := historyLayers("claude", "s1")
+	hooks.State = StateBlocked
+	hooks.Question = &Question{Text: "run tests?", Via: "pane"}
+	r := NewRegistry(DefaultOrder)
+	r.Apply(Delta{Source: "hooks", Key: key, Run: hooks})
+	r.Apply(Delta{Source: "crew", Key: key, Run: crew})
+
+	got := firstRun(t, r)
+	if got.State != StateBlocked || got.Attention != AttentionNeedsYou {
+		t.Fatalf("state %q attention %q, want blocked and needs-you", got.State, got.Attention)
+	}
+}
+
+func TestHistoryLayerAloneListsNothing(t *testing.T) {
+	_, crew := historyLayers("claude", "s1")
+	r := NewRegistry(DefaultOrder)
+	r.Apply(Delta{Source: "crew", Key: "claude/s1", Run: crew})
+	if snap := r.Snapshot(); len(snap) != 0 {
+		t.Fatalf("Snapshot = %+v, want empty", snap)
+	}
+}
+
+func TestPeerHistoryRunDoesNotShadowCrewRemoteRow(t *testing.T) {
+	remoteKey := CrewRemoteKey("c1", "b")
+	remote := Run{Role: RoleWorker, Branch: "b", Agent: "claude", Crew: &CrewRef{Name: "c1", Origin: "peer", Host: "mbp"}}
+	for _, history := range []bool{true, false} {
+		t.Run(fmt.Sprintf("history=%v", history), func(t *testing.T) {
+			r := NewRegistry(DefaultOrder)
+			r.Apply(Delta{Source: "crew", Key: remoteKey, Run: remote})
+			r.Apply(Delta{Source: PeerLayer, Key: PeerKey("mbp", "pane-3"), Run: Run{
+				Role: RoleWorker, Branch: "b", Agent: "claude", Host: "mbp", Crew: &CrewRef{Name: "c1", History: history},
+			}})
+			var listed bool
+			for _, run := range r.Snapshot() {
+				if run.ID == idFor(remoteKey) {
+					listed = true
+				}
+			}
+			if listed != history {
+				t.Errorf("crewremote row listed = %v, want %v", listed, history)
+			}
+		})
 	}
 }

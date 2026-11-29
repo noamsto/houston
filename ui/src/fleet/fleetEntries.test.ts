@@ -446,3 +446,37 @@ describe('fleetEntries: stale peer group', () => {
     expect(d.counts.ended).toBe(1)
   })
 })
+
+describe('fleetEntries: crew history sessions', () => {
+  const history = (id: string, p: Partial<Run> = {}) =>
+    worker(id, '1700-1', { state: 'done', branch: 'feat/x', crew: { name: '1700-1', history: true }, ...p })
+
+  it('nests a history run in its dispatcher group without counting it', () => {
+    const runs = [dispatcher('d1', '1700-1', { state: 'idle' }), worker('w1', '1700-1'), history('sess-a')]
+    const d = fleetEntries(runs, 'all', now, 'dispatcher')[0]
+    if (d.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
+    expect(ids(d.members).sort()).toEqual(['sess-a', 'w1'])
+    expect(d.counts.working).toBe(1)
+    expect(d.counts.ended).toBe(0)
+  })
+
+  it('nests a history run in an orphan crew group', () => {
+    const runs = [worker('w1', '1700-1'), history('sess-a')]
+    const c = fleetEntries(runs, 'all', now, 'dispatcher')[0]
+    if (c.kind !== 'crew') throw new Error('expected a crew entry')
+    expect(ids(c.members).sort()).toEqual(['sess-a', 'w1'])
+    expect(c.counts.working).toBe(1)
+    expect(c.counts.ended).toBe(0)
+  })
+
+  it('still counts a blocked history run in needsYou but not in counts', () => {
+    const runs = [
+      dispatcher('d1', '1700-1', { state: 'idle' }),
+      history('sess-a', { state: 'blocked', attention: 'needs-you' }),
+    ]
+    const d = fleetEntries(runs, 'all', now, 'dispatcher')[0]
+    if (d.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
+    expect(d.needsYou).toBe(1)
+    expect(d.counts.needsYou).toBe(0)
+  })
+})

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { CrewFeedList } from './CrewFeedList'
+import { workersByBranch } from './crewsModel'
 import type { FeedEntry, FeedKind } from '../api/crewFeed'
 import type { Run } from '../api/runs'
 import type { UseCrewFeedResult } from '../hooks/useCrewFeed'
@@ -203,5 +204,14 @@ describe('CrewFeedList', () => {
     rerender(<CrewFeedList runId="d1" crew="c1" host="local" runs={[]} />)
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(retry).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('workersByBranch', () => {
+  it('keeps the live worker when a history run shares its branch', () => {
+    const live = worker({ id: 'w1' })
+    const hist = worker({ id: 'sess-a', crew: { name: 'c1', history: true } })
+    expect(workersByBranch([live, hist], 'c1', 'local').get('feat/a')).toBe(live)
+    expect(workersByBranch([hist, live], 'c1', 'local').get('feat/a')).toBe(live)
   })
 })

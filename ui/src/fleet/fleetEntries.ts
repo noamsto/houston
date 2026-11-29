@@ -1,6 +1,6 @@
 import type { Run } from '../api/runs'
 import type { Mode } from '../api/mode'
-import { bucket, type CrewCounts } from './crewsModel'
+import { bucket, isCrewHistory, type CrewCounts } from './crewsModel'
 import { filterRuns, projectOf, rank, stableOrder, type Filter } from './fleetList'
 import { isFresh, needsYou } from './staleness'
 
@@ -60,7 +60,7 @@ function crewProject(members: Run[]): string | undefined {
 
 function summarize(members: Run[], now: number) {
   const counts: CrewCounts = { working: 0, needsYou: 0, stuck: 0, done: 0, idle: 0, ended: 0 }
-  for (const m of members) counts[bucket(m, now)]++
+  for (const m of members) if (!isCrewHistory(m)) counts[bucket(m, now)]++
   return { counts, needsYou: members.filter((m) => needsYou(m, now)).length }
 }
 

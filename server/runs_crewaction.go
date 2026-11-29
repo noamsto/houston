@@ -152,6 +152,9 @@ type crewConfirm struct {
 // ownedItem finds id in view among the items run may act on: a worker's own
 // items, or a dispatcher's crew-scoped (branchless) items.
 func ownedItem(view crewview.Overview, run runs.Run, id string) (crewview.Item, bool) {
+	if run.Crew.History {
+		return crewview.Item{}, false
+	}
 	for _, it := range view.Attention {
 		if it.ID != id || it.Crew != run.Crew.Name {
 			continue

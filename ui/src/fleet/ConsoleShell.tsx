@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import type { Run } from '../api/runs'
+import { isCrewHistory } from './crewsModel'
 import { isHistory, needsYou } from './staleness'
 import { filterRuns, groupByHost, crewShortId, stuckCount, type Filter } from './fleetList'
 import { entryRuns } from './entryRuns'
@@ -66,7 +67,7 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
       if (r.role !== 'worker' || !name) continue
       // The rail is a navigation of work in flight; a crew whose only runs are
       // history (a merged PR with no session left) is not offered here.
-      if (isHistory(r, now)) continue
+      if (isCrewHistory(r) || isHistory(r, now)) continue
       const list = byCrew.get(name)
       if (list) list.push(r)
       else byCrew.set(name, [r])

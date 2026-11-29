@@ -2,6 +2,7 @@ import type { DispatchOptions, DispatchRepo } from '../api/dispatch'
 import { NEW_CREW } from '../api/dispatch'
 import type { Run } from '../api/runs'
 import { agoLabel } from './format'
+import { isCrewHistory } from './crewsModel'
 
 export interface DispatchPrefs {
   mode?: 'worker' | 'dispatcher'
@@ -192,7 +193,7 @@ export function findDispatchedRun(runs: Run[], branch: string, crew?: string, ho
   const peer = host && host !== 'local' ? host : undefined
   let best: Run | undefined
   for (const r of runs) {
-    if (r.removed) continue
+    if (r.removed || isCrewHistory(r)) continue
     if (peer ? r.host !== peer : r.host) continue
     if (r.branch !== branch) continue
     if (crew !== undefined && r.crew?.name && r.crew.name !== crew) continue

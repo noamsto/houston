@@ -145,6 +145,7 @@ type CrewRef struct {
 	Host       string          `json:"host,omitempty"`        // crew's host name for a remote_worker or peer row; "" for local.
 	Attention  []CrewAttention `json:"attention,omitempty"`   // crew's attention items for this worker, or for a dispatcher run its crew-scoped items.
 	ViewNotice string          `json:"view_notice,omitempty"` // dispatcher runs: why crew's view is unavailable or unsupported, and the errors it reports; a held worker (Run.Stale): crewRosterHeldNote.
+	History    bool            `json:"history,omitempty"`     // One of a crew worker's past or extra sessions, attributed by bus and branch; not the worker itself. Crew bus only.
 
 	// LiveWorkers counts the crew's unfinished workers. Only a dispatcher's crew
 	// layer sets it, for attentionOf; never on the wire.

@@ -402,6 +402,12 @@ describe('findDispatchedRun', () => {
     expect(findDispatchedRun([r], 'feat/x')).toBeUndefined()
   })
 
+  it('returns the worker even when a history run on the branch is newer', () => {
+    const w = run({ id: 'w', branch: 'feat/x', crew: { name: 'c' }, since: 100 })
+    const h = run({ id: 'sess-a', branch: 'feat/x', crew: { name: 'c', history: true }, since: 200 })
+    expect(findDispatchedRun([w, h], 'feat/x', 'c')).toBe(w)
+  })
+
   it('excludes removed runs', () => {
     const r = run({ id: 'r1', branch: 'feat/x', removed: true })
     expect(findDispatchedRun([r], 'feat/x')).toBeUndefined()
