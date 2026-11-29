@@ -37,9 +37,9 @@ describe('standby attention', () => {
   it('sorts below needs-you, stuck and done', () => {
     const runs = [
       standby(),
-      run({ id: 'done', state: 'done', attention: 'done', since: 1 }),
-      run({ id: 'stuck', attention: 'stuck', since: 1 }),
-      run({ id: 'blocked', state: 'blocked', since: 1 }),
+      run({ id: 'done', state: 'done', attention: 'done', started_at: 1 }),
+      run({ id: 'stuck', attention: 'stuck', started_at: 1 }),
+      run({ id: 'blocked', state: 'blocked', started_at: 1 }),
     ]
     expect(filterRuns(runs, 'active', now).map((r) => r.id)).toEqual(['blocked', 'stuck', 'done', 'standby'])
   })
@@ -97,9 +97,9 @@ describe('filterRuns', () => {
 
   it('active sort puts fresh blocked first then newest-started first', () => {
     const runs = [
-      run({ id: 'old-running', state: 'running', since: 100 }),
-      run({ id: 'fresh-blocked', state: 'blocked', since: 50 }),
-      run({ id: 'new-running', state: 'running', since: 200 }),
+      run({ id: 'old-running', state: 'running', started_at: 100 }),
+      run({ id: 'fresh-blocked', state: 'blocked', started_at: 50 }),
+      run({ id: 'new-running', state: 'running', started_at: 200 }),
     ]
     const result = filterRuns(runs, 'active', now)
     expect(result.map((r) => r.id)).toEqual(['fresh-blocked', 'new-running', 'old-running'])
@@ -109,8 +109,8 @@ describe('filterRuns', () => {
     const runs = [
       run({ id: 'plain' }),
       run({ id: 'stale-stuck', attention: 'stuck', updated_at: nowSec - 2 * HOUR }),
-      run({ id: 'older-stuck', attention: 'stuck', since: 10 }),
-      run({ id: 'fresh-stuck', attention: 'stuck', since: 20 }),
+      run({ id: 'older-stuck', attention: 'stuck', started_at: 10 }),
+      run({ id: 'fresh-stuck', attention: 'stuck', started_at: 20 }),
       run({ id: 'done', attention: 'done' }),
     ]
     expect(filterRuns(runs, 'stuck', now).map((r) => r.id)).toEqual(['fresh-stuck', 'older-stuck', 'stale-stuck'])
@@ -138,12 +138,12 @@ describe('filterRuns', () => {
 
   it('sorts fresh needs-you > stuck > done > rest, ties by start time', () => {
     const runs = [
-      run({ id: 'rest-new', since: 60 }),
-      run({ id: 'done-old', state: 'done', attention: 'done', since: 30 }),
-      run({ id: 'done-new', state: 'done', attention: 'done', since: 40 }),
-      run({ id: 'stuck', attention: 'stuck', since: 50 }),
-      run({ id: 'blocked', state: 'blocked', since: 10 }),
-      run({ id: 'rest-old', since: 20 }),
+      run({ id: 'rest-new', started_at: 60 }),
+      run({ id: 'done-old', state: 'done', attention: 'done', started_at: 30 }),
+      run({ id: 'done-new', state: 'done', attention: 'done', started_at: 40 }),
+      run({ id: 'stuck', attention: 'stuck', started_at: 50 }),
+      run({ id: 'blocked', state: 'blocked', started_at: 10 }),
+      run({ id: 'rest-old', started_at: 20 }),
     ]
     expect(filterRuns(runs, 'active', now).map((r) => r.id)).toEqual([
       'blocked', 'stuck', 'done-new', 'done-old', 'rest-new', 'rest-old',
@@ -155,17 +155,17 @@ describe('filterRuns', () => {
 
   it('keeps a run in place when its updated_at changes', () => {
     const mk = (u: number) => [
-      run({ id: 'a', since: 100, updated_at: nowSec }),
-      run({ id: 'b', since: 200, updated_at: u }),
+      run({ id: 'a', started_at: 100, updated_at: nowSec }),
+      run({ id: 'b', started_at: 200, updated_at: u }),
     ]
     expect(filterRuns(mk(nowSec - 50), 'active', now).map((r) => r.id)).toEqual(['b', 'a'])
     expect(filterRuns(mk(nowSec), 'active', now).map((r) => r.id)).toEqual(['b', 'a'])
   })
 
   it('moves a run when its rank changes', () => {
-    const base = [run({ id: 'a', since: 100 }), run({ id: 'b', since: 200 })]
+    const base = [run({ id: 'a', started_at: 100 }), run({ id: 'b', started_at: 200 })]
     expect(filterRuns(base, 'active', now).map((r) => r.id)).toEqual(['b', 'a'])
-    const blocked = [run({ id: 'a', since: 100, state: 'blocked' }), base[1]]
+    const blocked = [run({ id: 'a', started_at: 100, state: 'blocked' }), base[1]]
     expect(filterRuns(blocked, 'active', now).map((r) => r.id)).toEqual(['a', 'b'])
   })
 

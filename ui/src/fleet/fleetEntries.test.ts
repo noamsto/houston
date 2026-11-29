@@ -39,8 +39,8 @@ const ids = (rs: Run[]) => rs.map((r) => r.id)
 describe('fleetEntries: standby dispatcher', () => {
   it('ranks a standby head with a fresh blocked member with needs-you', () => {
     const runs = [
-      run({ id: 'stuck', attention: 'stuck', since: 100 }),
-      dispatcher('d1', '1700-1', { state: 'idle', attention: 'standby', since: 50 }),
+      run({ id: 'stuck', attention: 'stuck', started_at: 100 }),
+      dispatcher('d1', '1700-1', { state: 'idle', attention: 'standby', started_at: 50 }),
       worker('w1', '1700-1', { state: 'blocked', attention: 'needs-you' }),
     ]
     const es = fleetEntries(runs, 'active', now, 'dispatcher')
@@ -52,11 +52,11 @@ describe('fleetEntries: standby dispatcher', () => {
 
   it('does not lift a lone standby head above stuck, done or needs-you runs', () => {
     const runs = [
-      dispatcher('d1', '1700-1', { state: 'idle', attention: 'standby', since: 900 }),
+      dispatcher('d1', '1700-1', { state: 'idle', attention: 'standby', started_at: 900 }),
       worker('w1', '1700-1'),
-      run({ id: 'done', state: 'done', attention: 'done', since: 1 }),
-      run({ id: 'stuck', attention: 'stuck', since: 1 }),
-      run({ id: 'blocked', state: 'blocked', since: 1 }),
+      run({ id: 'done', state: 'done', attention: 'done', started_at: 1 }),
+      run({ id: 'stuck', attention: 'stuck', started_at: 1 }),
+      run({ id: 'blocked', state: 'blocked', started_at: 1 }),
     ]
     const es = fleetEntries(runs, 'active', now, 'dispatcher')
     expect(keys(es)).toEqual(['blocked', 'stuck', 'done', 'd1'])
@@ -69,8 +69,8 @@ describe('fleetEntries: standby dispatcher', () => {
 describe('fleetEntries: dispatcher groups', () => {
   it('raises the dispatcher entry for a needs-you worker without changing the global count', () => {
     const runs = [
-      run({ id: 'solo', since: 100 }),
-      dispatcher('d1', '1700-1', { state: 'idle', since: 50 }),
+      run({ id: 'solo', started_at: 100 }),
+      dispatcher('d1', '1700-1', { state: 'idle', started_at: 50 }),
       worker('w1', '1700-1', { state: 'blocked', attention: 'needs-you' }),
       worker('w2', '1700-1'),
     ]
@@ -89,8 +89,8 @@ describe('fleetEntries: dispatcher groups', () => {
 
   it('gives two dispatchers in one project only their own crew', () => {
     const runs = [
-      dispatcher('d1', '1700-1', { project: 'p', since: 2 }),
-      dispatcher('d2', '1700-2', { project: 'p', since: 1 }),
+      dispatcher('d1', '1700-1', { project: 'p', started_at: 2 }),
+      dispatcher('d2', '1700-2', { project: 'p', started_at: 1 }),
       worker('a', '1700-1', { project: 'p' }),
       worker('b', '1700-2', { project: 'p' }),
       worker('c', '1700-2', { project: 'p' }),
@@ -208,10 +208,10 @@ describe('fleetEntries: dispatcher groups', () => {
 
 describe('fleetEntries: flat modes', () => {
   const runs = [
-    dispatcher('d1', '1700-1', { since: 5 }),
-    worker('w1', '1700-1', { state: 'blocked', since: 9 }),
-    worker('w2', '1700-1', { since: 8 }),
-    run({ id: 'solo', since: 7 }),
+    dispatcher('d1', '1700-1', { started_at: 5 }),
+    worker('w1', '1700-1', { state: 'blocked', started_at: 9 }),
+    worker('w2', '1700-1', { started_at: 8 }),
+    run({ id: 'solo', started_at: 7 }),
     run({ id: 'old', state: 'done', updated_at: nowSec - 2 * HOUR }),
   ]
   for (const mode of ['tmux', null] as const) {
@@ -228,19 +228,19 @@ describe('fleetEntries: flat modes', () => {
 describe('fleetEntries: ranking and stability', () => {
   it('ranks a dispatcher with a needs-you worker above a quiet solo run', () => {
     const runs = [
-      run({ id: 'solo', since: 1000 }),
-      dispatcher('d1', '1-1', { state: 'idle', since: 1 }),
+      run({ id: 'solo', started_at: 1000 }),
+      dispatcher('d1', '1-1', { state: 'idle', started_at: 1 }),
       worker('w1', '1-1', { state: 'blocked' }),
     ]
     expect(keys(fleetEntries(runs, 'active', now, 'dispatcher'))).toEqual(['d1', 'solo'])
-    const quiet = [runs[0], dispatcher('d1', '1-1', { state: 'idle', since: 1 }), worker('w1', '1-1')]
+    const quiet = [runs[0], dispatcher('d1', '1-1', { state: 'idle', started_at: 1 }), worker('w1', '1-1')]
     expect(keys(fleetEntries(quiet, 'active', now, 'dispatcher'))).toEqual(['solo', 'd1'])
   })
 
   it('does not reorder when a member only changes its activity text', () => {
     const build = (text: string) => [
-      dispatcher('d1', '1-1', { since: 10 }),
-      dispatcher('d2', '1-2', { since: 20 }),
+      dispatcher('d1', '1-1', { started_at: 10 }),
+      dispatcher('d2', '1-2', { started_at: 20 }),
       worker('w1', '1-1', { activity: { tool: text } as Run['activity'], updated_at: nowSec - 5 }),
       worker('w2', '1-2'),
     ]
@@ -248,10 +248,27 @@ describe('fleetEntries: ranking and stability', () => {
     expect(keys(fleetEntries(build('b'), 'active', now, 'dispatcher'))).toEqual(['d2', 'd1'])
   })
 
+  it('keeps entry order when only state and since change within a rank', () => {
+    const build = (state: Run['state'], memberState: Run['state'], since: (startedAt: number) => number) => [
+      run({ id: 'solo-a', started_at: 100, state, since: since(100) }),
+      run({ id: 'solo-b', started_at: 300, state: memberState, since: since(300) }),
+      dispatcher('d1', '1-1', { started_at: 200, state, since: since(200) }),
+      worker('w1', '1-1', { started_at: 50, state: memberState, since: since(50) }),
+      dispatcher('d2', '1-2', { started_at: 400, state: memberState, since: since(400) }),
+      worker('w2', '1-2', { started_at: 60, state, since: since(60) }),
+      worker('h1', '1800-3', { started_at: 70, state, since: since(70) }),
+      worker('h2', '1900-4', { started_at: 80, state: memberState, since: since(80) }),
+    ]
+    const want = ['crew:local:1900-4', 'crew:local:1800-3', 'd2', 'solo-b', 'd1', 'solo-a']
+    expect(keys(fleetEntries(build('thinking', 'running', (t) => t), 'active', now, 'dispatcher'))).toEqual(want)
+    // since runs opposite to started_at here: sorting on it would flip the order
+    expect(keys(fleetEntries(build('idle', 'thinking', (t) => 1000 - t), 'active', now, 'dispatcher'))).toEqual(want)
+  })
+
   it('reorders when a member turns blocked', () => {
     const build = (state: Run['state']) => [
-      dispatcher('d1', '1-1', { since: 10 }),
-      dispatcher('d2', '1-2', { since: 20 }),
+      dispatcher('d1', '1-1', { started_at: 10 }),
+      dispatcher('d2', '1-2', { started_at: 20 }),
       worker('w1', '1-1', { state }),
       worker('w2', '1-2'),
     ]
@@ -262,9 +279,9 @@ describe('fleetEntries: ranking and stability', () => {
   it('sorts members by rank then start order', () => {
     const runs = [
       dispatcher('d1', '1-1'),
-      worker('old', '1-1', { since: 1 }),
-      worker('new', '1-1', { since: 9 }),
-      worker('blk', '1-1', { since: 5, state: 'blocked' }),
+      worker('old', '1-1', { started_at: 1 }),
+      worker('new', '1-1', { started_at: 9 }),
+      worker('blk', '1-1', { started_at: 5, state: 'blocked' }),
     ]
     const [d] = fleetEntries(runs, 'active', now, 'dispatcher')
     if (d.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
@@ -273,9 +290,9 @@ describe('fleetEntries: ranking and stability', () => {
 
   it('uses freshness first under the needs-you filter', () => {
     const runs = [
-      dispatcher('d-stale', '1-1', { since: 99, state: 'idle', updated_at: nowSec - 2 * HOUR }),
+      dispatcher('d-stale', '1-1', { started_at: 99, state: 'idle', updated_at: nowSec - 2 * HOUR }),
       worker('w-stale', '1-1', { state: 'blocked', updated_at: nowSec - 2 * HOUR }),
-      dispatcher('d-fresh', '1-2', { since: 1, state: 'idle' }),
+      dispatcher('d-fresh', '1-2', { started_at: 1, state: 'idle' }),
       worker('w-fresh', '1-2', { state: 'blocked' }),
     ]
     expect(keys(fleetEntries(runs, 'needs-you', now, 'dispatcher'))).toEqual(['d-fresh', 'd-stale'])
@@ -285,18 +302,18 @@ describe('fleetEntries: ranking and stability', () => {
 describe('fleetEntries: freshness under a filter', () => {
   it('ignores a head that does not match the filter when ranking by freshness', () => {
     const runs = [
-      dispatcher('d', '1-1', { since: 99 }),
+      dispatcher('d', '1-1', { started_at: 99 }),
       worker('w-stale', '1-1', { state: 'blocked', updated_at: nowSec - 2 * HOUR }),
-      run({ id: 'solo-fresh', state: 'blocked', since: 1 }),
+      run({ id: 'solo-fresh', state: 'blocked', started_at: 1 }),
     ]
     expect(keys(fleetEntries(runs, 'needs-you', now, 'dispatcher'))).toEqual(['solo-fresh', 'd'])
   })
 
   it('still counts a head that matches the filter', () => {
     const runs = [
-      dispatcher('d', '1-1', { since: 99, state: 'blocked' }),
+      dispatcher('d', '1-1', { started_at: 99, state: 'blocked' }),
       worker('w-stale', '1-1', { state: 'blocked', updated_at: nowSec - 2 * HOUR }),
-      run({ id: 'solo-fresh', state: 'blocked', since: 1 }),
+      run({ id: 'solo-fresh', state: 'blocked', started_at: 1 }),
     ]
     expect(keys(fleetEntries(runs, 'needs-you', now, 'dispatcher'))).toEqual(['d', 'solo-fresh'])
   })

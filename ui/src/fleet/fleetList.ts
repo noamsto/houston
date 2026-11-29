@@ -15,8 +15,8 @@ export function rank(r: Run, now: number): number {
 // Newest-started first, then id: neither moves while a run lives, so a run's
 // output never reshuffles the list.
 export function stableOrder(a: Run, b: Run): number {
-  const bySince = (b.since ?? 0) - (a.since ?? 0)
-  if (bySince !== 0) return bySince
+  const byStart = (b.started_at ?? 0) - (a.started_at ?? 0)
+  if (byStart !== 0) return byStart
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 

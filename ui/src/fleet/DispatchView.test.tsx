@@ -935,8 +935,8 @@ describe('DispatchView host picker', () => {
 
   it('submits to the peer and links its run, not a local one on the same branch', async () => {
     await renderOnB([
-      run({ id: 'pane-1', branch: 'feat/9-x', since: 5 }),
-      run({ id: 'peer-b.pane-3', host: 'b', branch: 'feat/9-x', since: 1 }),
+      run({ id: 'pane-1', branch: 'feat/9-x', started_at: 5 }),
+      run({ id: 'peer-b.pane-3', host: 'b', branch: 'feat/9-x', started_at: 1 }),
     ])
     submitDispatchMock.mockResolvedValue({ kind: 'started', workerId: 'w', branch: 'feat/9-x' })
     await submitTitle()
@@ -1076,8 +1076,8 @@ describe('DispatchView host picker', () => {
 
   it('a worker dispatch landing after a host switch links the dispatched host\'s run', async () => {
     await renderOnB([
-      run({ id: 'pane-1', branch: 'feat/9-x', since: 5 }),
-      run({ id: 'peer-b.pane-3', host: 'b', branch: 'feat/9-x', since: 1 }),
+      run({ id: 'pane-1', branch: 'feat/9-x', started_at: 5 }),
+      run({ id: 'peer-b.pane-3', host: 'b', branch: 'feat/9-x', started_at: 1 }),
     ])
     let resolve!: (o: DispatchOutcome) => void
     submitDispatchMock.mockReturnValue(new Promise((r) => { resolve = r }))

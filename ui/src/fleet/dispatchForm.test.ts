@@ -408,16 +408,16 @@ describe('findDispatchedRun', () => {
   })
 
   it('skips a newer peer run on the same branch', () => {
-    const local = run({ id: 'local', branch: 'feat/x', since: 100 })
-    const peer = run({ id: 'peer-b.x', branch: 'feat/x', since: 200, host: 'b' })
+    const local = run({ id: 'local', branch: 'feat/x', started_at: 100 })
+    const peer = run({ id: 'peer-b.x', branch: 'feat/x', started_at: 200, host: 'b' })
     expect(findDispatchedRun([local, peer], 'feat/x')).toBe(local)
     expect(findDispatchedRun([peer], 'feat/x')).toBeUndefined()
   })
 
   it('with a peer host returns only that host\'s run', () => {
-    const local = run({ id: 'local', branch: 'feat/x', since: 300 })
-    const peer = run({ id: 'peer-b.x', branch: 'feat/x', since: 200, host: 'b' })
-    const other = run({ id: 'peer-c.x', branch: 'feat/x', since: 400, host: 'c' })
+    const local = run({ id: 'local', branch: 'feat/x', started_at: 300 })
+    const peer = run({ id: 'peer-b.x', branch: 'feat/x', started_at: 200, host: 'b' })
+    const other = run({ id: 'peer-c.x', branch: 'feat/x', started_at: 400, host: 'c' })
     expect(findDispatchedRun([local, peer, other], 'feat/x', undefined, 'b')).toBe(peer)
     expect(findDispatchedRun([local, peer, other], 'feat/x')).toBe(local)
     expect(findDispatchedRun([local, peer], 'feat/x', undefined, 'local')).toBe(local)
@@ -436,10 +436,19 @@ describe('findDispatchedRun', () => {
     expect(findDispatchedRun([emptyCrew], 'feat/x', 'my-crew')).toBe(emptyCrew)
   })
 
-  it('picks the newest by since (falling back to updated_at)', () => {
-    const older = run({ id: 'older', branch: 'feat/x', since: 100, updated_at: 500 })
-    const newer = run({ id: 'newer', branch: 'feat/x', since: 200, updated_at: 300 })
+  it('picks the newest by started_at, then since, then updated_at', () => {
+    const older = run({ id: 'older', branch: 'feat/x', started_at: 100, since: 900, updated_at: 500 })
+    const newer = run({ id: 'newer', branch: 'feat/x', started_at: 200, since: 10, updated_at: 300 })
     expect(findDispatchedRun([older, newer], 'feat/x')).toBe(newer)
+    expect(findDispatchedRun([newer, older], 'feat/x')).toBe(newer)
+
+    const s1 = run({ id: 's1', branch: 'feat/x', since: 100, updated_at: 500 })
+    const s2 = run({ id: 's2', branch: 'feat/x', since: 200, updated_at: 300 })
+    expect(findDispatchedRun([s1, s2], 'feat/x')).toBe(s2)
+
+    const u1 = run({ id: 'u1', branch: 'feat/x', updated_at: 100 })
+    const u2 = run({ id: 'u2', branch: 'feat/x', updated_at: 200 })
+    expect(findDispatchedRun([u1, u2], 'feat/x')).toBe(u2)
   })
 })
 

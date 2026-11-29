@@ -55,7 +55,11 @@ type Run struct {
 	// State.
 	Background []BackgroundTask `json:"background,omitempty"`
 
+	// Since is when the current state was entered; StartedAt is fixed while the
+	// run is listed (bar a one-time move to an earlier layer-reported start), so
+	// a list can sort on it without reordering.
 	Since     int64 `json:"since,omitempty"`
+	StartedAt int64 `json:"started_at,omitempty"`
 	UpdatedAt int64 `json:"updated_at"`
 
 	// Session is the hub session id the hooks layer named. Internal — used to

@@ -278,6 +278,7 @@ func TestSignatureCoversSessionAndChat(t *testing.T) {
 		{"DraftKey", Run{Agent: "claude", DraftKey: "k"}},
 		{"Caps.Chat", Run{Agent: "claude", Caps: Caps{Chat: true}}},
 		{"Background", Run{Agent: "claude", Background: []BackgroundTask{{ID: "b1", Kind: "shell"}}}},
+		{"StartedAt", Run{Agent: "claude", StartedAt: 5}},
 	} {
 		if runSignature(base) == runSignature(tt.after) {
 			t.Errorf("signature ignores %s — a change to it would never reach a subscriber", tt.name)
@@ -526,6 +527,8 @@ func TestMergeIntoCoversEveryField(t *testing.T) {
 			continue // computed in composeLocked from the layers, never merged
 		case "DraftKey":
 			continue // derived in composeLocked from the merged Tmux ref and Session
+		case "StartedAt":
+			continue // stamped by the registry (stampLocked) from the layers' times, not merged
 		}
 		if v.Field(i).IsZero() {
 			t.Errorf("mergeInto drops %s — it will never reach the API", tp.Field(i).Name)
@@ -1661,5 +1664,109 @@ func TestCapsForACrewRemoteRow(t *testing.T) {
 				t.Error("Caps.Reply = false, want true for a local crew layer")
 			}
 		})
+	}
+}
+
+func clockAt(sec *int64) func() time.Time {
+	return func() time.Time { return time.Unix(*sec, 0) }
+}
+
+func TestStartedAtStableAcrossStateChanges(t *testing.T) {
+	r := NewRegistry(DefaultOrder)
+	now := int64(1000)
+	r.now = clockAt(&now)
+
+	for i, st := range []State{StateRunning, StateThinking, StateIdle, StateRunning} {
+		now += 10
+		r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{Agent: "claude", State: st, Since: now}})
+		got := firstRun(t, r)
+		if got.StartedAt != 1010 {
+			t.Fatalf("step %d: StartedAt = %d, want 1010", i, got.StartedAt)
+		}
+		if got.Since != now {
+			t.Fatalf("step %d: Since = %d, want %d", i, got.Since, now)
+		}
+	}
+}
+
+func TestStartedAtBroadcastAndUpgrade(t *testing.T) {
+	r := NewRegistry(DefaultOrder)
+	now := int64(1000)
+	r.now = clockAt(&now)
+	sub := r.Subscribe()
+	defer r.Unsubscribe(sub)
+
+	next := func() Run {
+		t.Helper()
+		select {
+		case p := <-sub:
+			return p
+		default:
+			t.Fatal("no broadcast")
+			return Run{}
+		}
+	}
+
+	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude"}})
+	if got := next(); got.StartedAt != 1000 {
+		t.Fatalf("first listing StartedAt = %d, want 1000", got.StartedAt)
+	}
+
+	now = 2000
+	r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{State: StateRunning, StartedAt: 500}})
+	if got := next(); got.StartedAt != 500 {
+		t.Fatalf("upgrade StartedAt = %d, want 500", got.StartedAt)
+	}
+
+	r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{State: StateIdle, StartedAt: 400}})
+	if got := next(); got.StartedAt != 500 {
+		t.Fatalf("later change moved StartedAt to %d, want 500", got.StartedAt)
+	}
+}
+
+func TestStartedAtNotMovedLaterBySourceTime(t *testing.T) {
+	r := NewRegistry(DefaultOrder)
+	now := int64(1000)
+	r.now = clockAt(&now)
+
+	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude"}})
+	r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{State: StateRunning, StartedAt: 1500}})
+	if got := firstRun(t, r).StartedAt; got != 1000 {
+		t.Fatalf("StartedAt = %d, want first-seen 1000 (a later source time must not move it)", got)
+	}
+}
+
+func TestStartedAtDroppedWhenUnlistedAndRestamped(t *testing.T) {
+	r := NewRegistry(DefaultOrder)
+	now := int64(1000)
+	r.now = clockAt(&now)
+
+	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude"}})
+	r.Apply(Delta{Source: "tmux", Key: "%1", Gone: true})
+	if _, ok := r.started["%1"]; ok {
+		t.Fatal("stamp survived the run being unlisted")
+	}
+
+	now = 3000
+	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude"}})
+	if got := firstRun(t, r).StartedAt; got != 3000 {
+		t.Fatalf("relisted StartedAt = %d, want 3000", got)
+	}
+}
+
+func TestStartedAtNotStampedUntilListed(t *testing.T) {
+	r := NewRegistry(DefaultOrder)
+	now := int64(1000)
+	r.now = clockAt(&now)
+
+	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Branch: "main"}})
+	if _, ok := r.started["%1"]; ok {
+		t.Fatal("a shell with no agent was stamped")
+	}
+
+	now = 2000
+	r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{Agent: "claude"}})
+	if got := firstRun(t, r).StartedAt; got != 2000 {
+		t.Fatalf("StartedAt = %d, want 2000 (the time it became listed)", got)
 	}
 }

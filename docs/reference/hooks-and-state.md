@@ -155,6 +155,7 @@ router, not the agent — and isn't read anywhere in houston.
   |---|---|---|
   | `State`, `Tool`, `ToolInputHint`, `LastMessage` | mod fold (`LastMessage`: the Notification message, else `Claude needs your permission to use <tool>`, only while a dialog is pending) | hook state |
   | `Since`, `UpdatedAt` | mod's last state change / max(hook, mod `Active`) | hook |
+  | `StartedAt` | none (the mod carries no start time) | hook |
   | `Asks` | `questionTail` of the Stop record's `last` once a main-loop `stop` was seen this turn, so it shows before the transcript tail | transcript |
   | `Background` | mod list once `BGKnown` | transcript `bgTracker` |
   | dismissed-dialog heal | off (`turn.complete` covers dismissals and interrupts) | on |
