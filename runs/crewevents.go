@@ -35,6 +35,8 @@ type eventTails struct {
 	mu    sync.Mutex
 	roots map[string]string
 	tails map[string]*busTail
+	// scoped holds the tails of crews read with `--crew`: bus -> crew id -> tail.
+	scoped map[string]map[string]*busTail
 }
 
 // busTail is one bus's position and fold.
@@ -46,20 +48,43 @@ type busTail struct {
 }
 
 func newEventTails(run crewview.Runner) *eventTails {
-	return &eventTails{run: run, roots: map[string]string{}, tails: map[string]*busTail{}}
+	return &eventTails{run: run, roots: map[string]string{}, tails: map[string]*busTail{}, scoped: map[string]map[string]*busTail{}}
 }
 
 // advance reads the rows bus gained since the last call, from the bus crew
 // resolves in root, into feed (when not nil) and the identity fold. A failed
 // read keeps what was folded; it is logged once per distinct error.
 func (e *eventTails) advance(ctx context.Context, bus, root string, feed *crewfeed.Store) {
+	e.advanceTail(ctx, bus, root, "", feed)
+}
+
+// advanceCrew is advance for one crew read with `--crew`, which crew's
+// unscoped view leaves out when the crew keeps its log in its own state dir.
+// Its rows join the bus's identity but not the activity feed.
+func (e *eventTails) advanceCrew(ctx context.Context, bus, root, crew string) {
+	e.advanceTail(ctx, bus, root, crew, nil)
+}
+
+func (e *eventTails) advanceTail(ctx context.Context, bus, root, crew string, feed *crewfeed.Store) {
 	e.mu.Lock()
 	e.roots[bus] = root
-	t, known := e.tails[bus]
-	first := !known || t == nil
-	if first {
+	var t *busTail
+	if crew == "" {
+		t = e.tails[bus]
+	} else {
+		t = e.scoped[bus][crew]
+	}
+	first := t == nil
+	if t == nil {
 		t = &busTail{crews: map[string]bool{}}
-		e.tails[bus] = t
+		if crew == "" {
+			e.tails[bus] = t
+		} else {
+			if e.scoped[bus] == nil {
+				e.scoped[bus] = map[string]*busTail{}
+			}
+			e.scoped[bus][crew] = t
+		}
 	}
 	cursor := t.cursor
 	e.mu.Unlock()
@@ -69,7 +94,13 @@ func (e *eventTails) advance(ctx context.Context, bus, root string, feed *crewfe
 		if cursor == "" {
 			limit = firstEventsLimit
 		}
-		page, err := crewview.FetchEvents(ctx, e.run, root, cursor, limit)
+		var page crewview.EventsPage
+		var err error
+		if crew == "" {
+			page, err = crewview.FetchEvents(ctx, e.run, root, cursor, limit)
+		} else {
+			page, err = crewview.FetchCrewEvents(ctx, e.run, root, crew, cursor, limit)
+		}
 		if err != nil {
 			e.fail(bus, t, err)
 			if first && feed != nil {
@@ -141,11 +172,26 @@ func (t *busTail) warnLocked(bus, msg string) {
 func (e *eventTails) identity(bus string) map[string]crewIdentity {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t := e.tails[bus]
-	if t == nil {
-		return map[string]crewIdentity{}
+	out := map[string]crewIdentity{}
+	if t := e.tails[bus]; t != nil {
+		maps.Copy(out, t.fold.result())
 	}
-	return maps.Clone(t.fold.result())
+	for _, t := range e.scoped[bus] {
+		for branch, id := range t.fold.result() {
+			if cur, ok := out[branch]; !ok || cur.lastActivity < id.lastActivity {
+				out[branch] = id
+			}
+		}
+	}
+	return out
+}
+
+// crewHasRows reports whether bus's unscoped log named crew.
+func (e *eventTails) crewHasRows(bus, crew string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.tails[bus]
+	return t != nil && t.crews[crew]
 }
 
 // crewsOn lists the crew ids bus's log names.
@@ -154,6 +200,9 @@ func (e *eventTails) crewsOn(bus string) map[string]bool {
 	defer e.mu.Unlock()
 	out := map[string]bool{}
 	if t := e.tails[bus]; t != nil {
+		maps.Copy(out, t.crews)
+	}
+	for _, t := range e.scoped[bus] {
 		maps.Copy(out, t.crews)
 	}
 	return out

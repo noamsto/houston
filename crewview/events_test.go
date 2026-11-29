@@ -82,6 +82,21 @@ func TestFetchEventsArgs(t *testing.T) {
 	}
 }
 
+func TestFetchCrewEventsArgs(t *testing.T) {
+	var calls []call
+	run := fakeRunner(eventsDoc+"\n", nil, &calls)
+	if _, err := FetchCrewEvents(context.Background(), run, "/repo", "1795-23", "7:120", 0); err != nil {
+		t.Fatal(err)
+	}
+	want := []call{{"/repo", []string{"dash", "--json", "--view", "events", "--crew", "1795-23", "--since", "7:120"}}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %v, want %v", calls, want)
+	}
+	if _, err := FetchCrewEvents(context.Background(), run, "/repo", "--json", "", 0); err == nil || len(calls) != 1 {
+		t.Errorf("a flag-shaped crew id reached crew: err=%v calls=%v", err, calls)
+	}
+}
+
 func TestInitCrew(t *testing.T) {
 	var calls []call
 	res, err := InitCrew(context.Background(), fakeRunner(`{"id":"c1","dir":"/s/crews/c1","log":"/s/crews/c1/events.jsonl","created":true}`+"\n", nil, &calls), "/repo", "c1")

@@ -348,6 +348,16 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 			wg.Go(func() { s.events.advance(ctx, bus, root, s.feed) })
 		}
 		wg.Wait()
+		// A crew kept in its own state dir is absent from crew's unscoped events
+		// view, so each crew its overview lists without rows is read by id.
+		for bus, bv := range busViews {
+			for _, crewID := range slices.Sorted(maps.Keys(viewCrews(bv.ov))) {
+				if !s.events.crewHasRows(bus, crewID) {
+					wg.Go(func() { s.events.advanceCrew(ctx, bus, advance[bus], crewID) })
+				}
+			}
+		}
+		wg.Wait()
 		cancel()
 	}
 	buses := slices.Sorted(maps.Keys(joins))
@@ -431,7 +441,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 				continue
 			}
 			join := func(stuckOK bool) (string, bool) {
-				p, n := resolvePaneWith(bus, branch, FromCrewState(id.state), id.statusTS/1000, id.session, id.engineSession, hookPanes, wins, panes, s.crewDir, s.procStart, stuckOK, promptFree)
+				p, n := resolvePaneWith(workerBus(bus, id.crew, id), branch, FromCrewState(id.state), id.statusTS/1000, id.session, id.engineSession, hookPanes, wins, panes, s.crewDir, s.procStart, stuckOK, promptFree)
 				return p, n == 1
 			}
 			if p, ok := join(false); ok {
@@ -465,23 +475,24 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 
 		project := ProjectFromCommonDir(filepath.Dir(bus))
 		for branch, b := range vr.local {
+			joinBus := workerBus(bus, b.Crew.Name, ids[branch])
 			routed := routeCrewQuestion(b, dispatcherLive(joinedOn, b.Crew.Name), now)
 			if home := homes[b.Crew.Name]; home != "" {
 				routed.Crew.Home = home
 			}
-			routed.Project = project
+			routed.Project = ProjectFromCommonDir(filepath.Dir(joinBus))
 			routed.Role = RoleWorker
 			routed.CrewBus = bus
-			routed.Worktree = worktreeFor(bus, branch, wins, s.crewDir)
+			routed.Worktree = worktreeFor(joinBus, branch, wins, s.crewDir)
 			if spliced[rowKey{b.Crew.Name, b.Branch}] {
 				routed.Stale, routed.Crew.ViewNotice = true, crewRosterHeldNote
 			}
-			paneID, candidates := resolvePaneWith(bus, branch, b.State, b.UpdatedAt, b.session, b.CrewSession, hookPanes, wins, panes, s.crewDir, s.procStart, false, promptFree)
+			paneID, candidates := resolvePaneWith(joinBus, branch, b.State, b.UpdatedAt, b.session, b.CrewSession, hookPanes, wins, panes, s.crewDir, s.procStart, false, promptFree)
 			// A crew that lists its finished workers leaves the log-only
 			// synthesis above idle, so a cut-off final turn (a pane still stamped
 			// processing) takes the relaxed join here.
 			if candidates != 1 && (b.State == StateDone || b.State == StateFailed) {
-				if p, n := resolvePaneWith(bus, branch, b.State, b.UpdatedAt, b.session, b.CrewSession, hookPanes, wins, panes, s.crewDir, s.procStart, true, promptFree); n == 1 {
+				if p, n := resolvePaneWith(joinBus, branch, b.State, b.UpdatedAt, b.session, b.CrewSession, hookPanes, wins, panes, s.crewDir, s.procStart, true, promptFree); n == 1 {
 					paneID, candidates = p, n
 					routed.CrewFinished = true
 				}
@@ -531,7 +542,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		}
 		s.checkouts.beginTick(cwds)
 	}
-	for key, r := range attributeSessions(snap, paneSessions, idsByBus, homes, s.checkouts, pathExists) {
+	for key, r := range attributeSessions(snap, paneSessions, rehomeByRepo(idsByBus), homes, s.checkouts, pathExists) {
 		if _, taken := out[key]; !taken {
 			out[key] = r
 		}
@@ -554,6 +565,58 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 // result: any crew-layer state but done, failed, review or none.
 func unfinishedWorker(r Run) bool {
 	return !slices.Contains([]State{"", StateDone, StateFailed, StateReview}, r.State)
+}
+
+// rehomeByRepo files each identity under the bus of the repo its dispatch row
+// names, so a session in that repo's checkout attributes to a crew read on
+// another bus. An identity is moved, never copied: engine-session ids stay
+// unambiguous. On a (bus, branch) clash the newer activity wins.
+func rehomeByRepo(idsByBus map[string]map[string]crewIdentity) map[string]map[string]crewIdentity {
+	out := make(map[string]map[string]crewIdentity, len(idsByBus))
+	for _, bus := range slices.Sorted(maps.Keys(idsByBus)) {
+		for branch, id := range idsByBus[bus] {
+			to := workerBus(bus, id.crew, id)
+			if out[to] == nil {
+				out[to] = map[string]crewIdentity{}
+			}
+			if cur, clash := out[to][branch]; !clash || cur.lastActivity < id.lastActivity {
+				out[to][branch] = id
+			}
+		}
+	}
+	return out
+}
+
+// viewCrews is the set of crew ids ov's workers belong to.
+func viewCrews(ov crewview.Overview) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range ov.Workers {
+		if w.Crew != "" {
+			out[w.Crew] = true
+		}
+	}
+	return out
+}
+
+// workerBus is the bus of the repo a worker runs in. A crew dispatched into
+// another repo is read on its home bus, but the worker's window sits in its own
+// repo, so the pane join compares against that repo's bus. An identity naming
+// no repo, or another crew's, is joined on bus itself. crewDir resolves
+// symlinks, as git does when it writes the row's repo, so both spell a repo's
+// bus the same way.
+func workerBus(bus, crew string, id crewIdentity) string {
+	if id.repo == "" || id.crew != crew || id.repo == filepath.Dir(bus) {
+		return bus
+	}
+	return filepath.Join(realDir(id.repo), "crew")
+}
+
+// realDir is p with symlinks resolved, or p cleaned when it cannot be.
+func realDir(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // busIdentity is the identity per branch folded from bus's log.
@@ -631,7 +694,7 @@ func (s *CrewSource) crewDir(root string) string {
 		// relative (".git"). Resolve the relative case against root.
 		dir = filepath.Join(root, dir)
 	}
-	dir = filepath.Join(dir, "crew")
+	dir = filepath.Join(realDir(dir), "crew")
 	s.crewDirs[root] = dir
 	return dir
 }
@@ -644,6 +707,8 @@ var (
 type crewRecord struct {
 	TS     int64  `json:"ts"`
 	CrewID string `json:"crew_id"`
+	// Repo is the worker's repo common dir on a dispatch or resume row.
+	Repo   string `json:"repo"`
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Kind   string `json:"kind"`

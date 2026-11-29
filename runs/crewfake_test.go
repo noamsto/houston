@@ -26,17 +26,23 @@ func fileCrew(dirs map[string]string) crewview.Runner {
 		if len(args) < 4 || args[0] != "dash" || args[3] != crewview.ViewEvents {
 			return nil, fmt.Errorf("fileCrew: unexpected crew args %v", args)
 		}
-		var since string
+		var since, crew string
 		limit := 0
 		for i := 4; i+1 < len(args); i += 2 {
 			switch args[i] {
 			case "--since":
 				since = args[i+1]
+			case "--crew":
+				crew = args[i+1]
 			case "--limit":
 				limit, _ = strconv.Atoi(args[i+1])
 			}
 		}
 		bus := dirs[dir]
+		if crew != "" {
+			// A crew kept in its own state dir: only a `--crew` read finds it.
+			bus = dirs[dir+"|"+crew]
+		}
 		if bus == "" {
 			return nil, fmt.Errorf("fileCrew: no bus for %q", dir)
 		}
