@@ -264,7 +264,7 @@ type ControlEvent struct {
 }
 
 // ParseControlLine parses a single line from tmux control mode stdout.
-func ParseControlLine(line string) ControlEvent {
+func parseControlLine(line string) ControlEvent {
 	switch {
 	case strings.HasPrefix(line, "%output "):
 		return parseOutput(line)

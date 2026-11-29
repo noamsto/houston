@@ -527,7 +527,7 @@ func (cc *ControlClient) readLoop(r *bufio.Reader) {
 		}
 		line = strings.TrimRight(line, "\r\n")
 
-		event := ParseControlLine(line)
+		event := parseControlLine(line)
 
 		switch event.Type {
 		case EventOutput, EventExtendedOutput:

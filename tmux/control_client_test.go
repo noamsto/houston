@@ -1121,7 +1121,7 @@ func TestReplyGoesToTheCommandThatAskedForIt(t *testing.T) {
 }
 
 // TestOrphanBaselineTerminatorKeepsTheQueueAligned covers a stream introduced
-// by something ParseControlLine does not strip, so the baseline's %begin parses
+// by something parseControlLine does not strip, so the baseline's %begin parses
 // as data and only its terminator arrives. Nothing was bound, so the right
 // answer is to drop the orphan; treating it as a desync instead failed every
 // command and re-dialled forever.

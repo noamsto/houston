@@ -98,10 +98,110 @@ func TestParseControlLine(t *testing.T) {
 			"%continue %3",
 			ControlEvent{Type: EventContinue, PaneID: "%3"},
 		},
+		{
+			"introducer on a begin keeps the command number",
+			"\x1bP1000p%begin 1789033623 812527 0",
+			ControlEvent{Type: EventBegin, CmdNumber: 812527},
+		},
+		{
+			"bare pause is not a notification",
+			"%pause",
+			ControlEvent{Type: EventData, Data: "%pause"},
+		},
+		{
+			"pause with a trailing space but no id",
+			"%pause ",
+			ControlEvent{Type: EventData, Data: "%pause "},
+		},
+		{
+			"bare continue is not a notification",
+			"%continue",
+			ControlEvent{Type: EventData, Data: "%continue"},
+		},
+		{
+			"sessions changed with a trailing field",
+			"%sessions-changed extra",
+			ControlEvent{Type: EventSessionsChanged},
+		},
+		{
+			"extended output is distinct from output",
+			`%extended-output %0 1234 : hi\015\012`,
+			ControlEvent{Type: EventExtendedOutput, PaneID: "%0", Data: "hi\r\n"},
+		},
+		{
+			"extended output without a separator keeps the pane only",
+			"%extended-output %0 1234",
+			ControlEvent{Type: EventExtendedOutput, PaneID: "%0"},
+		},
+		{
+			"output without data keeps the pane only",
+			"%output %42",
+			ControlEvent{Type: EventOutput, PaneID: "%42"},
+		},
+		{
+			"window renamed without a name keeps the id only",
+			"%window-renamed @1",
+			ControlEvent{Type: EventWindowRenamed, WindowID: "@1"},
+		},
+		{
+			"exit stays raw data",
+			"%exit server exited",
+			ControlEvent{Type: EventData, Data: "%exit server exited"},
+		},
+		{
+			"layout change stays raw data",
+			"%layout-change @1 abcd,80x24,0,0,0",
+			ControlEvent{Type: EventData, Data: "%layout-change @1 abcd,80x24,0,0,0"},
+		},
+		{
+			"block number is the command number, not the time",
+			"%end 1578920019 7 1",
+			ControlEvent{Type: EventEnd, CmdNumber: 7},
+		},
+		{
+			"malformed begin number is zero",
+			"%begin 1578920019 abc 0",
+			ControlEvent{Type: EventBegin},
+		},
+		{
+			"begin without a command number is zero",
+			"%begin 1578920019",
+			ControlEvent{Type: EventBegin},
+		},
+		{
+			"error with malformed number is zero",
+			"%error 1578920019 x 0",
+			ControlEvent{Type: EventError},
+		},
+		{
+			"bare begin is data",
+			"%begin",
+			ControlEvent{Type: EventData, Data: "%begin"},
+		},
+		{
+			"bare end is data",
+			"%end",
+			ControlEvent{Type: EventData, Data: "%end"},
+		},
+		{
+			"bare error is data",
+			"%error",
+			ControlEvent{Type: EventData, Data: "%error"},
+		},
+		{
+			"bare output is data",
+			"%output",
+			ControlEvent{Type: EventData, Data: "%output"},
+		},
+		{
+			"bare extended output is data",
+			"%extended-output",
+			ControlEvent{Type: EventData, Data: "%extended-output"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ParseControlLine(tt.line)
+			got := parseControlLine(tt.line)
 			if got.Type != tt.want.Type {
 				t.Errorf("Type = %v, want %v", got.Type, tt.want.Type)
 			}
