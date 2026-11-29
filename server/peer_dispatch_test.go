@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -113,6 +114,36 @@ func TestHostForwardRelaysStatusAndBody(t *testing.T) {
 	rec = doReply(t, s, browserRequest("DELETE", "/api/hosts/b/repos", `{"path":"/r"}`))
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("delete %d %q, want an empty 204", rec.Code, rec.Body.String())
+	}
+}
+
+// A remote dispatch's engine and model lists come from the peer's own
+// dispatch, never from this host's, and a peer's model failure is relayed.
+func TestHostForwardModelListsComeFromThePeer(t *testing.T) {
+	const options = `{"engines":{"remote-only":["m1"]},"engine_order":["remote-only"],"tier_choices":{"remote-only":{"deep":{"models":["m1"]}}}}`
+	const failure = `{"error":"could not read dispatcher models: boom"}`
+	p := newPeerRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, failure)
+			return
+		}
+		_, _ = io.WriteString(w, options)
+	})
+	s := newForwardServer(t, p.srv.URL)
+	s.dispatchModels = func(context.Context, string) (dispatchModelSet, error) {
+		t.Error("local dispatch --models ran for a peer request")
+		return dispatchModelSet{}, nil
+	}
+
+	rec := doReply(t, s, browserRequest("GET", "/api/hosts/b/dispatch/options", ""))
+	if rec.Code != http.StatusOK || rec.Body.String() != options {
+		t.Fatalf("options %d %q, want the peer's body verbatim", rec.Code, rec.Body.String())
+	}
+	rec = doReply(t, s, browserRequest("POST", "/api/hosts/b/dispatch", `{"repo":"/r"}`))
+	if rec.Code != http.StatusBadGateway || rec.Body.String() != failure {
+		t.Fatalf("dispatch %d %q, want the peer's 502 body", rec.Code, rec.Body.String())
 	}
 }
 

@@ -166,7 +166,7 @@ func execDispatchEngines(ctx context.Context, serverPath string) ([]string, erro
 	}
 	var engines []string
 	for line := range strings.SplitSeq(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
+		if line = strings.TrimSpace(line); dispatchEngineRe.MatchString(line) {
 			engines = append(engines, line)
 		}
 	}

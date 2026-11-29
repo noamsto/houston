@@ -5,6 +5,7 @@ import {
   crewAgeLabel,
   defaultCrew,
   defaultModel,
+  tierModels,
   findDispatchedRun,
   isValidIssue,
   loadPrefs,
@@ -87,6 +88,43 @@ describe('defaultModel', () => {
   it('falls back to the engine first model when the tier pick is not offered', () => {
     // codex/trivial maps to gpt-5.6-luna, which isn't in this fixture's engine list.
     expect(defaultModel(options, 'codex', 'trivial')).toBe('gpt-5.6-sol')
+  })
+})
+
+const choiceOptions: DispatchOptions = {
+  ...options,
+  tier_choices: {
+    claude: {
+      trivial: { default: 'haiku', models: ['haiku'] },
+      standard: { default: 'sonnet', models: ['sonnet', 'opus'] },
+      deep: { trial: 'fable', models: ['opus', 'fable'] },
+    },
+    codex: { standard: { models: ['gpt-5.6-terra', 'gpt-5.6-sol'] } },
+  },
+}
+
+describe('tierModels / defaultModel with tier_choices', () => {
+  it('lists only the tier models', () => {
+    expect(tierModels(choiceOptions, 'claude', 'trivial')).toEqual(['haiku'])
+    expect(tierModels(choiceOptions, 'claude', 'deep')).toEqual(['opus', 'fable'])
+    expect(tierModels(choiceOptions, 'codex', 'deep')).toEqual([])
+  })
+
+  it('prefers the tier default, else the first model', () => {
+    expect(defaultModel(choiceOptions, 'claude', 'standard')).toBe('sonnet')
+    expect(defaultModel(choiceOptions, 'claude', 'deep')).toBe('opus')
+    expect(defaultModel(choiceOptions, 'codex', 'standard')).toBe('gpt-5.6-terra')
+  })
+
+  it('falls back to the engine list for a peer without tier_choices', () => {
+    expect(tierModels(options, 'claude', 'deep')).toEqual(['opus', 'sonnet', 'haiku'])
+  })
+
+  it('accepts a saved model only when the chosen tier offers it', () => {
+    const ok = resolveInitial(choiceOptions, { engine: 'claude', tier: 'standard', model: 'opus' }, null)
+    expect(ok.model).toBe('opus')
+    const other = resolveInitial(choiceOptions, { engine: 'claude', tier: 'trivial', model: 'opus' }, null)
+    expect(other.model).toBe('haiku')
   })
 })
 

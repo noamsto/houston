@@ -297,6 +297,30 @@ func TestDispatchEnvServerPath(t *testing.T) {
 	}
 }
 
+func TestExecDispatchEnginesKeepsOrderAndDropsUnsafeIDs(t *testing.T) {
+	cases := map[string]struct {
+		out  string
+		want []string
+	}{
+		"real run":     {string(readDispatchFixture(t, "engines.txt")), []string{"claude", "pi"}},
+		"cli order":    {"pi\nclaude\n", []string{"pi", "claude"}},
+		"unsafe lines": {"-x\na b\n\n  codex  \nclaude;rm\n", []string{"codex"}},
+		"blank output": {"\n", nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			installFakeDispatch(t, "[ \"$*\" = \"--engines\" ] || exit 2\ncat <<'EOF'\n"+tc.out+"EOF\n")
+			got, err := execDispatchEngines(context.Background(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("engines = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestExecDispatchEnginesSeesServerPath: dispatch --engines finds an agent
 // CLI that is only on the tmux server's PATH.
 func TestExecDispatchEnginesSeesServerPath(t *testing.T) {

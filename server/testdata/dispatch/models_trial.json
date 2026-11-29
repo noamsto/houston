@@ -1,0 +1,45 @@
+{
+  "engines": {
+    "pi": {
+      "tiers": {
+        "standard": {
+          "class": "standard",
+          "admits": ["standard"],
+          "default": "openrouter/m/*",
+          "trial": "openrouter/m/trial-1",
+          "models": ["openrouter/m/one", "openrouter/m/*", "x[y]", "-bad", "a b"],
+          "regex": ["^openrouter/z/.*$"],
+          "conditional": []
+        }
+      },
+      "models": ["openrouter/m/one", "openrouter/m/*"],
+      "warnings": []
+    },
+    "claude": {
+      "tiers": {
+        "trivial": {
+          "class": "cheap",
+          "admits": ["cheap"],
+          "default": "haiku",
+          "trial": "haiku",
+          "models": ["haiku", "claude-haiku-*"],
+          "regex": [],
+          "conditional": []
+        },
+        "deep": {
+          "class": "premium",
+          "admits": ["premium"],
+          "default": "opus",
+          "trial": null,
+          "models": ["opus", "fable"],
+          "regex": ["^claude-.*$"],
+          "conditional": [{"id": "fable-next", "requires": "budget", "met": false}]
+        }
+      },
+      "models": ["opus", "haiku", "fable"],
+      "warnings": []
+    },
+    "bad engine": {"tiers": {"deep": {"default": null, "trial": null, "models": ["x"]}}, "models": ["x"]},
+    "empty": {"tiers": {"deep": {"default": null, "trial": null, "models": ["*"]}}, "models": ["*"]}
+  }
+}

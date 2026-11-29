@@ -17,6 +17,7 @@ import {
   crewAgeLabel,
   defaultCrew,
   defaultModel,
+  tierModels,
   findDispatchedRun,
   isValidIssue,
   loadPrefs,
@@ -275,7 +276,8 @@ export function DispatchView({ runs }: { runs: Run[] }) {
   // host's own land; they are shown only for the host they belong to.
   const shown = options && optionsHost === host ? options : null
   const selectedRepo = options?.repos.find((r) => r.path === repo)
-  const models = options?.engines[engine] ?? []
+  const models = options ? tierModels(options, engine, tier) : []
+  const trialModel = options?.tier_choices?.[engine]?.[tier]?.trial
 
   useEffect(() => {
     repoRef.current = repo
@@ -483,7 +485,14 @@ export function DispatchView({ runs }: { runs: Run[] }) {
         </div>
       )}
 
-      {!loadingOptions && shown && mode === 'worker' && (
+      {!loadingOptions && shown && mode === 'worker' && shown.dispatch_models_error && (
+        <div className="fleet-empty">
+          {`Couldn't read this host's dispatch models: ${shown.dispatch_models_error}`}
+          <div><button type="button" onClick={retryOptions}>Retry</button></div>
+        </div>
+      )}
+
+      {!loadingOptions && shown && mode === 'worker' && !shown.dispatch_models_error && (
         <form className="dispatch-form" onSubmit={(e) => { void handleSubmit(e) }}>
           <div className="dispatch-field">
             <label htmlFor="dispatch-title">Title</label>
@@ -553,7 +562,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
             <div className="dispatch-field">
               <label htmlFor="dispatch-model">Model</label>
               <select id="dispatch-model" value={model} onChange={(e) => setModel(e.target.value)}>
-                {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                {models.map((m) => <option key={m} value={m}>{m === trialModel ? `${m} (trial)` : m}</option>)}
               </select>
             </div>
 

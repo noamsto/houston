@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -94,7 +95,7 @@ func newDispatchServer(t *testing.T, runner dispatchRunner, repos func() ([]disp
 		hosts:             deriveHosts(nil, allowed),
 		repoReg:           newRepoRegistry(filepath.Join(t.TempDir(), "repos.json"), nil, gitCommonDir),
 		dispatchEngines:   func(context.Context, string) ([]string, error) { return []string{"claude"}, nil },
-		dispatchModels:    func(context.Context, string) (dispatchModelSet, error) { return builtinDispatchModels, nil },
+		dispatchModels:    func(context.Context, string) (dispatchModelSet, error) { return testDispatchModelSet(t), nil },
 		dispatchAttach:    func(context.Context, string) (bool, error) { return true, nil },
 		tmuxRun:           serverPathTmux,
 		dispatchRunner:    runner,
@@ -574,28 +575,6 @@ func TestDispatchNewCrewCollision(t *testing.T) {
 	}
 }
 
-// TestBuiltinDispatchModelsConsistent keeps the fallback tier defaults in step
-// with its model lists: every default must itself be a valid literal model.
-func TestBuiltinDispatchModelsConsistent(t *testing.T) {
-	for _, engine := range dispatchEngineOrder {
-		for _, tier := range dispatchTiers {
-			model, ok := builtinDispatchModels.TierModels[engine][tier]
-			if !ok || model == "" {
-				t.Errorf("TierModels[%q][%q] missing", engine, tier)
-				continue
-			}
-			if !slices.Contains(builtinDispatchModels.Engines[engine], model) {
-				t.Errorf("TierModels[%q][%q] = %q not in Engines[%q]", engine, tier, model, engine)
-			}
-		}
-		for _, m := range builtinDispatchModels.Engines[engine] {
-			if !dispatchLiteralModelRe.MatchString(m) {
-				t.Errorf("builtin model %q is not a literal id", m)
-			}
-		}
-	}
-}
-
 func TestHandleDispatchOptions(t *testing.T) {
 	repo := newDispatchTestRepo(t, "1700000000-123")
 	s := newDispatchServer(t, nil, stubDispatchRepos([]dispatchRepo{repo}, nil))
@@ -623,6 +602,9 @@ func TestHandleDispatchOptions(t *testing.T) {
 	}
 	if got := opts.TierModels["claude"]["standard"]; got != "sonnet" {
 		t.Errorf("tier_models.claude.standard = %q, want %q", got, "sonnet")
+	}
+	if got := opts.TierModels["claude"]["trivial"]; got != "haiku" {
+		t.Errorf("tier_models.claude.trivial = %q, want haiku", got)
 	}
 }
 
@@ -937,13 +919,14 @@ func TestHandleDispatchOptionsRepoRootsAndEngines(t *testing.T) {
 		}
 		return []string{"pi", "claude", "bogus"}, nil
 	}
+	s.dispatchModels = fakeModels(testDispatchModelSet(t), nil, nil)
 
 	opts := getDispatchOptions(t, s)
 	if !slices.Equal(opts.RepoRoots, []string{root}) {
 		t.Errorf("repo_roots = %q, want [%s]", opts.RepoRoots, root)
 	}
 	if want := []string{"claude", "pi"}; !slices.Equal(opts.DispatcherEngines, want) {
-		t.Errorf("dispatcher_engines = %q, want %q", opts.DispatcherEngines, want)
+		t.Errorf("dispatcher_engines = %q, want the tier map's order %q without unknown engines", opts.DispatcherEngines, want)
 	}
 	if opts.DispatcherEnginesError != "" {
 		t.Errorf("dispatcher_engines_error = %q, want empty", opts.DispatcherEnginesError)
@@ -1049,46 +1032,119 @@ func TestDispatchServerPathFallsBackWithWarning(t *testing.T) {
 	}
 }
 
-const dispatchModelsJSONFixture = `{"engines":{
- "claude":{"tiers":{
-   "trivial":{"default":"sonnet","models":["opus","claude-opus-*","sonnet","haiku"],"regex":["^claude-.*$"]},
-   "standard":{"default":null,"models":["claude-sonnet-*","sonnet","opus"]},
-   "deep":{"default":"claude-opus-*","models":["opus","fable"]}},
-  "models":["opus","claude-opus-*","sonnet","haiku","claude-sonnet-*","fable","-bad","a b","x[y]","w?"]},
- "pi":{"tiers":{"deep":{"default":"openrouter/m/one","models":["openrouter/m/one"]}},"models":["openrouter/m/one"]},
- "bogus":{"tiers":{},"models":["x"]}}}`
-
-func TestParseDispatchModelsLiteralOnly(t *testing.T) {
-	got, err := parseDispatchModels([]byte(dispatchModelsJSONFixture))
+// readDispatchFixture reads a file under testdata/dispatch.
+func readDispatchFixture(t testing.TB, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "dispatch", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"opus", "sonnet", "haiku", "fable"}; !slices.Equal(got.Engines["claude"], want) {
-		t.Errorf("claude models = %q, want %q", got.Engines["claude"], want)
+	return raw
+}
+
+// testDispatchModelSet is the real `dispatch --models --json` run in
+// testdata/dispatch/models.json, parsed.
+func testDispatchModelSet(t testing.TB) dispatchModelSet {
+	t.Helper()
+	set, err := parseDispatchModels(readDispatchFixture(t, "models.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if want := []string{"openrouter/m/one"}; !slices.Equal(got.Engines["pi"], want) {
-		t.Errorf("pi models = %q, want %q", got.Engines["pi"], want)
+	return set
+}
+
+func TestParseDispatchModelsRealRun(t *testing.T) {
+	set := testDispatchModelSet(t)
+	if want := []string{"claude", "pi"}; !slices.Equal(set.EngineOrder, want) {
+		t.Fatalf("engine order = %q, want %q", set.EngineOrder, want)
 	}
-	if _, ok := got.Engines["bogus"]; ok {
-		t.Error("unknown engine kept")
+
+	var raw dispatchModelsJSON
+	if err := json.Unmarshal(readDispatchFixture(t, "models.json"), &raw); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := got.Engines["codex"]; ok {
-		t.Error("absent engine invented")
+	for engine, e := range raw.Engines {
+		for tier, rt := range e.Tiers {
+			got := set.Tiers[engine][tier]
+			var want []string
+			for _, m := range rt.Models {
+				if dispatchLiteralModelRe.MatchString(m) {
+					want = append(want, m)
+				}
+			}
+			if !slices.Equal(got.Models, want) {
+				t.Errorf("%s/%s models = %q, want %q", engine, tier, got.Models, want)
+			}
+			if rt.Default != nil && got.Default != *rt.Default {
+				t.Errorf("%s/%s default = %q, want %q", engine, tier, got.Default, *rt.Default)
+			}
+			if got.Default != "" && set.TierModels[engine][tier] != got.Default {
+				t.Errorf("%s/%s tier_models = %q, want the default", engine, tier, set.TierModels[engine][tier])
+			}
+			for _, m := range got.Models {
+				if strings.ContainsAny(m, "*?[") {
+					t.Errorf("%s/%s offers non-literal %q", engine, tier, m)
+				}
+			}
+		}
 	}
-	tm := got.TierModels["claude"]
-	if tm["trivial"] != "sonnet" {
-		t.Errorf("trivial default = %q, want sonnet", tm["trivial"])
+
+	if got := set.Tiers["claude"]["trivial"].Default; got != "haiku" {
+		t.Errorf("claude trivial default = %q, want haiku", got)
 	}
-	if tm["standard"] != "sonnet" { // null default → first literal in the tier
-		t.Errorf("standard default = %q, want sonnet (first literal)", tm["standard"])
+	if slices.Contains(set.Tiers["claude"]["standard"].Models, "fable") {
+		t.Error("fable offered outside the deep tier")
 	}
-	if tm["deep"] != "opus" { // glob default → first literal in the tier
-		t.Errorf("deep default = %q, want opus (first literal)", tm["deep"])
+	if !slices.Contains(set.Tiers["claude"]["deep"].Models, "fable") {
+		t.Error("fable missing from the deep tier")
+	}
+	for _, tier := range dispatchTiers {
+		if slices.Contains(set.Tiers["pi"][tier].Models, "google/gemini-4-hydrogen") {
+			t.Errorf("pi/%s offers a model whose condition is unmet", tier)
+		}
+	}
+	if !slices.Contains(set.Engines["claude"], "fable") || !slices.Contains(set.Engines["claude"], "haiku") {
+		t.Errorf("claude union = %q", set.Engines["claude"])
+	}
+}
+
+// models_trial.json is hand-derived, not a real run: the real tier map has no
+// trial model, a non-literal default or an unusable engine.
+func TestParseDispatchModelsTrialAndOrder(t *testing.T) {
+	set, err := parseDispatchModels(readDispatchFixture(t, "models_trial.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"pi", "claude"}; !slices.Equal(set.EngineOrder, want) {
+		t.Errorf("engine order = %q, want the document order %q", set.EngineOrder, want)
+	}
+	pi := set.Tiers["pi"]["standard"]
+	if want := (dispatchTierModels{Models: []string{"openrouter/m/one", "openrouter/m/trial-1"}, Trial: "openrouter/m/trial-1"}); !reflect.DeepEqual(pi, want) {
+		t.Errorf("pi standard = %+v, want %+v (glob/regex/unsafe entries dropped, trial appended, glob default dropped)", pi, want)
+	}
+	if got := set.TierModels["pi"]["standard"]; got != "openrouter/m/one" {
+		t.Errorf("pi standard tier_models = %q, want the first model", got)
+	}
+	triv := set.Tiers["claude"]["trivial"]
+	if want := (dispatchTierModels{Default: "haiku", Trial: "haiku", Models: []string{"haiku"}}); !reflect.DeepEqual(triv, want) {
+		t.Errorf("claude trivial = %+v, want %+v (a trial already listed is not duplicated)", triv, want)
+	}
+	if _, ok := set.Tiers["claude"]["standard"]; ok {
+		t.Error("absent tier invented")
+	}
+	if _, ok := set.Engines["bad engine"]; ok {
+		t.Error("unsafe engine id kept")
+	}
+	if _, ok := set.Engines["empty"]; ok {
+		t.Error("engine with no literal model kept")
+	}
+	if !slices.Equal(set.EngineOrder, []string{"pi", "claude"}) {
+		t.Errorf("engine order = %q", set.EngineOrder)
 	}
 }
 
 func TestParseDispatchModelsGarbage(t *testing.T) {
-	for _, raw := range []string{"", "not json", `{"engines":`, `{}`, `{"engines":{"bogus":{}}}`, `{"engines":{"claude":{"tiers":{"deep":{"models":["*"]}}}}}`} {
+	for _, raw := range []string{"", "not json", `{"engines":`, `{}`, `{"engines":{}}`, `{"engines":{"bogus":{}}}`, `{"engines":{"claude":{"tiers":{"deep":{"models":["*"]}}}}}`, `{"engines":{"-x":{"models":["a"]}}}`} {
 		if _, err := parseDispatchModels([]byte(raw)); err == nil {
 			t.Errorf("parse(%q) succeeded, want error", raw)
 		}
@@ -1105,17 +1161,16 @@ func fakeModels(set dispatchModelSet, err error, calls *int) func(context.Contex
 }
 
 func TestHandleDispatchOptionsUsesDispatchModels(t *testing.T) {
-	set, err := parseDispatchModels([]byte(dispatchModelsJSONFixture))
-	if err != nil {
-		t.Fatal(err)
-	}
 	calls := 0
 	s := newDispatchServer(t, nil, stubDispatchRepos(nil, nil))
-	s.dispatchModels = fakeModels(set, nil, &calls)
+	s.dispatchModels = fakeModels(testDispatchModelSet(t), nil, &calls)
 
 	opts := getDispatchOptions(t, s)
 	if calls != 1 {
 		t.Errorf("dispatch --models ran %d times for one request, want 1", calls)
+	}
+	if want := []string{"claude", "pi"}; !slices.Equal(opts.EngineOrder, want) {
+		t.Errorf("engine_order = %q, want %q", opts.EngineOrder, want)
 	}
 	if !slices.Equal(opts.Engines["claude"], []string{"opus", "sonnet", "haiku", "fable"}) {
 		t.Errorf("engines.claude = %q", opts.Engines["claude"])
@@ -1123,51 +1178,107 @@ func TestHandleDispatchOptionsUsesDispatchModels(t *testing.T) {
 	if opts.TierModels["claude"]["deep"] != "opus" {
 		t.Errorf("tier_models.claude.deep = %q", opts.TierModels["claude"]["deep"])
 	}
+	deep := opts.TierChoices["claude"]["deep"]
+	if deep.Default != "opus" || !slices.Equal(deep.Models, []string{"opus", "sonnet", "fable"}) {
+		t.Errorf("tier_choices.claude.deep = %+v", deep)
+	}
 	if opts.DispatchModelsError != "" {
 		t.Errorf("dispatch_models_error = %q, want empty", opts.DispatchModelsError)
 	}
 }
 
-func TestHandleDispatchOptionsModelsFallback(t *testing.T) {
+func TestHandleDispatchOptionsTierChoicesJSONShape(t *testing.T) {
+	s := newDispatchServer(t, nil, stubDispatchRepos(nil, nil))
+	set, err := parseDispatchModels(readDispatchFixture(t, "models_trial.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dispatchModels = fakeModels(set, nil, nil)
+
+	req := httptest.NewRequest("GET", "http://"+dispatchHost+"/api/dispatch/options", nil)
+	req.Host = dispatchHost
+	req.AddCookie(&http.Cookie{Name: authCookie, Value: dispatchToken})
+	rec := doDispatch(t, s, req)
+	var raw struct {
+		TierChoices map[string]map[string]map[string]json.RawMessage `json:"tier_choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw.TierChoices["pi"]["standard"]["default"]; ok {
+		t.Error("default present for a tier without one, want it omitted")
+	}
+	if got := string(raw.TierChoices["pi"]["standard"]["trial"]); got != `"openrouter/m/trial-1"` {
+		t.Errorf("trial = %s", got)
+	}
+	if _, ok := raw.TierChoices["claude"]["deep"]["trial"]; ok {
+		t.Error("trial present for a tier without one, want it omitted")
+	}
+}
+
+func TestHandleDispatchOptionsModelsError(t *testing.T) {
 	s := newDispatchServer(t, nil, stubDispatchRepos(nil, nil))
 	s.dispatchModels = fakeModels(dispatchModelSet{}, errors.New("dispatch --models --json: exit status 2"), nil)
+	s.dispatchEngines = func(context.Context, string) ([]string, error) { return []string{"pi", "claude"}, nil }
 
-	opts := getDispatchOptions(t, s)
-	if !strings.Contains(opts.DispatchModelsError, "exit status 2") {
-		t.Errorf("dispatch_models_error = %q, want the failure", opts.DispatchModelsError)
+	req := httptest.NewRequest("GET", "http://"+dispatchHost+"/api/dispatch/options", nil)
+	req.Host = dispatchHost
+	req.AddCookie(&http.Cookie{Name: authCookie, Value: dispatchToken})
+	rec := doDispatch(t, s, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
-	if !slices.Equal(opts.Engines["claude"], builtinDispatchModels.Engines["claude"]) {
-		t.Errorf("engines.claude = %q, want the built-in list", opts.Engines["claude"])
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
 	}
-	if opts.TierModels["claude"]["trivial"] != "sonnet" {
-		t.Errorf("tier_models.claude.trivial = %q, want sonnet", opts.TierModels["claude"]["trivial"])
+	for _, k := range []string{"engines", "tier_models", "tier_choices"} {
+		if got := string(raw[k]); got != "{}" {
+			t.Errorf("%s = %s, want {}", k, got)
+		}
+	}
+	if got := string(raw["engine_order"]); got != "[]" {
+		t.Errorf("engine_order = %s, want []", got)
+	}
+	var errText string
+	if err := json.Unmarshal(raw["dispatch_models_error"], &errText); err != nil || !strings.Contains(errText, "exit status 2") {
+		t.Errorf("dispatch_models_error = %s, want the failure", raw["dispatch_models_error"])
+	}
+	var engines []string
+	if err := json.Unmarshal(raw["dispatcher_engines"], &engines); err != nil || !slices.Equal(engines, []string{"pi", "claude"}) {
+		t.Errorf("dispatcher_engines = %s, want the --engines order", raw["dispatcher_engines"])
 	}
 }
 
 func TestHandleDispatchValidatesAgainstDispatchModels(t *testing.T) {
-	set, err := parseDispatchModels([]byte(dispatchModelsJSONFixture))
+	set, err := parseDispatchModels(readDispatchFixture(t, "models_trial.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	repo := newDispatchTestRepo(t, "1700000000-123")
 	for _, tc := range []struct {
-		model string
-		want  int
+		name, engine, tier, model string
+		want                      int
 	}{
-		{"fable", http.StatusOK}, // listed literal
-		{"claude-opus-*", 400},   // glob entry
-		{"claude-opus-4", 400},   // would match the glob, not listed
-		{"x[y]", 400},
-		{"w?", 400},
-		{"-bad", 400},
-		{"^claude-.*$", 400}, // regex entry
+		{"listed literal", "claude", "deep", "fable", http.StatusOK},
+		{"literal of another tier", "claude", "trivial", "fable", 400},
+		{"cross-tier", "claude", "deep", "haiku", 400},
+		{"glob entry", "claude", "trivial", "claude-haiku-*", 400},
+		{"would match the glob", "claude", "trivial", "claude-haiku-4", 400},
+		{"trial model", "pi", "standard", "openrouter/m/trial-1", http.StatusOK},
+		{"glob default", "pi", "standard", "openrouter/m/*", 400},
+		{"bracket", "pi", "standard", "x[y]", 400},
+		{"leading dash", "pi", "standard", "-bad", 400},
+		{"regex entry", "claude", "deep", "^claude-.*$", 400},
+		{"unknown engine", "codex", "deep", "gpt-x", 400},
 	} {
-		t.Run(tc.model, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			stub := &stubDispatchRunner{result: dispatchResult{Stdout: "worker_id: w\nbranch: b\n"}}
 			s := newDispatchServer(t, stub.run, stubDispatchRepos([]dispatchRepo{repo}, nil))
 			s.dispatchModels = fakeModels(set, nil, nil)
+			s.dispatchEngines = func(context.Context, string) ([]string, error) { return []string{"claude", "pi"}, nil }
 			req := validDispatchRequest(repo, "new")
-			req.Model = tc.model
+			req.Engine, req.Tier, req.Model = tc.engine, tc.tier, tc.model
 			rec := doDispatch(t, s, dispatchHTTPRequest("POST", dispatchRequestJSON(t, req)))
 			if rec.Code != tc.want {
 				t.Fatalf("status %d, want %d (body %s)", rec.Code, tc.want, rec.Body.String())
@@ -1179,19 +1290,20 @@ func TestHandleDispatchValidatesAgainstDispatchModels(t *testing.T) {
 	}
 }
 
-func TestHandleDispatchFallbackValidation(t *testing.T) {
+func TestHandleDispatchModelsErrorIs502(t *testing.T) {
 	repo := newDispatchTestRepo(t, "1700000000-123")
 	stub := &stubDispatchRunner{result: dispatchResult{Stdout: "worker_id: w\nbranch: b\n"}}
 	s := newDispatchServer(t, stub.run, stubDispatchRepos([]dispatchRepo{repo}, nil))
 	s.dispatchModels = fakeModels(dispatchModelSet{}, errors.New("boom"), nil)
-	req := validDispatchRequest(repo, "new")
-	req.Model = "cursor-grok-4.6-high" // wrong engine under the built-ins
-	if rec := doDispatch(t, s, dispatchHTTPRequest("POST", dispatchRequestJSON(t, req))); rec.Code != 400 {
-		t.Fatalf("status %d, want 400 (body %s)", rec.Code, rec.Body.String())
+	rec := doDispatch(t, s, dispatchHTTPRequest("POST", dispatchRequestJSON(t, validDispatchRequest(repo, "new"))))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d, want 502 (body %s)", rec.Code, rec.Body.String())
 	}
-	req.Model = "haiku"
-	if rec := doDispatch(t, s, dispatchHTTPRequest("POST", dispatchRequestJSON(t, req))); rec.Code != http.StatusOK {
-		t.Fatalf("status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "could not read dispatcher models: boom") {
+		t.Errorf("body %s", rec.Body.String())
+	}
+	if n := stub.count(); n != 0 {
+		t.Errorf("runner called %d times, want 0", n)
 	}
 }
 

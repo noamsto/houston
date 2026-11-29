@@ -106,15 +106,10 @@ func normalizeTask(s string) string {
 
 // validateDispatcher normalizes the tasks, drops empty ones, and checks every
 // field. Repo membership is checked by the handler.
-func validateDispatcher(req dispatcherRequest, engines []string, models dispatchModelSet) (dispatcherRequest, *dispatchError) {
+func validateDispatcher(req dispatcherRequest, engines []string, models dispatchModelSet, modelsErr error) (dispatcherRequest, *dispatchError) {
 	out := req
 
-	var enabled []string
-	for _, e := range dispatchEngineOrder {
-		if slices.Contains(engines, e) {
-			enabled = append(enabled, e)
-		}
-	}
+	enabled := engines
 	if out.Engine == "" && len(enabled) > 0 {
 		if out.Model != "" {
 			return out, &dispatchError{"model", http.StatusBadRequest, "model requires an explicit engine"}
@@ -124,6 +119,9 @@ func validateDispatcher(req dispatcherRequest, engines []string, models dispatch
 			return out, &dispatchError{"engine", http.StatusBadRequest, "no dispatcher engine is enabled on this host"}
 		}
 		return out, &dispatchError{"engine", http.StatusBadRequest, "engine must be one of " + strings.Join(enabled, ", ")}
+	}
+	if out.Model != "" && modelsErr != nil {
+		return out, &dispatchError{"model", http.StatusBadGateway, "could not read dispatcher models: " + modelsErr.Error()}
 	}
 	if out.Model != "" && !slices.Contains(models.Engines[out.Engine], out.Model) {
 		return out, &dispatchError{"model", http.StatusBadRequest, "model is not valid for engine " + out.Engine}
@@ -460,9 +458,9 @@ func (s *Server) handleDispatcherLaunch(w http.ResponseWriter, r *http.Request) 
 	}
 	models, modelsErr := s.dispatchModelSet(r.Context(), serverPath)
 	if modelsErr != nil {
-		slog.Warn("dispatcher launch: model lookup failed, using built-in models", "error", modelsErr)
+		slog.Warn("dispatcher launch: model lookup failed", "error", modelsErr)
 	}
-	valid, derr := validateDispatcher(req, engines, models)
+	valid, derr := validateDispatcher(req, engines, models, modelsErr)
 	if derr != nil {
 		llog.field = derr.field
 		reply(derr.code, dispatcherResponse{Error: derr.msg})

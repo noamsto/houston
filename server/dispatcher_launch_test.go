@@ -66,7 +66,7 @@ func TestValidateDispatcherRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := validDispatcherRequest()
 			tc.mutate(&req)
-			_, derr := validateDispatcher(req, engines, builtinDispatchModels)
+			_, derr := validateDispatcher(req, engines, testDispatchModelSet(t), nil)
 			if derr == nil {
 				t.Fatal("expected a validation error")
 			}
@@ -77,12 +77,33 @@ func TestValidateDispatcherRejections(t *testing.T) {
 	}
 }
 
+func TestValidateDispatcherModelsError(t *testing.T) {
+	merr := errors.New("boom")
+	req := validDispatcherRequest()
+	if _, derr := validateDispatcher(req, []string{"claude"}, dispatchModelSet{}, merr); derr == nil || derr.code != http.StatusBadGateway {
+		t.Errorf("with a model and a models error: %+v, want 502", derr)
+	}
+	req.Model = ""
+	if _, derr := validateDispatcher(req, []string{"claude"}, dispatchModelSet{}, merr); derr != nil {
+		t.Errorf("without a model the models error must not block: %v", derr)
+	}
+}
+
+func TestValidateDispatcherEnginesInCLIOrder(t *testing.T) {
+	req := validDispatcherRequest()
+	req.Engine, req.Model = "codex", ""
+	_, derr := validateDispatcher(req, []string{"pi", "claude"}, testDispatchModelSet(t), nil)
+	if derr == nil || !strings.Contains(derr.msg, "pi, claude") {
+		t.Errorf("err = %+v, want the --engines order", derr)
+	}
+}
+
 func TestValidateDispatcherAccepts(t *testing.T) {
 	req := validDispatcherRequest()
 	req.Model, req.Effort = "", ""
 	req.Tasks = []string{"line one\nline two", "", "  \n ", "ship 👨\u200d👩\u200d👧 \u200fשלום", "@notes.md", "/review"}
 
-	got, derr := validateDispatcher(req, []string{"claude"}, builtinDispatchModels)
+	got, derr := validateDispatcher(req, []string{"claude"}, testDispatchModelSet(t), nil)
 	if derr != nil {
 		t.Fatalf("unexpected error: %v", derr)
 	}
@@ -1141,7 +1162,7 @@ func TestDispatcherLaunchImageWriteFailure(t *testing.T) {
 func TestDispatcherEngineOptional(t *testing.T) {
 	req := validDispatcherRequest()
 	req.Engine, req.Model = "", ""
-	if _, derr := validateDispatcher(req, []string{"claude"}, builtinDispatchModels); derr != nil {
+	if _, derr := validateDispatcher(req, []string{"claude"}, testDispatchModelSet(t), nil); derr != nil {
 		t.Fatalf("empty engine rejected: %+v", derr)
 	}
 	if args := dispatcherArgs(req, nil); slices.Contains(args, "--agent") {

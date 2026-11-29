@@ -1,0 +1,381 @@
+{
+  "engines": {
+    "claude": {
+      "tiers": {
+        "trivial": {
+          "class": "cheap",
+          "admits": [
+            "cheap",
+            "standard",
+            "premium"
+          ],
+          "default": "haiku",
+          "trial": null,
+          "models": [
+            "opus",
+            "claude-opus-*",
+            "sonnet",
+            "claude-sonnet-*",
+            "haiku",
+            "claude-haiku-*"
+          ],
+          "regex": [],
+          "conditional": []
+        },
+        "standard": {
+          "class": "standard",
+          "admits": [
+            "cheap",
+            "standard",
+            "premium"
+          ],
+          "default": "sonnet",
+          "trial": null,
+          "models": [
+            "opus",
+            "claude-opus-*",
+            "sonnet",
+            "claude-sonnet-*",
+            "haiku",
+            "claude-haiku-*"
+          ],
+          "regex": [],
+          "conditional": []
+        },
+        "deep": {
+          "class": "premium",
+          "admits": [
+            "standard",
+            "premium"
+          ],
+          "default": "opus",
+          "trial": null,
+          "models": [
+            "opus",
+            "claude-opus-*",
+            "sonnet",
+            "claude-sonnet-*",
+            "fable",
+            "claude-fable-*"
+          ],
+          "regex": [],
+          "conditional": []
+        }
+      },
+      "models": [
+        "opus",
+        "claude-opus-*",
+        "sonnet",
+        "claude-sonnet-*",
+        "haiku",
+        "claude-haiku-*",
+        "fable",
+        "claude-fable-*"
+      ],
+      "warnings": []
+    },
+    "pi": {
+      "tiers": {
+        "trivial": {
+          "class": "standard",
+          "admits": [
+            "standard"
+          ],
+          "default": "openrouter/deepseek/deepseek-v4.1-flash",
+          "trial": null,
+          "models": [
+            "openrouter/deepseek/deepseek-v4.1-flash",
+            "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "openrouter/deepseek/deepseek-v4-flash",
+            "openrouter/z-ai/glm-5.3-flash",
+            "openrouter/z-ai/glm-4.7-flash",
+            "openrouter/qwen/qwen3.8-omni-flash",
+            "openrouter/qwen/qwen3.8-flash",
+            "openrouter/qwen/qwen3.7-flash",
+            "openrouter/qwen/qwen3.6-flash",
+            "openrouter/qwen/qwen3-coder-flash",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-sonnet-5",
+            "anthropic/claude-sonnet-4-6",
+            "anthropic/claude-sonnet-4-5-20250929",
+            "anthropic/claude-sonnet-4-5",
+            "lemonade/Qwen3.8-Flash-Next-Strata"
+          ],
+          "regex": [],
+          "conditional": [
+            {
+              "id": "anthropic/claude-sonnet-5-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-6",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-5-20250929",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "google/gemini-4-hydrogen",
+              "requires": "gemini_budget",
+              "met": false
+            }
+          ]
+        },
+        "standard": {
+          "class": "standard",
+          "admits": [
+            "standard"
+          ],
+          "default": "openrouter/deepseek/deepseek-v4.1-flash",
+          "trial": null,
+          "models": [
+            "openrouter/deepseek/deepseek-v4.1-flash",
+            "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "openrouter/deepseek/deepseek-v4-flash",
+            "openrouter/z-ai/glm-5.3-flash",
+            "openrouter/qwen/qwen3.8-flash",
+            "openrouter/z-ai/glm-4.7-flash",
+            "openrouter/qwen/qwen3.8-omni-flash",
+            "openrouter/qwen/qwen3.7-flash",
+            "openrouter/qwen/qwen3.6-flash",
+            "openrouter/qwen/qwen3-coder-flash",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-sonnet-5",
+            "anthropic/claude-sonnet-4-6",
+            "anthropic/claude-sonnet-4-5-20250929",
+            "anthropic/claude-sonnet-4-5",
+            "lemonade/Qwen3.8-Flash-Next-Strata"
+          ],
+          "regex": [],
+          "conditional": [
+            {
+              "id": "anthropic/claude-sonnet-5-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-6",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-5-20250929",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "google/gemini-4-hydrogen",
+              "requires": "gemini_budget",
+              "met": false
+            }
+          ]
+        },
+        "deep": {
+          "class": "standard",
+          "admits": [
+            "standard",
+            "premium"
+          ],
+          "default": "openrouter/deepseek/deepseek-v4.1-flash",
+          "trial": null,
+          "models": [
+            "openrouter/deepseek/deepseek-v4.1-flash",
+            "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "openrouter/deepseek/deepseek-v4-flash",
+            "openrouter/z-ai/glm-5.3-flash",
+            "openrouter/z-ai/glm-4.7-flash",
+            "openrouter/qwen/qwen3.8-omni-flash",
+            "openrouter/qwen/qwen3.8-flash",
+            "openrouter/qwen/qwen3.7-flash",
+            "openrouter/qwen/qwen3.6-flash",
+            "openrouter/qwen/qwen3-coder-flash",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-sonnet-5",
+            "anthropic/claude-sonnet-4-6",
+            "anthropic/claude-sonnet-4-5-20250929",
+            "anthropic/claude-sonnet-4-5",
+            "openrouter/anthropic/claude-opus-5.5",
+            "openrouter/anthropic/claude-opus-5",
+            "openrouter/anthropic/claude-opus-4.8",
+            "openrouter/anthropic/claude-opus-4.7",
+            "openrouter/anthropic/claude-opus-4.6",
+            "openrouter/anthropic/claude-opus-4.5",
+            "openrouter/anthropic/claude-opus-4.1",
+            "anthropic/claude-opus-5-5",
+            "anthropic/claude-opus-5",
+            "anthropic/claude-opus-4-8",
+            "anthropic/claude-opus-4-7",
+            "anthropic/claude-opus-4-6",
+            "anthropic/claude-opus-4-5-20251101",
+            "anthropic/claude-opus-4-5"
+          ],
+          "regex": [],
+          "conditional": [
+            {
+              "id": "anthropic/claude-sonnet-5-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-6",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-5-20250929",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-sonnet-4-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "google/gemini-4-hydrogen",
+              "requires": "gemini_budget",
+              "met": false
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-5.5",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-5",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-4.8",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-4.7",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-4.6",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-4.5",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "openrouter/anthropic/claude-opus-4.1",
+              "requires": "pi_month_target",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-5-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-4-8",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-4-7",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-4-6",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-4-5-20251101",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "anthropic/claude-opus-4-5",
+              "requires": "anthropic_credits",
+              "met": true
+            },
+            {
+              "id": "google/gemini-4-argon",
+              "requires": "gemini_budget",
+              "met": false
+            }
+          ]
+        }
+      },
+      "models": [
+        "openrouter/deepseek/deepseek-v4.1-flash",
+        "openrouter/deepseek/deepseek-v4.1-flash-1017",
+        "openrouter/deepseek/deepseek-v4-flash",
+        "openrouter/z-ai/glm-5.3-flash",
+        "openrouter/z-ai/glm-4.7-flash",
+        "openrouter/qwen/qwen3.8-omni-flash",
+        "openrouter/qwen/qwen3.8-flash",
+        "openrouter/qwen/qwen3.7-flash",
+        "openrouter/qwen/qwen3.6-flash",
+        "openrouter/qwen/qwen3-coder-flash",
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-sonnet-5",
+        "anthropic/claude-sonnet-4-6",
+        "anthropic/claude-sonnet-4-5-20250929",
+        "anthropic/claude-sonnet-4-5",
+        "lemonade/Qwen3.8-Flash-Next-Strata",
+        "openrouter/anthropic/claude-opus-5.5",
+        "openrouter/anthropic/claude-opus-5",
+        "openrouter/anthropic/claude-opus-4.8",
+        "openrouter/anthropic/claude-opus-4.7",
+        "openrouter/anthropic/claude-opus-4.6",
+        "openrouter/anthropic/claude-opus-4.5",
+        "openrouter/anthropic/claude-opus-4.1",
+        "anthropic/claude-opus-5-5",
+        "anthropic/claude-opus-5",
+        "anthropic/claude-opus-4-8",
+        "anthropic/claude-opus-4-7",
+        "anthropic/claude-opus-4-6",
+        "anthropic/claude-opus-4-5-20251101",
+        "anthropic/claude-opus-4-5"
+      ],
+      "warnings": []
+    }
+  }
+}

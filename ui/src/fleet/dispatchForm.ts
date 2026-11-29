@@ -46,12 +46,20 @@ export function workerEngines(o: DispatchOptions): string[] {
   return withModels.filter((e) => (o.dispatcher_engines ?? []).includes(e))
 }
 
-/** The default model for an engine+tier, falling back to the engine's first
- *  model when the tier map's pick isn't (or is no longer) one of them. */
+/** The models selectable for an engine+tier. A peer too old to send
+ *  tier_choices falls back to the engine's whole list. */
+export function tierModels(o: DispatchOptions, engine: string, tier: string): string[] {
+  if (!o.tier_choices) return o.engines[engine] ?? []
+  return o.tier_choices[engine]?.[tier]?.models ?? []
+}
+
+/** The default model for an engine+tier, falling back to the tier's first
+ *  model when no default is (or is no longer) one of them. */
 export function defaultModel(o: DispatchOptions, engine: string, tier: string): string {
-  const preferred = o.tier_models[engine]?.[tier]
-  if (preferred && (o.engines[engine] ?? []).includes(preferred)) return preferred
-  return o.engines[engine]?.[0] ?? ''
+  const models = tierModels(o, engine, tier)
+  const preferred = o.tier_choices ? o.tier_choices[engine]?.[tier]?.default : o.tier_models[engine]?.[tier]
+  if (preferred && models.includes(preferred)) return preferred
+  return models[0] ?? ''
 }
 
 export function defaultCrew(repo?: DispatchRepo): string {
@@ -112,7 +120,7 @@ export function resolveInitial(
         ? 'medium'
         : (o.efforts[0] ?? '')
 
-  const model = prefs.model && (o.engines[engine] ?? []).includes(prefs.model) ? prefs.model : defaultModel(o, engine, tier)
+  const model = prefs.model && tierModels(o, engine, tier).includes(prefs.model) ? prefs.model : defaultModel(o, engine, tier)
 
   const chosenRepo = o.repos.find((r) => r.path === repo)
   // A crew from a link whose repo we don't know belongs to that repo, not ours.

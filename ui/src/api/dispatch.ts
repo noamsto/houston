@@ -9,12 +9,21 @@ export interface DispatchRepo {
   registered?: boolean
 }
 
+export interface TierChoice {
+  default?: string
+  trial?: string
+  models: string[]
+}
+
 export interface DispatchOptions {
   repos: DispatchRepo[]
   tiers: string[]
   efforts: string[]
   plans: string[]
-  engines: Record<string, string[]>
+  engines: Record<string, string[]> // union across tiers
+  // Models selectable per engine+tier; absent from older peers, which fall back to `engines`.
+  tier_choices?: Record<string, Record<string, TierChoice>>
+  dispatch_models_error?: string // why the CLI's model listing failed; engines/tier_models are then empty
   engine_order: string[] // display order; engines is a map and has none of its own
   tier_models: Record<string, Record<string, string>> // default model per engine+tier
   repo_roots?: string[]

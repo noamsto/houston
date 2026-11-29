@@ -18,11 +18,18 @@ execution from an HTTP request, so the handler is closed by construction:
   main repo), each with `registered` (a registry member), that repo's crews from
   `crew crews` run in the repo (`crewview.ListCrews`, newest first by id prefix)
   and `home` — the subset `crew crews --home` lists (homed in that repo). Also `repo_roots` (the configured roots),
-  tiers, efforts, plans, the per-engine model allowlist (`engines`, displayed in
-  `engine_order`), `tier_models` (the default model per engine+tier), and
-  `dispatcher_engines`: `dispatch --engines` intersected with
-  `dispatchEngineOrder`, or `[]` plus `dispatcher_engines_error` when that
-  command fails, so the worker form still loads. `dispatch_attach` is whether
+  tiers, efforts, plans, the per-engine model union (`engines`, displayed in
+  `engine_order`, the key order of `dispatch --models --json`'s `engines`),
+  `tier_models` (the default model per engine+tier), `tier_choices`
+  (engine → tier → `{default?, trial?, models}`, the per-tier list the form
+  offers; `default`/`trial` are omitted when absent), and
+  `dispatcher_engines`: `dispatch --engines` intersected with the tier map's
+  engines, in the tier map's order (in `--engines` order when the models read
+  failed), or `[]` plus `dispatcher_engines_error` when that command fails, so
+  the worker form still loads. When `dispatch --models --json` fails, options
+  still answers 200 with empty `engines`, `tier_models`, `tier_choices`,
+  `engine_order: []` and `dispatch_models_error`; the form shows an error, not
+  a list. `dispatch_attach` is whether
   this host's `dispatch` has `--attach` (`execDispatchAttach`,
   `server/dispatch_models.go`: `dispatch --help` through `dispatchEnv`, 10 s
   timeout; true only on exit 0 with a stdout line matching `^\s*--attach\s`; the
@@ -91,7 +98,7 @@ execution from an HTTP request, so the handler is closed by construction:
   malformed is 400. dispatch's own refusals (tier↔model map, budget) come back
   as 422 with its stderr verbatim. The new run then appears in Fleet through
   the crew source — nothing else to wire.
-- The model allowlist and per-tier defaults come from `dispatch --models --json` (`dispatchModelSet`, `server/dispatch_models.go`), run like `dispatch --engines` (`dispatchEnv`, tmux server PATH, 10 s timeout) once per options GET, `POST /api/dispatch` and `POST /api/dispatch/dispatcher`, never cached. Only literal ids are kept: any entry outside `dispatchLiteralModelRe` (globs `*?[`, a leading `-`, spaces) and every `regex` list is dropped, so POST validation stays a string-equality allowlist. `tier_models` is the tier's `default`, else the first literal model in that tier. If the command fails (older dispatch without `--models`, non-zero exit, timeout, unparseable or empty output), `builtinDispatchModels` (the literal entries of dispatch's `modelMap`) is used for options and validation, and the options response carries `dispatch_models_error`. Update the built-ins when the tier map changes; they are only a fallback.
+- The engine order, model allowlist and per-tier defaults come from `dispatch --models --json` (`dispatchModelSet`, `server/dispatch_models.go`), run like `dispatch --engines` (`dispatchEnv`, tmux server PATH, 10 s timeout) once per options GET, `POST /api/dispatch` and `POST /api/dispatch/dispatcher`. It is not cached: the form loads rarely and by hand, one request then sees one consistent list, and the command only reads a local JSON map. Nothing is hardcoded in houston. `engine_order` is the key order of the `engines` object (`dispatchEngineKeys` walks the tokens, a Go map would lose it). Per tier, only literal ids are kept: any entry outside `dispatchLiteralModelRe` (globs `*?[`, a leading `-`, spaces) and every `regex` list is dropped, so POST validation stays a string-equality allowlist, and an engine id must match `dispatchEngineRe` or the engine is dropped. A model whose `needs` condition is unmet is already left out of `models` by dispatch, so the lists are taken as given. A tier's `default` is kept only if it is a literal in that tier's list (else it is omitted, and `tier_models` falls back to the tier's first model); its `trial` id is kept if literal and appended to the list when absent. `POST /api/dispatch` accepts a model only if it is in the chosen engine's list for the chosen tier; `engines` (the union over tiers) validates the dispatcher launch and restart, which have no tier. If the command fails (older dispatch without `--models`, non-zero exit, timeout, unparseable or empty output) there is no fallback list: options carries `dispatch_models_error` with empty lists, `POST /api/dispatch` is 502 `could not read dispatcher models: …`, and a dispatcher launch or restart with a non-empty model is 502 (without a model it proceeds). On a peer the lists come from the peer's own houston and `dispatch` (`docs/reference/federation.md`); a peer failure is relayed, never answered from local data.
 - houston's own `PATH` must reach `tmux` and `dispatch` (exec resolves
   `dispatch` there; a 502 means it could not be started), and a tmux server
   must be running. dispatch and `dispatch --engines` run with
@@ -128,7 +135,8 @@ validation, naming and statuses under "Images" in "Dispatch".
   config, never client text).
 - **Fields:** `repo` must be in the options set; `engine` is optional (absent: no `--agent`, the launcher
   uses its own setting; a `model` then 400s) and otherwise must be in
-  `dispatch --engines` ∩ `dispatchEngineOrder`, run fresh with a 10 s timeout;
+  `dispatch --engines` (lines that are not a plain id are dropped), run fresh
+  with a 10 s timeout, in that order;
   `model` is empty or in `dispatchModels[engine]`; `effort` is empty or in
   `dispatchEfforts`. At most 20 entries in `tasks` (blank ones count toward the
   cap), each ≤ 2000 runes after normalization: every run of `unicode.IsSpace`
