@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -167,7 +168,25 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 // FetchEvents reads one page of the events view of the bus crew resolves in
 // root: the tail (limit rows) with no since, the rows after since otherwise.
 func FetchEvents(ctx context.Context, run Runner, root, since string, limit int) (EventsPage, error) {
+	return fetchEvents(ctx, run, root, "", since, limit)
+}
+
+// FetchCrewEvents is FetchEvents scoped to one crew: crew's unscoped view
+// omits a crew kept in its own state dir, which only `--crew` reads.
+func FetchCrewEvents(ctx context.Context, run Runner, root, crew, since string, limit int) (EventsPage, error) {
+	if !crewIDRe.MatchString(crew) {
+		return EventsPage{}, fmt.Errorf("crew id %q is not a crew id", crew)
+	}
+	return fetchEvents(ctx, run, root, crew, since, limit)
+}
+
+var crewIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+func fetchEvents(ctx context.Context, run Runner, root, crew, since string, limit int) (EventsPage, error) {
 	args := []string{"dash", "--json", "--view", ViewEvents}
+	if crew != "" {
+		args = append(args, "--crew", crew)
+	}
 	if since != "" {
 		args = append(args, "--since", since)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
+	"path/filepath"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ import (
 // crew the view omits (logWorkers).
 type crewIdentity struct {
 	crew, codename, color, engineSession string
+	repo                                 string // worker's repo common dir from the newest dispatch/resume row naming one
 	sessions                             int
 	session, lastActivity                int64 // session: s<epoch> of the newest worker status sender; lastActivity: newest dispatch/resume/status ts (ms)
 	workerSilent                         bool  // newest dispatch/resume/status row is not the worker's own status
@@ -98,6 +100,9 @@ func (f *identityFold) Row(line []byte) {
 			}
 			sessions[rec.EngineSession] = owner
 			id.engineSessions = sessions
+		}
+		if filepath.IsAbs(rec.Repo) {
+			id.repo = filepath.Clean(rec.Repo)
 		}
 		id.sessions++
 		id.workerSilent = true
