@@ -1731,10 +1731,8 @@ func TestStartedAtNotMovedLaterBySourceTime(t *testing.T) {
 
 	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude"}})
 	r.Apply(Delta{Source: "hooks", Key: "%1", Run: Run{State: StateRunning, StartedAt: 1500}})
-	for _, run := range r.Snapshot() {
-		if run.StartedAt != 1000 {
-			t.Fatalf("StartedAt = %d, want first-seen 1000 (a later source time must not move it)", run.StartedAt)
-		}
+	if got := firstRun(t, r).StartedAt; got != 1000 {
+		t.Fatalf("StartedAt = %d, want first-seen 1000 (a later source time must not move it)", got)
 	}
 }
 

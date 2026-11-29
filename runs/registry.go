@@ -194,8 +194,8 @@ func (r *Registry) settleLocked(key string) (Run, bool) {
 
 // stampLocked fixes a listed key's start time: the earliest time a layer
 // reports, else the registry's first sight. A first-sight stamp is replaced
-// once if a layer's time arrives later (the hooks layer lands after tmux), then
-// nothing moves it. Caller holds mu.
+// once by an earlier layer time (the hooks layer lands after tmux); a later one
+// never moves it, and after that nothing does. Caller holds mu.
 func (r *Registry) stampLocked(key string) {
 	var srcTS int64
 	for _, l := range r.layers[key] {

@@ -1,0 +1,9 @@
+direction: right
+hook: "hook/hook.go apply()\ns.Since = now (every event)"
+state: "hook.SessionState.Since"
+view: "hub.SessionView.Since"
+run: "runs.Run.Since\n(registry mergeInto)"
+api: "GET /api/runs\nsince"
+sort: "fleetList.stableOrder\nfleetEntries.sortOf" {style.stroke: red}
+jump: "list reorders on every\nstate flip" {style.stroke: red}
+hook -> state -> view -> run -> api -> sort -> jump

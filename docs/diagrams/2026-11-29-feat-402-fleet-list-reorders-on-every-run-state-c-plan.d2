@@ -1,0 +1,10 @@
+direction: right
+hook: "hook.Dispatch\nStartedAt set once" {style.stroke: green}
+view: "hub.SessionView.StartedAt" {style.stroke: green}
+layer: "runs hook layer\nRun.StartedAt" {style.stroke: green}
+reg: "Registry.settleLocked/stampLocked\nstamp on listed edge,\nread-only compose" {style.stroke: green}
+api: "GET /api/runs\nstarted_at (fixed)" {style.stroke: green}
+sort: "stableOrder / sortOf\nsort on started_at" {style.stroke: green}
+hook -> view -> layer -> reg -> api -> sort
+tmux: "tmux/crew/peer layers\n(no start time)"
+tmux -> reg: first sight
