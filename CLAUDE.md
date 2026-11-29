@@ -39,6 +39,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `GET /api/runs/:id/chat*` | Chat page, SSE stream, tool detail |
 | `POST /api/runs/:id/reply` (D) | Reply to a crew worker's question |
 | `POST /api/runs/:id/restart` (D) | Restart a dispatcher |
+| `POST /api/runs/:id/close` (D) | Close a dispatcher for good (workers keep running) |
 | `GET /api/runs/:id/crew/feed*` (D) | Crew activity feed, SSE |
 | `POST /api/runs/:id/crew/action` (D) | Run an allowlisted action from crew's view |
 | `GET /api/dispatch/options`, `POST /api/dispatch`, `POST /api/dispatch/dispatcher` (D) | Dispatch form, start a worker, new dispatcher |

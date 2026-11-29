@@ -1853,3 +1853,17 @@ func TestPeerHistoryRunDoesNotShadowCrewRemoteRow(t *testing.T) {
 		})
 	}
 }
+
+func TestComposedDispatcherCarriesLiveWorkers(t *testing.T) {
+	reg := NewRegistry(DefaultOrder)
+	reg.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude", State: StateIdle, Tmux: &TmuxRef{PaneID: "%1"}}})
+	reg.Apply(Delta{Source: "crew", Key: "%1", Run: Run{Role: RoleDispatcher, Crew: &CrewRef{Name: "c1", LiveWorkers: 3}}})
+	snap := reg.Snapshot()
+	if len(snap) != 1 || snap[0].Crew == nil || snap[0].Crew.LiveWorkers != 3 {
+		t.Fatalf("snapshot %+v, want one run with LiveWorkers 3", snap)
+	}
+	b, err := json.Marshal(snap[0].Crew)
+	if err != nil || !strings.Contains(string(b), `"live_workers":3`) {
+		t.Errorf("crew JSON %s (%v), want live_workers 3", b, err)
+	}
+}

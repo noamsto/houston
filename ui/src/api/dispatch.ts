@@ -233,3 +233,41 @@ export interface RestartRequest {
 export function restartDispatcher(runId: string, req: RestartRequest): Promise<DispatcherOutcome> {
   return postDispatcher(`/api/runs/${encodeURIComponent(runId)}/restart`, req)
 }
+
+export interface CloseRequest {
+  force?: boolean
+}
+
+export type CloseOutcome =
+  | { kind: 'closed'; crew: string; liveWorkers: number }
+  | { kind: 'failed'; status: number; error: string; busy?: boolean }
+
+interface CloseBody {
+  error?: string
+  busy?: boolean
+  crew?: string
+  live_workers?: number
+}
+
+export async function closeDispatcher(runId: string, req: CloseRequest): Promise<CloseOutcome> {
+  let res: Response
+  let text: string
+  try {
+    res = await fetch(`/api/runs/${encodeURIComponent(runId)}/close`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    })
+    text = await res.text()
+  } catch {
+    return { kind: 'failed', status: 0, error: 'network error' }
+  }
+  let body: CloseBody
+  try {
+    body = JSON.parse(text) as CloseBody
+  } catch {
+    return { kind: 'failed', status: res.status, error: text.trim() || `HTTP ${res.status}` }
+  }
+  if (res.ok) return { kind: 'closed', crew: body.crew ?? '', liveWorkers: body.live_workers ?? 0 }
+  return { kind: 'failed', status: res.status, error: body.error ?? `HTTP ${res.status}`, busy: body.busy }
+}

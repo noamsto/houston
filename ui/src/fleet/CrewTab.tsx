@@ -1,10 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { Run } from '../api/runs'
 import { agoLabel, BLOCKED_FALLBACK, isWebUrl } from './format'
 import { crewShortId } from './fleetList'
 import { bucket, countsLabel, isCrewHistory, dispatchHref, type CrewCounts } from './crewsModel'
 import { CrewFeedList } from './CrewFeedList'
 import { RestartDispatcher } from './RestartDispatcher'
+import { CloseDispatcher } from './CloseDispatcher'
 import { CrewAttention } from './CrewAttention'
 import { CrewViewNotice } from './CrewViewNotice'
 import { ReplyComposer } from './ReplyComposer'
@@ -93,6 +94,7 @@ function rank(run: Run, now: number): number {
 }
 
 export function CrewTab({ run, runs, now }: CrewTabProps) {
+  const [closing, setClosing] = useState(false)
   const crew = run.crew?.name ?? ''
   const host = run.host || 'local'
   const repo = resolveCrewRepo(crew, run.project, useCrewRepos(!run.host))
@@ -126,7 +128,8 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
             Dispatch here
           </a>
         )}
-        {run.crew?.name && <RestartDispatcher run={run} />}
+        {run.crew?.name && !closing && <RestartDispatcher run={run} />}
+        {run.crew?.name && <CloseDispatcher run={run} onActive={setClosing} />}
       </div>
       <CrewViewNotice notices={run.crew?.view_notice ? [run.crew.view_notice] : []} />
       <CrewAttention runId={run.id} items={run.crew?.attention ?? []} />

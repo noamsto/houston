@@ -148,8 +148,8 @@ type CrewRef struct {
 	History    bool            `json:"history,omitempty"`     // One of a crew worker's past or extra sessions, attributed by bus and branch; not the worker itself. Crew bus only.
 
 	// LiveWorkers counts the crew's unfinished workers. Only a dispatcher's crew
-	// layer sets it, for attentionOf; never on the wire.
-	LiveWorkers int `json:"-"`
+	// layer sets it: attentionOf reads it, and the Close confirm shows it.
+	LiveWorkers int `json:"live_workers,omitempty"`
 }
 
 // CrewAttention is one item from crew's view that needs the operator.

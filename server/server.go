@@ -584,6 +584,7 @@ func (s *Server) Handler() http.Handler {
 		apiMux.HandleFunc("POST /api/runs/{id}/reply", s.peerOr(fwdReply, s.handleRunReply))
 		apiMux.HandleFunc("POST /api/runs/{id}/crew/action", localOnlyRun(s.handleRunCrewAction))
 		apiMux.HandleFunc("POST /api/runs/{id}/restart", s.peerOr(fwdRestart, s.handleRunRestart))
+		apiMux.HandleFunc("POST /api/runs/{id}/close", s.peerOr(fwdClose, s.handleRunClose))
 		apiMux.HandleFunc("GET /api/runs/{id}/crew/feed", s.peerOr(fwdCrewFeed, s.handleRunCrewFeed))
 		apiMux.HandleFunc("GET /api/runs/{id}/crew/feed/stream", s.peerOr(fwdCrewFeedStream, s.handleRunCrewFeedStream))
 		apiMux.HandleFunc("POST /api/dispatch", s.handleDispatch)
