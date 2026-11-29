@@ -142,6 +142,110 @@ describe('DispatchView engine select', () => {
   })
 })
 
+describe('DispatchView tier models', () => {
+  const choiceOptions = (extra: Partial<DispatchOptions> = {}): DispatchOptions => ({
+    ...structuredClone(optionsFixture),
+    tier_choices: {
+      claude: {
+        trivial: { default: 'haiku', models: ['haiku'] },
+        standard: { default: 'sonnet', models: ['sonnet', 'opus'] },
+        deep: { trial: 'fable', models: ['opus', 'fable'] },
+      },
+      codex: { standard: { models: ['gpt-5.6-terra'] } },
+    },
+    ...extra,
+  })
+  const models = () => Array.from((field('Model') as HTMLSelectElement).options).map((o) => o.value)
+
+  it('lists only the current tier\'s models and preselects its default', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(choiceOptions())
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    expect(models()).toEqual(['sonnet', 'opus'])
+    expect(value('Model')).toBe('sonnet')
+
+    change('Tier', 'trivial')
+    expect(models()).toEqual(['haiku'])
+    expect(value('Model')).toBe('haiku')
+  })
+
+  it('labels the trial model but keeps its id as the value', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(choiceOptions())
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    change('Tier', 'deep')
+    const opts = Array.from((field('Model') as HTMLSelectElement).options)
+    expect(opts.map((o) => [o.value, o.textContent])).toEqual([['opus', 'opus'], ['fable', 'fable (trial)']])
+  })
+
+  it('ignores a saved model that belongs to another tier', async () => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ engine: 'claude', tier: 'trivial', model: 'opus' }))
+    fetchDispatchOptionsMock.mockResolvedValue(choiceOptions())
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    expect(value('Model')).toBe('haiku')
+  })
+
+  it('falls back to the engine list for a peer without tier_choices', async () => {
+    await renderLoaded()
+    expect(models()).toEqual(['opus', 'sonnet', 'haiku', 'fable'])
+  })
+
+  it('switches engine when the new tier has no models for the current one', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(
+      choiceOptions({
+        tier_choices: {
+          claude: { trivial: { default: 'haiku', models: ['haiku'] }, deep: { models: ['opus'] } },
+          codex: { standard: { models: ['gpt-5.6-terra'] }, deep: { models: ['gpt-5.6-sol'] } },
+        },
+      }),
+    )
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    expect(value('Engine')).toBe('codex')
+    expect(Array.from((field('Engine') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['codex'])
+    expect(value('Model')).toBe('gpt-5.6-terra')
+
+    change('Tier', 'trivial')
+    expect(value('Engine')).toBe('claude')
+    expect(value('Model')).toBe('haiku')
+  })
+
+  it('disables submit with a reason when no model is offered', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(
+      choiceOptions({ tier_choices: {} }),
+    )
+    render(<DispatchView runs={[]} />)
+    await screen.findByLabelText('Repo')
+    fireEvent.change(field('Title'), { target: { value: 'x' } })
+    expect(screen.getByText('No model for this engine at this tier.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Dispatch' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('keeps the form with a warning when an older peer sends the error and built-in lists', async () => {
+    fetchDispatchOptionsMock.mockResolvedValue(
+      choiceOptions({ tier_choices: undefined, dispatch_models_error: 'dispatch models: boom' }),
+    )
+    render(<DispatchView runs={[]} />)
+    expect(await screen.findByText(/dispatch models: boom/)).toBeTruthy()
+    expect(visibleFields('Title')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('shows the models error instead of the worker form, with Retry', async () => {
+    fetchDispatchOptionsMock.mockResolvedValueOnce(
+      choiceOptions({ engines: {}, tier_models: {}, tier_choices: {}, dispatch_models_error: 'dispatch models: boom' }),
+    )
+    render(<DispatchView runs={[]} />)
+    expect(await screen.findByText(/dispatch models: boom/)).toBeTruthy()
+    expect(screen.queryByLabelText('Title')).toBeNull()
+
+    fetchDispatchOptionsMock.mockResolvedValueOnce(choiceOptions())
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(visibleFields('Title')).toHaveLength(1))
+  })
+})
+
 describe('DispatchView options', () => {
   it('defaults to claude / standard / sonnet / medium and the repo\'s newest crew', async () => {
     await renderLoaded()

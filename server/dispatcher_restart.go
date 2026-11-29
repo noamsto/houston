@@ -192,7 +192,7 @@ func (s *Server) handleRunRestart(w http.ResponseWriter, r *http.Request) {
 	}
 	models, modelsErr := s.dispatchModelSet(r.Context(), serverPath)
 	if modelsErr != nil {
-		slog.Warn("dispatcher restart: model lookup failed, using built-in models", "error", modelsErr)
+		slog.Warn("dispatcher restart: model lookup failed", "error", modelsErr)
 	}
 
 	// The repo checkout is the parent of the bus's common git dir, where crew
@@ -212,7 +212,7 @@ func (s *Server) handleRunRestart(w http.ResponseWriter, r *http.Request) {
 			inherited = parseLauncherArgv(argv)
 		}
 	}
-	valid, derr := validateDispatcher(restartSettings(req, inherited, run.Agent), engines, models)
+	valid, derr := validateDispatcher(restartSettings(req, inherited, run.Agent), engines, models, modelsErr)
 	if derr != nil {
 		reply(derr.code, dispatcherResponse{Error: derr.msg})
 		return

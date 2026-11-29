@@ -37,10 +37,6 @@ var (
 	dispatchTiers   = []string{"trivial", "standard", "deep"}
 	dispatchEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	dispatchPlans   = []string{"required", "provided"}
-
-	// dispatchEngineOrder is the options endpoint's display order — a JSON
-	// object has none of its own.
-	dispatchEngineOrder = []string{"claude", "codex", "cursor", "pi"}
 )
 
 var (
@@ -100,14 +96,18 @@ type dispatchOptions struct {
 	Engines     map[string][]string          `json:"engines"`
 	EngineOrder []string                     `json:"engine_order"`
 	TierModels  map[string]map[string]string `json:"tier_models"`
+	// TierChoices is the per-tier model list the form offers; Engines is the
+	// per-engine union for callers with no tier.
+	TierChoices map[string]map[string]dispatchTierModels `json:"tier_choices"`
 
 	RepoRoots []string `json:"repo_roots"`
-	// DispatcherEngines is the engines `dispatch --engines` reports,
-	// narrowed to the ones houston knows and in display order.
+	// DispatcherEngines is every engine `dispatch --engines` reports (what
+	// validateDispatcher accepts): the tier map's engines first, in its
+	// order, then the rest in their own order.
 	DispatcherEngines      []string `json:"dispatcher_engines"`
 	DispatcherEnginesError string   `json:"dispatcher_engines_error,omitempty"`
-	// DispatchModelsError is why the models above are houston's built-in
-	// fallback rather than dispatch's own tier map.
+	// DispatchModelsError is why the models above are empty: dispatch's tier
+	// map could not be read.
 	DispatchModelsError string `json:"dispatch_models_error,omitempty"`
 	// DispatchAttachError is why DispatchAttach is false because the probe
 	// itself failed, as opposed to dispatch lacking the flag.
@@ -161,11 +161,10 @@ func validateDispatch(req dispatchRequest, models dispatchModelSet) (dispatchReq
 	if !slices.Contains(dispatchPlans, out.Plan) {
 		return out, &dispatchError{"plan", http.StatusBadRequest, "plan must be one of " + strings.Join(dispatchPlans, ", ")}
 	}
-	engineModels, ok := models.Engines[out.Engine]
-	if !ok {
-		return out, &dispatchError{"engine", http.StatusBadRequest, "engine must be one of " + strings.Join(slices.DeleteFunc(slices.Clone(dispatchEngineOrder), func(e string) bool { _, ok := models.Engines[e]; return !ok }), ", ")}
+	if _, ok := models.Engines[out.Engine]; !ok {
+		return out, &dispatchError{"engine", http.StatusBadRequest, "engine must be one of " + strings.Join(models.EngineOrder, ", ")}
 	}
-	if !slices.Contains(engineModels, out.Model) {
+	if !slices.Contains(models.Tiers[out.Engine][out.Tier].Models, out.Model) {
 		return out, &dispatchError{"model", http.StatusBadRequest, "model is not valid for engine " + out.Engine}
 	}
 
@@ -382,7 +381,7 @@ func (s *Server) handleDispatchOptions(w http.ResponseWriter, r *http.Request) {
 	models, modelsErr := s.dispatchModelSet(r.Context(), serverPath)
 	modelsErrText := ""
 	if modelsErr != nil {
-		slog.Warn("dispatch options: model lookup failed, using built-in models", "error", modelsErr)
+		slog.Warn("dispatch options: model lookup failed", "error", modelsErr)
 		modelsErrText = modelsErr.Error()
 	}
 
@@ -397,14 +396,29 @@ func (s *Server) handleDispatchOptions(w http.ResponseWriter, r *http.Request) {
 	engines := []string{}
 	enginesErr := ""
 	listed, err := s.dispatchEngines(r.Context(), serverPath)
-	if err != nil {
+	switch {
+	case err != nil:
 		slog.Warn("dispatch options: engine lookup failed", "error", err)
 		enginesErr = err.Error()
-	} else {
-		for _, e := range dispatchEngineOrder {
+	default:
+		for _, e := range models.EngineOrder {
 			if slices.Contains(listed, e) {
 				engines = append(engines, e)
 			}
+		}
+		for _, e := range listed {
+			if !slices.Contains(engines, e) {
+				engines = append(engines, e)
+			}
+		}
+	}
+
+	if modelsErr != nil {
+		models = dispatchModelSet{
+			EngineOrder: []string{},
+			Engines:     map[string][]string{},
+			TierModels:  map[string]map[string]string{},
+			Tiers:       map[string]map[string]dispatchTierModels{},
 		}
 	}
 
@@ -414,8 +428,9 @@ func (s *Server) handleDispatchOptions(w http.ResponseWriter, r *http.Request) {
 		Efforts:                dispatchEfforts,
 		Plans:                  dispatchPlans,
 		Engines:                models.Engines,
-		EngineOrder:            dispatchEngineOrder,
+		EngineOrder:            models.EngineOrder,
 		TierModels:             models.TierModels,
+		TierChoices:            models.Tiers,
 		RepoRoots:              s.repoReg.Roots(),
 		DispatcherEngines:      engines,
 		DispatcherEnginesError: enginesErr,
@@ -476,7 +491,10 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 	serverPath := s.dispatchServerPath(r.Context(), "dispatch")
 	models, modelsErr := s.dispatchModelSet(r.Context(), serverPath)
 	if modelsErr != nil {
-		slog.Warn("dispatch: model lookup failed, using built-in models", "error", modelsErr)
+		slog.Warn("dispatch: model lookup failed", "error", modelsErr)
+		dlog.status = http.StatusBadGateway
+		writeDispatchJSON(w, http.StatusBadGateway, dispatchResponse{Error: "could not read dispatcher models: " + modelsErr.Error()})
+		return
 	}
 	valid, derr := validateDispatch(req, models)
 	if derr != nil {
@@ -486,8 +504,8 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A failed lookup falls back to the model allowlist validateDispatch
-	// already applied, as the options endpoint does.
+	// A failed engine lookup leaves the allowlist validateDispatch already
+	// applied.
 	if listed, err := s.dispatchEngines(r.Context(), serverPath); err == nil && !slices.Contains(listed, valid.Engine) {
 		dlog.field = "engine"
 		dlog.status = http.StatusBadRequest

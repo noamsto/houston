@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,11 +12,22 @@ import (
 	"slices"
 )
 
+// dispatchTierModels is one engine's accepted models for one tier.
+type dispatchTierModels struct {
+	Default string   `json:"default,omitempty"`
+	Trial   string   `json:"trial,omitempty"`
+	Models  []string `json:"models"`
+}
+
 // dispatchModelSet is what the Dispatch form offers and POST accepts: literal
-// model ids per engine, and the default per engine and tier.
+// model ids per engine and tier, in the CLI's engine order.
 type dispatchModelSet struct {
-	Engines    map[string][]string
+	EngineOrder []string
+	// Engines is the union of an engine's tier lists, for callers with no tier.
+	Engines map[string][]string
+	// TierModels is each tier's default, else its first model.
 	TierModels map[string]map[string]string
+	Tiers      map[string]map[string]dispatchTierModels
 }
 
 // dispatchLiteralModelRe is the closed set of characters a model id may use.
@@ -23,64 +36,85 @@ type dispatchModelSet struct {
 // to dispatch.
 var dispatchLiteralModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@+-]*$`)
 
-// builtinDispatchModels is the fallback for a dispatch without
-// `--models --json`, or one that failed: the literal entries of dispatch's tier
-// map (adapters/core/defaults.json modelMap), engines' union in map order.
-var builtinDispatchModels = dispatchModelSet{
-	Engines: map[string][]string{
-		"claude": {"opus", "sonnet", "fable", "haiku"},
-		"codex":  {"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.6-luna"},
-		"cursor": {
-			"kimi-k3-high", "grok-4.7-medium", "grok-4.7-medium-fast", "grok-4.7-high", "grok-4.7-high-fast",
-			"cursor-grok-4.6-medium", "cursor-grok-4.6-medium-fast", "cursor-grok-4.6-high", "cursor-grok-4.6-high-fast",
-			"composer-2.5", "composer-2.5-fast",
-			"grok-4.7-low", "grok-4.7-low-fast", "cursor-grok-4.6-low", "cursor-grok-4.6-low-fast",
-		},
-		"pi": {
-			"openrouter/deepseek/deepseek-v4.1-flash",
-			"openrouter/deepseek/deepseek-v4-flash",
-			"openrouter/z-ai/glm-5.3-flash",
-			"openrouter/qwen/qwen3.8-flash",
-		},
-	},
-	TierModels: map[string]map[string]string{
-		"claude": {"trivial": "sonnet", "standard": "sonnet", "deep": "opus"},
-		"codex":  {"trivial": "gpt-5.6-luna", "standard": "gpt-5.6-terra", "deep": "gpt-5.6-sol"},
-		"cursor": {"trivial": "grok-4.7-low", "standard": "grok-4.7-medium", "deep": "kimi-k3-high"},
-		"pi": {
-			"trivial":  "openrouter/deepseek/deepseek-v4-flash",
-			"standard": "openrouter/deepseek/deepseek-v4.1-flash",
-			"deep":     "openrouter/deepseek/deepseek-v4.1-flash",
-		},
-	},
-}
+// dispatchEngineRe is the shape of an engine id: it reaches argv and the
+// launcher, so anything else is dropped.
+var dispatchEngineRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 type dispatchModelsJSON struct {
 	Engines map[string]struct {
 		Tiers map[string]struct {
 			Default *string  `json:"default"`
+			Trial   *string  `json:"trial"`
 			Models  []string `json:"models"`
 		} `json:"tiers"`
 		Models []string `json:"models"`
 	} `json:"engines"`
 }
 
+// dispatchEngineKeys returns the keys of the top-level "engines" object in
+// document order, which a decoded Go map loses.
+func dispatchEngineKeys(raw []byte) ([]string, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if key != "engines" {
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
+		var keys []string
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			name, _ := k.(string)
+			keys = append(keys, name)
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
+		}
+		return keys, nil
+	}
+	return nil, nil
+}
+
 // parseDispatchModels turns `dispatch --models --json` into a literal-only
 // model set. Glob entries and the regex lists are dropped, never expanded:
 // houston offers and accepts only ids it can compare by string equality.
+// dispatch already leaves a model whose "needs" condition is unmet out of
+// `models`, so the lists are taken as given.
 func parseDispatchModels(raw []byte) (dispatchModelSet, error) {
 	var in dispatchModelsJSON
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return dispatchModelSet{}, fmt.Errorf("unparseable dispatch --models output: %w", err)
 	}
+	keys, err := dispatchEngineKeys(raw)
+	if err != nil {
+		return dispatchModelSet{}, fmt.Errorf("unparseable dispatch --models output: %w", err)
+	}
 
 	out := dispatchModelSet{
-		Engines:    map[string][]string{},
-		TierModels: map[string]map[string]string{},
+		EngineOrder: []string{},
+		Engines:     map[string][]string{},
+		TierModels:  map[string]map[string]string{},
+		Tiers:       map[string]map[string]dispatchTierModels{},
 	}
-	for _, engine := range dispatchEngineOrder {
+	for _, engine := range keys {
 		e, ok := in.Engines[engine]
-		if !ok {
+		if !ok || !dispatchEngineRe.MatchString(engine) {
 			continue
 		}
 		var union []string
@@ -92,33 +126,50 @@ func parseDispatchModels(raw []byte) (dispatchModelSet, error) {
 		for _, m := range e.Models {
 			add(m)
 		}
-		tierModels := map[string]string{}
+		tiers := map[string]dispatchTierModels{}
+		tierDefaults := map[string]string{}
 		for _, tier := range dispatchTiers {
 			t, ok := e.Tiers[tier]
 			if !ok {
 				continue
 			}
+			tm := dispatchTierModels{}
 			for _, m := range t.Models {
-				add(m)
-			}
-			switch {
-			case t.Default != nil && dispatchLiteralModelRe.MatchString(*t.Default):
-				add(*t.Default)
-				tierModels[tier] = *t.Default
-			default:
-				if i := slices.IndexFunc(t.Models, dispatchLiteralModelRe.MatchString); i >= 0 {
-					tierModels[tier] = t.Models[i]
+				if dispatchLiteralModelRe.MatchString(m) && !slices.Contains(tm.Models, m) {
+					tm.Models = append(tm.Models, m)
 				}
 			}
+			if t.Trial != nil && dispatchLiteralModelRe.MatchString(*t.Trial) {
+				tm.Trial = *t.Trial
+				if !slices.Contains(tm.Models, tm.Trial) {
+					tm.Models = append(tm.Models, tm.Trial)
+				}
+			}
+			if t.Default != nil && dispatchLiteralModelRe.MatchString(*t.Default) {
+				tm.Default = *t.Default
+				if !slices.Contains(tm.Models, tm.Default) {
+					tm.Models = append([]string{tm.Default}, tm.Models...)
+				}
+			}
+			if len(tm.Models) == 0 {
+				continue
+			}
+			for _, m := range tm.Models {
+				add(m)
+			}
+			tiers[tier] = tm
+			tierDefaults[tier] = cmp.Or(tm.Default, tm.Models[0])
 		}
 		if len(union) == 0 {
 			continue
 		}
+		out.EngineOrder = append(out.EngineOrder, engine)
 		out.Engines[engine] = union
-		out.TierModels[engine] = tierModels
+		out.TierModels[engine] = tierDefaults
+		out.Tiers[engine] = tiers
 	}
 	if len(out.Engines) == 0 {
-		return dispatchModelSet{}, errors.New("dispatch --models lists no engine houston knows")
+		return dispatchModelSet{}, errors.New("dispatch --models lists no usable engine")
 	}
 	return out, nil
 }
@@ -138,12 +189,13 @@ func execDispatchModels(ctx context.Context, serverPath string) (dispatchModelSe
 	return parseDispatchModels(out)
 }
 
-// dispatchModelSet reads the model set once per request, uncached, so one request sees one
-// consistent list. On failure it returns the built-in set with the reason.
+// dispatchModelSet reads the model set once per request, uncached, so one
+// request sees one consistent list. On failure the set is empty: there is no
+// fallback list.
 func (s *Server) dispatchModelSet(ctx context.Context, serverPath string) (dispatchModelSet, error) {
 	set, err := s.dispatchModels(ctx, serverPath)
 	if err != nil {
-		return builtinDispatchModels, err
+		return dispatchModelSet{}, err
 	}
 	return set, nil
 }
