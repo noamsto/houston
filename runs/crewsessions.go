@@ -76,7 +76,7 @@ func (c *checkoutResolver) resolve(cwd string) (commonDir, branch string, ok boo
 func gitCheckout(cwd string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commonDirTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD").Output() //nolint:gosec // fixed git argv; cwd is one argument (no shell), the hook-reported directory git is asked about
+	out, err := exec.CommandContext(ctx, "git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD").Output() //nolint:gosec // fixed argv, no shell; cwd is a single argument
 	if err != nil {
 		return "", "", err
 	}
