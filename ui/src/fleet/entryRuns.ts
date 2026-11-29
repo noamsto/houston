@@ -10,7 +10,8 @@ export function entryRuns(e: FleetEntry): Run[] {
 }
 
 /** "3 workers · 1 need you" for a dispatcher card, counting its live workers
- *  whatever the filter; null when none is live. */
+ *  whatever the filter (crew history sessions excluded); "1 need you" when only
+ *  history sessions need you; null when nothing is live or needs you. */
 export function dispatcherCrewLine(e: Extract<FleetEntry, { kind: 'dispatcher' }>, now: number): string | null {
   const live = e.members.filter((m) => !isCrewHistory(m) && !isHistory(m, now)).length
   if (live === 0) return e.needsYou > 0 ? `${e.needsYou} need you` : null
