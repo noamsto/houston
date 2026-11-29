@@ -71,6 +71,7 @@ func TestTmuxModeUnregistersDispatcherRoutes(t *testing.T) {
 		{"GET", "/api/runs/x/crew/feed"},
 		{"GET", "/api/runs/x/crew/feed/stream"},
 		{"POST", "/api/runs/x/restart"},
+		{"POST", "/api/runs/x/close"},
 		{"POST", "/api/runs/x/crew/action"},
 	} {
 		t.Run(r.method+" "+r.path, func(t *testing.T) {

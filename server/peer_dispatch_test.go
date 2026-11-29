@@ -399,12 +399,12 @@ func TestForwardRouteModes(t *testing.T) {
 	routes := map[string]peerRoute{
 		"terminal": fwdTerminal, "input": fwdInput, "answer": fwdAnswer, "prompt": fwdPrompt,
 		"chat": fwdChat, "chat/stream": fwdChatStream, "chat/tool": fwdChatTool, "reply": fwdReply,
-		"crew/feed": fwdCrewFeed, "crew/feed/stream": fwdCrewFeedStream, "restart": fwdRestart,
+		"crew/feed": fwdCrewFeed, "crew/feed/stream": fwdCrewFeedStream, "restart": fwdRestart, "close": fwdClose,
 		"host options": fwdHostOptions, "host dispatch": fwdHostDispatch, "host dispatcher": fwdHostDispatcher,
 		"host repos": fwdHostRepos, "host repos add": fwdHostReposAdd, "host repos remove": fwdHostReposRemove,
 		"host candidates": fwdHostCandidates,
 	}
-	detached := []string{"host dispatch", "host dispatcher", "restart"}
+	detached := []string{"host dispatch", "host dispatcher", "restart", "close"}
 	slice2 := []string{"terminal", "input", "answer", "prompt", "chat", "chat/stream", "chat/tool", "reply", "crew/feed", "crew/feed/stream"}
 	for name, rt := range routes {
 		if got, want := rt.mode == peer.Detached, slices.Contains(detached, name); got != want {
@@ -452,6 +452,7 @@ var detachedRoutes = []struct{ name, path string }{
 	{"dispatch", "/api/hosts/b/dispatch"},
 	{"dispatcher", "/api/hosts/b/dispatch/dispatcher"},
 	{"restart", "/api/runs/" + fwdPeerRunID + "/restart"},
+	{"close", "/api/runs/" + fwdPeerRunID + "/close"},
 }
 
 func TestDetachedForwardPastTheCeilingIs504(t *testing.T) {

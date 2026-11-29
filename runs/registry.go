@@ -712,6 +712,9 @@ func mergeInto(dst *Run, src Run) {
 		if src.Crew.History {
 			dst.Crew.History = true
 		}
+		if src.Crew.LiveWorkers != 0 {
+			dst.Crew.LiveWorkers = src.Crew.LiveWorkers
+		}
 	}
 	if src.Question != nil {
 		dst.Question = src.Question

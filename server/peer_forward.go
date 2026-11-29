@@ -69,6 +69,7 @@ var (
 	fwdCrewFeed       = peerRoute{suffix: "crew/feed", method: http.MethodGet, query: []string{"before", "limit"}}
 	fwdCrewFeedStream = peerRoute{suffix: "crew/feed/stream", method: http.MethodGet, query: []string{"after", "from"}, headers: []string{"Last-Event-ID"}, kind: forwardSSE}
 	fwdRestart        = peerRoute{suffix: "restart", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchBody, mode: peer.Detached, mapRunID: true}
+	fwdClose          = peerRoute{suffix: "close", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchBody, mode: peer.Detached}
 
 	fwdHostOptions     = peerRoute{suffix: "dispatch/options", method: http.MethodGet, mode: peer.Long}
 	fwdHostDispatch    = peerRoute{suffix: "dispatch", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchUploadBody, mode: peer.Detached}
@@ -80,9 +81,9 @@ var (
 )
 
 // forwardCaps is what this houston can forward to a peer in mode m: reply
-// only where the reply route is registered, and no kill route exists. Without
-// auth nothing is forwarded: anyone reaching this houston would act on the
-// peer with the peer's token.
+// only where the reply route is registered. restart and close are forwarded by
+// peerOr whatever the caps say. Without auth nothing is forwarded: anyone
+// reaching this houston would act on the peer with the peer's token.
 func forwardCaps(m mode.Mode, authEnabled bool) runs.Caps {
 	if !authEnabled {
 		return runs.Caps{}

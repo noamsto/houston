@@ -263,7 +263,12 @@ func (f *restartFixture) post(t *testing.T, body string) (*httptest.ResponseReco
 
 func (f *restartFixture) postTo(t *testing.T, id, body string) (*httptest.ResponseRecorder, dispatcherResponse) {
 	t.Helper()
-	req := httptest.NewRequest("POST", "http://"+dispatchHost+"/api/runs/"+id+"/restart", strings.NewReader(body))
+	return f.postPath(t, id, "restart", body)
+}
+
+func (f *restartFixture) postPath(t *testing.T, id, action, body string) (*httptest.ResponseRecorder, dispatcherResponse) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "http://"+dispatchHost+"/api/runs/"+id+"/"+action, strings.NewReader(body))
 	req.Host = dispatchHost
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(&http.Cookie{Name: authCookie, Value: dispatchToken})

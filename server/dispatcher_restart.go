@@ -112,6 +112,23 @@ func restartBusy(run runs.Run) bool {
 	return false
 }
 
+// dispatcherInUse is restartBusy plus, for a Claude run, a permission dialog
+// on screen (a dialog left open past idle_prompt reads idle).
+func (s *Server) dispatcherInUse(run runs.Run, pane tmux.Pane) (bool, error) {
+	if restartBusy(run) {
+		return true, nil
+	}
+	if !isClaudeAgent(run.Agent) {
+		return false, nil
+	}
+	capture, width, err := s.runPanes.CapturePaneWidth(pane, answerCaptureLines)
+	if err != nil {
+		return false, err
+	}
+	_, open := answer.PermissionPrompt(capture, width)
+	return open, nil
+}
+
 const restartBusyMsg = "the dispatcher is in the middle of a turn — restart with force to interrupt it"
 
 // handleRunRestart ends a dispatcher run's engine session and starts a new
@@ -286,21 +303,15 @@ func (s *Server) handleRunRestart(w http.ResponseWriter, r *http.Request) {
 	busy := dispatcherResponse{Error: restartBusyMsg, Busy: true}
 
 	if !req.Force {
-		if restartBusy(run) {
-			reply(http.StatusConflict, busy)
+		inUse, err := s.dispatcherInUse(run, pane)
+		if err != nil {
+			slog.Warn("dispatcher restart: capture failed", "id", id, "pane", oldPaneID, "error", err)
+			reply(http.StatusServiceUnavailable, dispatcherResponse{Error: "tmux unavailable"})
 			return
 		}
-		if isClaudeAgent(run.Agent) {
-			capture, width, err := s.runPanes.CapturePaneWidth(pane, answerCaptureLines)
-			if err != nil {
-				slog.Warn("dispatcher restart: capture failed", "id", id, "pane", oldPaneID, "error", err)
-				reply(http.StatusServiceUnavailable, dispatcherResponse{Error: "tmux unavailable"})
-				return
-			}
-			if _, open := answer.PermissionPrompt(capture, width); open {
-				reply(http.StatusConflict, busy)
-				return
-			}
+		if inUse {
+			reply(http.StatusConflict, busy)
+			return
 		}
 	}
 
@@ -332,27 +343,8 @@ func (s *Server) handleRunRestart(w http.ResponseWriter, r *http.Request) {
 	// window). After the kill houston awaits the new registration for
 	// launchCheck plus restartSlack for the old process's exit.
 	end := func(ctx context.Context) *restartAbort {
-		if !req.Force {
-			// A run missing from the registry is no evidence its pane is gone;
-			// it only skips this re-check.
-			if cur, ok := s.findRun(id); ok && restartBusy(cur) {
-				return &restartAbort{http.StatusConflict, busy}
-			}
-		}
-		p, err := s.runPanes.ResolvePane(oldPaneID)
-		if errors.Is(err, tmux.ErrPaneNotFound) {
-			oldEnded = true
-			return nil
-		}
-		if err != nil {
-			slog.Warn("dispatcher restart: resolve old pane failed", "id", id, "pane", oldPaneID, "error", err)
-			return &restartAbort{http.StatusServiceUnavailable, dispatcherResponse{Error: "tmux unavailable"}}
-		}
-		if tmux.ServerMismatch(oldServer, p.Server) {
-			return &restartAbort{http.StatusConflict, dispatcherResponse{Error: "terminal pane belongs to a different tmux server"}}
-		}
-		if _, err := s.tmuxRun(ctx, []string{"kill-pane", "-t", oldPaneID}); err != nil && !tmux.IsGoneMessage(err.Error()) {
-			return &restartAbort{http.StatusBadGateway, dispatcherResponse{Error: "could not end the old dispatcher session: " + err.Error()}}
+		if abort := s.endDispatcherPane(ctx, id, oldPaneID, oldServer, req.Force, busy); abort != nil {
+			return abort
 		}
 		oldEnded = true
 		return nil

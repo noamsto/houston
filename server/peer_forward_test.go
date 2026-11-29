@@ -267,6 +267,7 @@ var forwardedRoutes = []struct{ method, suffix, body string }{
 	{"GET", "chat/stream", ""},
 	{"GET", "chat/tool/call-1", ""},
 	{"POST", "reply", `{"text":"yes"}`},
+	{"POST", "close", `{"force":true}`},
 	{"GET", "crew/feed", ""},
 	{"GET", "crew/feed/stream", ""},
 }
@@ -496,6 +497,7 @@ func TestPeerForwardTmuxModeRegistersNoReplyOrFeed(t *testing.T) {
 
 	for _, rt := range []struct{ method, path string }{
 		{"POST", "/reply"},
+		{"POST", "/close"},
 		{"GET", "/crew/feed"},
 		{"GET", "/crew/feed/stream"},
 	} {
@@ -779,5 +781,22 @@ func TestPeerStreamsSendOnlyAllowlistedRequestParts(t *testing.T) {
 				t.Errorf("upstream query %v, want %v", q, tc.query)
 			}
 		})
+	}
+}
+
+func TestPeerCloseIsForwarded(t *testing.T) {
+	p := newPeerRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"closed":true,"crew":"1-2","live_workers":2}`)
+	})
+	s := newForwardServer(t, p.srv.URL)
+
+	rec := doReply(t, s, browserRequest("POST", "/api/runs/"+fwdPeerRunID+"/close", `{"force":true}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"live_workers":2`) {
+		t.Fatalf("local answer %d %q, want the peer's 200", rec.Code, rec.Body.String())
+	}
+	reqs := p.requests()
+	if len(reqs) != 1 || reqs[0].method != "POST" || reqs[0].path != "/api/runs/pane-2/close" || string(reqs[0].body) != `{"force":true}` {
+		t.Fatalf("peer requests %+v, want one POST /api/runs/pane-2/close with the body", reqs)
 	}
 }
