@@ -65,6 +65,24 @@ describe('WorkerRow', () => {
     expect(container.querySelector('.worker-row-history')).toBeNull()
   })
 
+  it('does not mute a crew history row whose fresh run needs the human', () => {
+    const { container } = render(<WorkerRow run={run({ state: 'blocked', crew: { name: 'c', history: true } })} now={now} />)
+    expect(container.querySelector('.worker-row-session')).toBeTruthy()
+    expect(container.querySelector('.worker-row')?.classList.contains('worker-row-history')).toBe(false)
+    expect(container.querySelector('.worker-row.needs-you')).toBeTruthy()
+  })
+
+  it('keeps a crew history row muted when its fresh run is done', () => {
+    const { container } = render(<WorkerRow run={run({ state: 'done', crew: { name: 'c', history: true } })} now={now} />)
+    expect(container.querySelector('.worker-row')?.classList.contains('worker-row-history')).toBe(true)
+  })
+
+  it('leaves a non-history blocked row unmuted and still flagged needs-you', () => {
+    const { container } = render(<WorkerRow run={run({ state: 'blocked', crew: { name: 'c' } })} now={now} />)
+    expect(container.querySelector('.worker-row')?.classList.contains('worker-row-history')).toBe(false)
+    expect(container.querySelector('.worker-row.needs-you')).toBeTruthy()
+  })
+
   it('falls back to the issue title, then the branch, and to "worker" without a codename', () => {
     const { container, rerender } = render(<WorkerRow run={run({ issue: { id: 'A-1', title: 'From issue' } })} now={now} />)
     expect(container.querySelector('.worker-row-title')?.textContent).toBe('From issue')
