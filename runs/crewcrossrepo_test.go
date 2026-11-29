@@ -3,6 +3,7 @@ package runs
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -80,23 +81,35 @@ func TestScanNamesTheCrewOfAWorkerInAnotherRepo(t *testing.T) {
 	}
 }
 
-// git writes a row's repo symlink-resolved while a bus is built from the
-// window's unresolved @git_root: a same-repo worker must still join.
-func TestRepoBusOfFollowsASymlinkedRepo(t *testing.T) {
+// git writes a row's repo symlink-resolved: a worker in a symlinked repo must
+// still join, so crewDir spells the bus resolved too, for the main checkout
+// and for its worktrees alike.
+func TestWorkerBusAgreesWithCrewDirOnASymlinkedRepo(t *testing.T) {
 	real := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", real}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(t.TempDir(), "wt")
+	run("worktree", "add", "-q", "-b", "feat/x", wt)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	bus := filepath.Join(link, "crew")
-	id := crewIdentity{crew: "c1", repo: real}
-	if got := repoBusOf("/home/crew", "c1", id, map[string]string{"/wt/a": bus}); got != bus {
-		t.Errorf("repoBusOf = %q, want the known bus %q", got, bus)
+	s := &CrewSource{crewDirs: map[string]string{}}
+	main, tree := s.crewDir(link), s.crewDir(wt)
+	if main != tree {
+		t.Fatalf("one repo has two buses: %q (via symlink) and %q (worktree)", main, tree)
 	}
-	if got := repoBusOf(bus, "c1", id, nil); got != filepath.Join(real, "crew") {
-		t.Errorf("unknown repo bus = %q, want the row's spelling", got)
+	id := crewIdentity{crew: "c1", repo: filepath.Join(realDir(real), ".git")}
+	if got := workerBus("/home/crew", "c1", id); got != tree {
+		t.Errorf("workerBus = %q, want %q", got, tree)
 	}
-	if got := repoBusOf(bus, "other", id, nil); got != bus {
+	if got := workerBus(main, "other", id); got != main {
 		t.Errorf("another crew's row redirected the join to %q", got)
 	}
 }
