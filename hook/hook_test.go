@@ -761,3 +761,28 @@ func TestDispatchLastPromptAtOnlyMovesOnUserPrompt(t *testing.T) {
 		t.Errorf("LastPromptAt = %d, want %d unchanged by compaction", got.LastPromptAt, prompt)
 	}
 }
+
+func TestDispatchStartedAtNeverResets(t *testing.T) {
+	dir := t.TempDir()
+	first := dispatch(t, dir, EventSessionStart, map[string]any{"session_id": "sa"})
+	if first.StartedAt == 0 {
+		t.Fatal("StartedAt not set on first event")
+	}
+
+	// Backdate so Since (reset to now by every event) provably diverges.
+	old := first.StartedAt - 1000
+	first.StartedAt, first.Since = old, old
+	if err := Write(Path(dir, "sa"), first); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+
+	for _, ev := range []string{EventUserPromptSubmit, EventPreToolUse, EventPostToolUse, EventStop} {
+		got := dispatch(t, dir, ev, map[string]any{"session_id": "sa", "tool_name": "Bash"})
+		if got.StartedAt != old {
+			t.Fatalf("%s: StartedAt = %d, want %d", ev, got.StartedAt, old)
+		}
+		if got.Since == old {
+			t.Fatalf("%s: Since was not bumped", ev)
+		}
+	}
+}

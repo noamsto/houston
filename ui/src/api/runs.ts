@@ -148,6 +148,7 @@ export interface Run {
   context?: ContextUsage // Claude Code and pi: how full the context window is
   spend_usd?: number // pi only: sum of the cost pi recorded per message
   background?: BackgroundTask[] // outstanding background shells/monitors (Claude only)
+  started_at?: number // unix seconds the run was first seen; never changes while it lives (`since` is when its current state began)
   since?: number
   updated_at: number
   stale?: boolean

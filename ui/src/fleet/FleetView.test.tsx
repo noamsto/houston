@@ -24,9 +24,9 @@ function run(p: Partial<Run> = {}): Run {
 
 const runs = [
   run({ id: 'w1', project: 'houston', branch: 'w-one', role: 'worker', state: 'blocked' }),
-  run({ id: 'o1', since: 3, project: 'other', branch: 'o-one' }),
-  run({ id: 'd', since: 2, project: 'houston', branch: 'main', role: 'dispatcher' }),
-  run({ id: 'w2', since: 1, project: 'houston', branch: 'w-two', role: 'worker' }),
+  run({ id: 'o1', started_at: 3, project: 'other', branch: 'o-one' }),
+  run({ id: 'd', started_at: 2, project: 'houston', branch: 'main', role: 'dispatcher' }),
+  run({ id: 'w2', started_at: 1, project: 'houston', branch: 'w-two', role: 'worker' }),
 ]
 
 beforeEach(() => {
@@ -68,9 +68,9 @@ describe('FleetView project grouping', () => {
     const crew = { name: '1700000000-11' }
     const joined = [
       run({ id: 'w1', project: 'houston', branch: 'w-one', role: 'worker', state: 'blocked', crew }),
-      run({ id: 'o1', since: 3, project: 'other', branch: 'o-one' }),
-      run({ id: 'd', since: 2, project: 'houston', branch: 'main', role: 'dispatcher', crew }),
-      run({ id: 'w2', since: 1, project: 'houston', branch: 'w-two', role: 'worker', crew }),
+      run({ id: 'o1', started_at: 3, project: 'other', branch: 'o-one' }),
+      run({ id: 'd', started_at: 2, project: 'houston', branch: 'main', role: 'dispatcher', crew }),
+      run({ id: 'w2', started_at: 1, project: 'houston', branch: 'w-two', role: 'worker', crew }),
     ]
     const { container } = render(<FleetView runs={joined} connected now={now} mode="dispatcher" />)
     fireEvent.click(screen.getByRole('button', { name: 'Group by project' }))
@@ -142,10 +142,10 @@ describe('FleetView standby dispatcher', () => {
 describe('FleetView dispatcher mode', () => {
   const crew = { name: '1700000000-11' }
   const group = [
-    run({ id: 'd', since: 2, project: 'houston', branch: 'main', role: 'dispatcher', state: 'idle', crew: { name: crew.name, codename: 'dispatcher' } }),
-    run({ id: 'w1', since: 5, project: 'houston', branch: 'w-one', role: 'worker', state: 'blocked', crew: { ...crew, codename: 'blush', title: 'Fix the thing', tier: 'standard', model: 'sonnet' } }),
-    run({ id: 'w2', since: 4, project: 'houston', branch: 'w-two', role: 'worker', crew: { ...crew, codename: 'amber' } }),
-    run({ id: 'solo', since: 1, project: 'other', branch: 'o-one' }),
+    run({ id: 'd', started_at: 2, project: 'houston', branch: 'main', role: 'dispatcher', state: 'idle', crew: { name: crew.name, codename: 'dispatcher' } }),
+    run({ id: 'w1', started_at: 5, project: 'houston', branch: 'w-one', role: 'worker', state: 'blocked', crew: { ...crew, codename: 'blush', title: 'Fix the thing', tier: 'standard', model: 'sonnet' } }),
+    run({ id: 'w2', started_at: 4, project: 'houston', branch: 'w-two', role: 'worker', crew: { ...crew, codename: 'amber' } }),
+    run({ id: 'solo', started_at: 1, project: 'other', branch: 'o-one' }),
   ]
 
   function names(container: HTMLElement): string[] {
@@ -218,9 +218,9 @@ describe('FleetView dispatcher mode', () => {
 
   describe('collapse', () => {
     const many = (n: number) => [
-      run({ id: 'd', since: 100, role: 'dispatcher', project: 'p', branch: 'main', crew: { name: crew.name } }),
+      run({ id: 'd', started_at: 100, role: 'dispatcher', project: 'p', branch: 'main', crew: { name: crew.name } }),
       ...Array.from({ length: n }, (_, i) =>
-        run({ id: `w${i}`, since: 50 - i, role: 'worker', project: 'p', branch: `b${i}`, crew: { ...crew, codename: `cn${i}` } }),
+        run({ id: `w${i}`, started_at: 50 - i, role: 'worker', project: 'p', branch: `b${i}`, crew: { ...crew, codename: `cn${i}` } }),
       ),
     ]
 
@@ -282,8 +282,8 @@ describe('FleetView dispatcher mode', () => {
 describe('FleetView tmux mode', () => {
   const crew = { name: '1700000000-11' }
   const crewed = [
-    run({ id: 'd', since: 2, project: 'houston', branch: 'main', role: 'dispatcher', crew: { name: crew.name } }),
-    run({ id: 'w1', since: 5, project: 'houston', branch: 'w-one', role: 'worker', state: 'blocked', crew }),
+    run({ id: 'd', started_at: 2, project: 'houston', branch: 'main', role: 'dispatcher', crew: { name: crew.name } }),
+    run({ id: 'w1', started_at: 5, project: 'houston', branch: 'w-one', role: 'worker', state: 'blocked', crew }),
   ]
 
   it.each(['tmux', null] as const)('renders the flat list with workers as top-level cards in mode %s', (mode) => {
@@ -302,8 +302,8 @@ describe('FleetView peer runs', () => {
   const peerCrew = { name: '1700000000-11' }
   const peerRuns = (stale: boolean) => [
     run({ id: 'l1', branch: 'local-one', project: 'houston' }),
-    run({ id: 'b:d', host: 'b', since: 2, project: 'houston', branch: 'main', role: 'dispatcher', state: 'idle', crew: peerCrew, caps: { terminal: false, reply: false, kill: false }, stale }),
-    run({ id: 'b:w', host: 'b', since: 1, project: 'houston', branch: 'peer-w', role: 'worker', state: 'blocked', crew: peerCrew, caps: { terminal: false, reply: false, kill: false }, stale }),
+    run({ id: 'b:d', host: 'b', started_at: 2, project: 'houston', branch: 'main', role: 'dispatcher', state: 'idle', crew: peerCrew, caps: { terminal: false, reply: false, kill: false }, stale }),
+    run({ id: 'b:w', host: 'b', started_at: 1, project: 'houston', branch: 'peer-w', role: 'worker', state: 'blocked', crew: peerCrew, caps: { terminal: false, reply: false, kill: false }, stale }),
     run({ id: 'b:p', host: 'b', project: 'other', branch: 'peer-solo', caps: { terminal: false, reply: false, kill: false }, stale }),
   ]
 
@@ -340,7 +340,7 @@ describe('FleetView All history cap', () => {
   const many = [
     run({ id: 'live', branch: 'live-one' }),
     run({ id: 'stuck', branch: 'stuck-one', state: 'failed', attention: 'stuck' }),
-    ...Array.from({ length: 40 }, (_, i) => run({ id: `e${i}`, branch: `ended-${i}`, state: 'done', since: 100 - i })),
+    ...Array.from({ length: 40 }, (_, i) => run({ id: `e${i}`, branch: `ended-${i}`, state: 'done', started_at: 100 - i })),
   ]
 
   it('lists 30 ended runs, then reveals the rest with Show more; header keeps the full count', () => {

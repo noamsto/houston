@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/noamsto/houston/chat"
 	"github.com/noamsto/houston/mode"
@@ -58,6 +59,16 @@ type Registry struct {
 	listedKeys map[string]bool           // key -> currently listed (an agent run)
 	lastSig    map[string]signature      // key -> signature of the last broadcast update
 	subs       map[chan Run]*sub
+	started    map[string]startStamp // key -> start time of a listed run
+	now        func() time.Time
+}
+
+// startStamp is a listed run's start time. fromSource marks a time a layer
+// reported (a hook session start) rather than the registry's first sight of
+// the key, which a layer's earlier time may replace once.
+type startStamp struct {
+	ts         int64
+	fromSource bool
 }
 
 func NewRegistry(order []string) *Registry {
@@ -71,6 +82,8 @@ func NewRegistry(order []string) *Registry {
 		listedKeys: map[string]bool{},
 		lastSig:    map[string]signature{},
 		subs:       map[chan Run]*sub{},
+		started:    map[string]startStamp{},
+		now:        time.Now,
 	}
 }
 
@@ -157,8 +170,11 @@ func (r *Registry) settleLocked(key string) (Run, bool) {
 	switch {
 	case listed:
 		r.listedKeys[key] = true
+		r.stampLocked(key)
+		composed.StartedAt = r.started[key].ts
 	case was:
 		delete(r.listedKeys, key)
+		delete(r.started, key)
 	}
 
 	switch {
@@ -174,6 +190,28 @@ func (r *Registry) settleLocked(key string) (Run, bool) {
 		return Run{ID: idFor(key), Host: host, Removed: true}, true
 	}
 	return Run{}, false
+}
+
+// stampLocked fixes a listed key's start time: the earliest time a layer
+// reports, else the registry's first sight. A first-sight stamp is replaced
+// once if a layer's time arrives later (the hooks layer lands after tmux), then
+// nothing moves it. Caller holds mu.
+func (r *Registry) stampLocked(key string) {
+	var srcTS int64
+	for _, l := range r.layers[key] {
+		if l.StartedAt != 0 && (srcTS == 0 || l.StartedAt < srcTS) {
+			srcTS = l.StartedAt
+		}
+	}
+	cur, ok := r.started[key]
+	switch {
+	case !ok && srcTS != 0:
+		r.started[key] = startStamp{srcTS, true}
+	case !ok:
+		r.started[key] = startStamp{r.now().Unix(), false}
+	case !cur.fromSource && srcTS != 0:
+		r.started[key] = startStamp{srcTS, true}
+	}
 }
 
 // sessionKeyFor is the key the hooks layer files a session under when it has
@@ -258,6 +296,9 @@ func (r *Registry) composeLocked(key string) (Run, bool) {
 		mergeInto(&out, bySource[name])
 	}
 	out.ID = idFor(key)
+	// The stamp wins over any layer's own StartedAt; it is read-only here
+	// because Snapshot composes under RLock.
+	out.StartedAt = r.started[key].ts
 	if crew := bySource["crew"]; out.Session == "" && chat.For(crew.Agent) != nil {
 		out.Session = crew.CrewSession
 	}
@@ -410,6 +451,8 @@ type signature struct {
 	ctxUsed, ctxLimit int
 	spend             float64
 
+	startedAt int64
+
 	stale, capTerminal, capReply, capKill, capChat bool
 }
 
@@ -437,6 +480,7 @@ func runSignature(r Run) signature {
 		turn:          r.Activity.Turn,
 		session:       r.Session,
 		draftKey:      r.DraftKey,
+		startedAt:     r.StartedAt,
 		stale:         r.Stale,
 		capTerminal:   r.Caps.Terminal,
 		capReply:      r.Caps.Reply,

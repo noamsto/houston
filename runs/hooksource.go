@@ -465,6 +465,7 @@ func runFromSessionView(v hub.SessionView, project string) (string, Run) {
 		Session:   v.SessionID,
 		UpdatedAt: v.UpdatedAt,
 		Since:     v.Since,
+		StartedAt: v.StartedAt,
 		Tokens:    Tokens{Input: v.InputTokens, Output: v.OutputTokens},
 		Activity: Activity{
 			Tool:    v.Tool,

@@ -135,6 +135,9 @@ func Dispatch(event string, stateDir string, stdin io.Reader) error {
 		next.CWD = ev.CWD
 	}
 	next.UpdatedAt = now
+	if next.StartedAt == 0 {
+		next.StartedAt = now
+	}
 	if agent != "" {
 		next.Agent = agent
 	}

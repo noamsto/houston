@@ -182,6 +182,8 @@ export function taskMaxHeight(vh: number): number {
   return Math.max(120, Math.round(vh * 0.4))
 }
 
+const startKey = (r: Run) => r.started_at ?? r.since ?? r.updated_at
+
 /** The newest non-removed run on the dispatched host for a just-dispatched
  *  branch (`host` a peer name; local otherwise, so peer runs are skipped),
  *  optionally narrowed to a crew — an empty/undefined run.crew.name is a
@@ -194,8 +196,7 @@ export function findDispatchedRun(runs: Run[], branch: string, crew?: string, ho
     if (peer ? r.host !== peer : r.host) continue
     if (r.branch !== branch) continue
     if (crew !== undefined && r.crew?.name && r.crew.name !== crew) continue
-    const t = r.since ?? r.updated_at
-    if (!best || t > (best.since ?? best.updated_at)) best = r
+    if (!best || startKey(r) > startKey(best)) best = r
   }
   return best
 }

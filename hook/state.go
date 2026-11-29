@@ -72,8 +72,9 @@ type SessionState struct {
 	CompactFrom State `json:"compact_from,omitempty"`
 
 	Turn      int   `json:"turn,omitempty"`
-	Since     int64 `json:"since,omitempty"` // unix-sec state entered
-	UpdatedAt int64 `json:"updated_at"`      // unix-sec last hook fired
+	Since     int64 `json:"since,omitempty"`      // unix-sec state entered
+	StartedAt int64 `json:"started_at,omitempty"` // unix-sec the session was first seen, never reset
+	UpdatedAt int64 `json:"updated_at"`           // unix-sec last hook fired
 	PID       int   `json:"pid,omitempty"`
 
 	// Agent is the engine that produced this state ("claude", "codex",

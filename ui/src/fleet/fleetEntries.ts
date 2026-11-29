@@ -70,20 +70,20 @@ function summarize(members: Run[], now: number) {
 interface Sort {
   rank: number
   fresh: boolean
-  since: number
+  started: number
   id: string
   key: string
 }
 
 function sortOf(e: FleetEntry, now: number): Sort {
   if (e.kind === 'run') {
-    return { rank: rank(e.run, now), fresh: isFresh(e.run, now), since: e.run.since ?? 0, id: e.run.id, key: e.key }
+    return { rank: rank(e.run, now), fresh: isFresh(e.run, now), started: e.run.started_at ?? 0, id: e.run.id, key: e.key }
   }
   const parts = e.kind === 'dispatcher' && e.headShown ? [e.head, ...e.shown] : e.shown
   const rk = Math.max(...parts.map((r) => rank(r, now)))
   const fresh = parts.some((r) => isFresh(r, now))
-  if (e.kind === 'dispatcher') return { rank: rk, fresh, since: e.head.since ?? 0, id: e.head.id, key: e.key }
-  return { rank: rk, fresh, since: crewSeconds(e.crew), id: e.crew, key: e.key }
+  if (e.kind === 'dispatcher') return { rank: rk, fresh, started: e.head.started_at ?? 0, id: e.head.id, key: e.key }
+  return { rank: rk, fresh, started: crewSeconds(e.crew), id: e.crew, key: e.key }
 }
 
 function entryCompare(filter: Filter, now: number) {
@@ -96,7 +96,7 @@ function entryCompare(filter: Filter, now: number) {
     } else if (sa.rank !== sb.rank) {
       return sb.rank - sa.rank
     }
-    if (sa.since !== sb.since) return sb.since - sa.since
+    if (sa.started !== sb.started) return sb.started - sa.started
     if (sa.id !== sb.id) return sa.id < sb.id ? -1 : 1
     return sa.key < sb.key ? -1 : sa.key > sb.key ? 1 : 0
   }
