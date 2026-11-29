@@ -209,7 +209,7 @@ func (r *Registry) stampLocked(key string) {
 		r.started[key] = startStamp{srcTS, true}
 	case !ok:
 		r.started[key] = startStamp{r.now().Unix(), false}
-	case !cur.fromSource && srcTS != 0:
+	case !cur.fromSource && srcTS != 0 && srcTS < cur.ts:
 		r.started[key] = startStamp{srcTS, true}
 	}
 }

@@ -249,20 +249,20 @@ describe('fleetEntries: ranking and stability', () => {
   })
 
   it('keeps entry order when only state and since change within a rank', () => {
-    const build = (state: Run['state'], since: number, memberState: Run['state']) => [
-      run({ id: 'solo-a', started_at: 100, state, since }),
-      run({ id: 'solo-b', started_at: 300, state: memberState, since: since + 5 }),
-      dispatcher('d1', '1-1', { started_at: 200, state, since }),
-      worker('w1', '1-1', { started_at: 50, state: memberState, since: since + 1 }),
-      dispatcher('d2', '1-2', { started_at: 400, state: memberState, since: since + 2 }),
-      worker('w2', '1-2', { started_at: 60, state, since }),
-      worker('h1', '1800-3', { started_at: 70, state, since }),
-      worker('h2', '1900-4', { started_at: 80, state: memberState, since: since + 3 }),
+    const build = (state: Run['state'], memberState: Run['state'], since: (startedAt: number) => number) => [
+      run({ id: 'solo-a', started_at: 100, state, since: since(100) }),
+      run({ id: 'solo-b', started_at: 300, state: memberState, since: since(300) }),
+      dispatcher('d1', '1-1', { started_at: 200, state, since: since(200) }),
+      worker('w1', '1-1', { started_at: 50, state: memberState, since: since(50) }),
+      dispatcher('d2', '1-2', { started_at: 400, state: memberState, since: since(400) }),
+      worker('w2', '1-2', { started_at: 60, state, since: since(60) }),
+      worker('h1', '1800-3', { started_at: 70, state, since: since(70) }),
+      worker('h2', '1900-4', { started_at: 80, state: memberState, since: since(80) }),
     ]
-    const a = keys(fleetEntries(build('thinking', 10, 'running'), 'active', now, 'dispatcher'))
-    const b = keys(fleetEntries(build('idle', 999, 'thinking'), 'active', now, 'dispatcher'))
-    expect(a).toHaveLength(6)
-    expect(b).toEqual(a)
+    const want = ['crew:local:1900-4', 'crew:local:1800-3', 'd2', 'solo-b', 'd1', 'solo-a']
+    expect(keys(fleetEntries(build('thinking', 'running', (t) => t), 'active', now, 'dispatcher'))).toEqual(want)
+    // since runs opposite to started_at here: sorting on it would flip the order
+    expect(keys(fleetEntries(build('idle', 'thinking', (t) => 1000 - t), 'active', now, 'dispatcher'))).toEqual(want)
   })
 
   it('reorders when a member turns blocked', () => {
