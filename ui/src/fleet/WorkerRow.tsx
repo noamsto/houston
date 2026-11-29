@@ -5,7 +5,7 @@ import { COLLAPSE_OVER, MEMBER_CAP } from './fleetEntries'
 import { projectOf } from './fleetList'
 import { PRChip } from './RunCard'
 import { isCrewHistory } from './crewsModel'
-import { isFresh } from './staleness'
+import { isFresh, needsYou } from './staleness'
 
 const ATTENTION_LABEL = { 'needs-you': 'needs you', stuck: 'stuck', done: 'done', standby: 'standby' } as const
 
@@ -28,7 +28,7 @@ export const WorkerRow = memo(function WorkerRow({ run, now, onOpen, selected, g
   const session = isCrewHistory(run)
   const meta = [run.crew?.tier, run.agent, run.crew?.model].filter(Boolean).join(' · ')
   return (
-    <div className={`worker-row${attention ? ` ${attention}` : ''}${attention && stale ? ' muted' : ''}${selected ? ' selected' : ''}${session ? ' worker-row-history' : ''}`}>
+    <div className={`worker-row${attention ? ` ${attention}` : ''}${attention && stale ? ' muted' : ''}${selected ? ' selected' : ''}${session && !needsYou(run, now) ? ' worker-row-history' : ''}`}>
       <button
         type="button"
         className="worker-row-main"
