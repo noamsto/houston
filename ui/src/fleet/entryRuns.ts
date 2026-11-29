@@ -13,7 +13,7 @@ export function entryRuns(e: FleetEntry): Run[] {
  *  whatever the filter; null when none is live. */
 export function dispatcherCrewLine(e: Extract<FleetEntry, { kind: 'dispatcher' }>, now: number): string | null {
   const live = e.members.filter((m) => !isCrewHistory(m) && !isHistory(m, now)).length
-  if (live === 0) return null
+  if (live === 0) return e.needsYou > 0 ? `${e.needsYou} need you` : null
   const count = `${live} ${live === 1 ? 'worker' : 'workers'}`
   return e.needsYou > 0 ? `${count} · ${e.needsYou} need you` : count
 }

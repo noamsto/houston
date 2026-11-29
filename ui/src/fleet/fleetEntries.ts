@@ -60,7 +60,7 @@ function crewProject(members: Run[]): string | undefined {
 
 function summarize(members: Run[], now: number) {
   const counts: CrewCounts = { working: 0, needsYou: 0, stuck: 0, done: 0, idle: 0, ended: 0 }
-  for (const m of members) if (!isCrewHistory(m)) counts[bucket(m, now)]++
+  for (const m of members) if (!isCrewHistory(m) || needsYou(m, now)) counts[bucket(m, now)]++
   return { counts, needsYou: members.filter((m) => needsYou(m, now)).length }
 }
 

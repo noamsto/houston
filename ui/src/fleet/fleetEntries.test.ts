@@ -469,7 +469,7 @@ describe('fleetEntries: crew history sessions', () => {
     expect(c.counts.ended).toBe(0)
   })
 
-  it('still counts a blocked history run in needsYou but not in counts', () => {
+  it('counts a blocked history run like a worker and leaves a done one uncounted', () => {
     const runs = [
       dispatcher('d1', '1700-1', { state: 'idle' }),
       history('sess-a', { state: 'blocked', attention: 'needs-you' }),
@@ -477,6 +477,12 @@ describe('fleetEntries: crew history sessions', () => {
     const d = fleetEntries(runs, 'all', now, 'dispatcher')[0]
     if (d.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
     expect(d.needsYou).toBe(1)
-    expect(d.counts.needsYou).toBe(0)
+    expect(d.counts.needsYou).toBe(1)
+  })
+
+  it('leaves a done history run in no bucket', () => {
+    const d = fleetEntries([dispatcher('d1', '1700-1', { state: 'idle' }), history('sess-a')], 'all', now, 'dispatcher')[0]
+    if (d.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
+    expect(Object.values(d.counts).reduce((a, b) => a + b, 0)).toBe(0)
   })
 })

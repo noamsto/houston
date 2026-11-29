@@ -54,6 +54,17 @@ describe('WorkerRow', () => {
     expect(chip(container)?.textContent).toBe('houston')
   })
 
+  it('shows a session chip and a muted row only for a crew history run', () => {
+    const chip = (c: HTMLElement) => c.querySelector('.worker-row-session')
+    const { container, rerender } = render(<WorkerRow run={run({ crew: { name: 'c', history: true } })} now={now} />)
+    expect(chip(container)?.textContent).toBe('session')
+    expect(chip(container)?.getAttribute('title')).toBe('an earlier or extra session of this worker')
+    expect(container.querySelector('.worker-row-history')).toBeTruthy()
+    rerender(<WorkerRow run={run({ crew: { name: 'c' } })} now={now} />)
+    expect(chip(container)).toBeNull()
+    expect(container.querySelector('.worker-row-history')).toBeNull()
+  })
+
   it('falls back to the issue title, then the branch, and to "worker" without a codename', () => {
     const { container, rerender } = render(<WorkerRow run={run({ issue: { id: 'A-1', title: 'From issue' } })} now={now} />)
     expect(container.querySelector('.worker-row-title')?.textContent).toBe('From issue')

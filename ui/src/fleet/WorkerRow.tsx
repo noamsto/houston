@@ -4,6 +4,7 @@ import { agoLabel } from './format'
 import { COLLAPSE_OVER, MEMBER_CAP } from './fleetEntries'
 import { projectOf } from './fleetList'
 import { PRChip } from './RunCard'
+import { isCrewHistory } from './crewsModel'
 import { isFresh } from './staleness'
 
 const ATTENTION_LABEL = { 'needs-you': 'needs you', stuck: 'stuck', done: 'done', standby: 'standby' } as const
@@ -24,9 +25,10 @@ export const WorkerRow = memo(function WorkerRow({ run, now, onOpen, selected, g
   const attention = run.attention ?? (run.state === 'blocked' ? 'needs-you' : undefined)
   const remote = run.crew?.origin === 'remote_worker' || run.crew?.origin === 'peer'
   const project = projectOf(run)
+  const session = isCrewHistory(run)
   const meta = [run.crew?.tier, run.agent, run.crew?.model].filter(Boolean).join(' · ')
   return (
-    <div className={`worker-row${attention ? ` ${attention}` : ''}${attention && stale ? ' muted' : ''}${selected ? ' selected' : ''}`}>
+    <div className={`worker-row${attention ? ` ${attention}` : ''}${attention && stale ? ' muted' : ''}${selected ? ' selected' : ''}${session ? ' worker-row-history' : ''}`}>
       <button
         type="button"
         className="worker-row-main"
@@ -39,6 +41,11 @@ export const WorkerRow = memo(function WorkerRow({ run, now, onOpen, selected, g
           {remote && (
             <span className="crew-host-chip" title="runs on another machine">
               {run.crew?.host}
+            </span>
+          )}
+          {session && (
+            <span className="run-chip worker-row-session" title="an earlier or extra session of this worker">
+              session
             </span>
           )}
           {project !== 'unknown' && project !== groupProject && (
