@@ -18,6 +18,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/noamsto/hookyard/pkg/envelope"
+
 	"github.com/noamsto/houston/answer"
 	"github.com/noamsto/houston/chat"
 	"github.com/noamsto/houston/tmux"
@@ -159,7 +161,11 @@ func (a answerAttempt) writeState(w http.ResponseWriter, qs []answer.Question, v
 	_ = json.NewEncoder(w).Encode(newQuestionState(qs, v))
 }
 
-func isClaudeAgent(agent string) bool { return agent == "claude" || agent == "claude-code" }
+// isClaudeAgent accepts the engine id and the process-name alias ("claude").
+func isClaudeAgent(agent string) bool {
+	e, _ := envelope.EngineForProcess(agent)
+	return e == envelope.ClaudeCode || agent == string(envelope.ClaudeCode)
+}
 
 // handleRunAnswer answers the dialog open in a Claude run's pane by typing
 // what a human would, one question tab at a time, checking the pane before
