@@ -1,13 +1,17 @@
 // Package agents provides an abstraction for detecting and parsing AI coding agents.
 package agents
 
-import "github.com/noamsto/houston/parser"
+import (
+	"github.com/noamsto/hookyard/pkg/envelope"
+
+	"github.com/noamsto/houston/parser"
+)
 
 // AgentType identifies which AI coding agent is running.
 type AgentType string
 
 const (
-	AgentClaudeCode AgentType = "claude-code"
+	AgentClaudeCode AgentType = AgentType(envelope.ClaudeCode)
 	AgentAmp        AgentType = "amp"
 	AgentGeneric    AgentType = "generic"
 )

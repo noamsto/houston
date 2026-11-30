@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noamsto/hookyard/pkg/envelope"
+
 	"github.com/noamsto/houston/internal/ansi"
 )
 
@@ -23,7 +25,7 @@ type ParserConfig struct {
 
 // ClaudeCodeConfig is the default configuration for Claude Code output
 var ClaudeCodeConfig = ParserConfig{
-	Name:               "claude-code",
+	Name:               string(envelope.ClaudeCode),
 	UserPrefix:         ">",
 	AgentPrefix:        "●",
 	ToolPrefix:         "●",
