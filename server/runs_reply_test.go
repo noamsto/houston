@@ -326,6 +326,11 @@ func TestReplyPreconditionsRefuseBeforeRunning(t *testing.T) {
 			want:  http.StatusBadRequest,
 		},
 		{
+			name:  "inferred crew",
+			delta: crewDelta(func(r *runs.Run) { r.Crew = &runs.CrewRef{Name: "1000-1", Inferred: true} }),
+			want:  http.StatusConflict,
+		},
+		{
 			name:  "no question",
 			delta: crewDelta(func(r *runs.Run) { r.Question = nil }),
 			want:  http.StatusBadRequest,

@@ -96,11 +96,14 @@ function rank(run: Run, now: number): number {
 export function CrewTab({ run, runs, now }: CrewTabProps) {
   const [closing, setClosing] = useState(false)
   const crew = run.crew?.name ?? ''
+  const registered = !!crew && !run.crew?.inferred
   const host = run.host || 'local'
   const repo = resolveCrewRepo(crew, run.project, useCrewRepos(!run.host))
-  const dispatchLink = run.host
-    ? crew && dispatchHref(undefined, crew, run.host)
-    : repo && dispatchHref(repo.path, crew)
+  const dispatchLink = run.crew?.inferred
+    ? ''
+    : run.host
+      ? crew && dispatchHref(undefined, crew, run.host)
+      : repo && dispatchHref(repo.path, crew)
 
   const members = useMemo(
     () =>
@@ -128,15 +131,15 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
             Dispatch here
           </a>
         )}
-        {run.crew?.name && !closing && <RestartDispatcher run={run} />}
-        {run.crew?.name && <CloseDispatcher run={run} onActive={setClosing} />}
+        {registered && !closing && <RestartDispatcher run={run} />}
+        {registered && <CloseDispatcher run={run} onActive={setClosing} />}
       </div>
       <CrewViewNotice notices={run.crew?.view_notice ? [run.crew.view_notice] : []} />
       <CrewAttention runId={run.id} items={run.crew?.attention ?? []} />
       {members.map((m) => (
         <Member key={m.id} run={m} now={now} />
       ))}
-      <CrewFeedList runId={run.id} crew={crew} host={host} runs={runs} />
+      {!run.crew?.inferred && <CrewFeedList runId={run.id} crew={crew} host={host} runs={runs} />}
     </div>
   )
 }

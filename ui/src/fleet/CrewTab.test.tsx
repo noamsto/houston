@@ -135,6 +135,32 @@ describe('CrewTab roster', () => {
     expect(container.querySelector('.crews-dispatch')?.getAttribute('href')).toBe('#/dispatch?repo=%2Fa%2Flisted&crew=c')
   })
 
+  it('offers Restart, Close and the feed to a registered dispatcher', () => {
+    const { container } = renderTab([])
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /close dispatcher/i })).toBeTruthy()
+    expect(container.querySelector('.crew-feed-section')).toBeTruthy()
+  })
+
+  it('offers an inferred dispatcher neither Restart, Close nor the feed', () => {
+    const { container } = renderTab([], dispatcher({ crew: { name: 'c', inferred: true } }))
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /close dispatcher/i })).toBeNull()
+    expect(container.querySelector('.crew-feed-section')).toBeNull()
+  })
+
+  it('offers an inferred dispatcher no Dispatch here, local or peer, since its crew name is only inferred', async () => {
+    fetchOptions.mockResolvedValue(options([{ path: '/home/me/qa-repo', name: 'qa-repo', crews: ['crew-9'] }]))
+    const { container } = renderTab([], dispatcher({ project: 'qa-repo', crew: { name: 'crew-9', inferred: true } }))
+    await waitFor(() => expect(fetchOptions).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('qa-repo')).toBeTruthy())
+    expect(container.querySelector('.crews-dispatch')).toBeNull()
+
+    cleanup()
+    const peer = renderTab([], dispatcher({ crew: { name: 'crew-9', inferred: true }, host: 'b' }))
+    expect(peer.container.querySelector('.crews-dispatch')).toBeNull()
+  })
+
   it('renders the feed after the roster', () => {
     const { container } = renderTab([run({ id: 'a', crew: { name: 'c' } })])
     expect(container.querySelector('.crew-feed-section')).toBeTruthy()

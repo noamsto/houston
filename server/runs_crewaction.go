@@ -57,6 +57,10 @@ func (s *Server) handleRunCrewAction(w http.ResponseWriter, r *http.Request) {
 		out.fail(w, http.StatusNotFound, "no crew")
 		return
 	}
+	if run.Crew.Inferred {
+		out.fail(w, http.StatusNotFound, "crew is not registered")
+		return
+	}
 	view, status, ok := s.crewViews.Latest(run.CrewBus)
 	if !ok {
 		notice := status.Notice
