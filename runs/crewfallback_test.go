@@ -17,6 +17,72 @@ func readHeader(dir string) (taskHeader, bool) {
 	return readTaskHeader(dir, map[string]cachedHeader{})
 }
 
+func TestOpenRegular(t *testing.T) {
+	dir := t.TempDir()
+	reg := filepath.Join(dir, "reg")
+	other := filepath.Join(dir, "other")
+	for _, p := range []string{reg, other} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	regFI, _ := os.Lstat(reg)
+	otherFI, _ := os.Lstat(other)
+
+	t.Run("happy path", func(t *testing.T) {
+		f, ok := openRegular(reg, regFI)
+		if !ok || f == nil {
+			t.Fatal("same regular file refused")
+		}
+		f.Close()
+	})
+	t.Run("different file refused", func(t *testing.T) {
+		if f, ok := openRegular(reg, otherFI); ok {
+			f.Close()
+			t.Fatal("a file other than want was returned")
+		}
+	})
+	t.Run("symlink refused", func(t *testing.T) {
+		link := filepath.Join(dir, "link")
+		if err := os.Symlink(reg, link); err != nil {
+			t.Fatal(err)
+		}
+		if f, ok := openRegular(link, regFI); ok {
+			f.Close()
+			t.Fatal("symlink was followed")
+		}
+	})
+	t.Run("fifo refused without blocking", func(t *testing.T) {
+		fifo := filepath.Join(dir, "fifo")
+		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fifoFI, err := os.Lstat(fifo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan bool, 1)
+		go func() {
+			var opened bool
+			for _, want := range []os.FileInfo{regFI, fifoFI} {
+				if f, ok := openRegular(fifo, want); ok {
+					f.Close()
+					opened = true
+				}
+			}
+			done <- opened
+		}()
+		select {
+		case opened := <-done:
+			if opened {
+				t.Fatal("fifo was returned")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("openRegular blocked on a fifo")
+		}
+	})
+}
+
 // addDispatcherPane adds a window stamped dispatcher with an agent pane.
 func (e *fallbackEnv) addDispatcherPane(pane string) {
 	win := len(e.wins) + 1

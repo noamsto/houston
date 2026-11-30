@@ -91,14 +91,11 @@ func readTaskHeader(worktree string, cache map[string]cachedHeader) (taskHeader,
 		return c.header, true
 	}
 	delete(cache, path)
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // a file named taskHeaderFile in a worktree of a listed window; O_NOFOLLOW|O_NONBLOCK refuse a symlink or FIFO swapped in after the Lstat
-	if err != nil {
+	f, ok := openRegular(path, fi)
+	if !ok {
 		return taskHeader{}, false
 	}
 	defer f.Close()
-	if of, err := f.Stat(); err != nil || !of.Mode().IsRegular() || !os.SameFile(fi, of) {
-		return taskHeader{}, false
-	}
 	buf, err := io.ReadAll(io.LimitReader(f, taskHeaderCap))
 	if err != nil {
 		return taskHeader{}, false
@@ -110,6 +107,20 @@ func readTaskHeader(worktree string, cache map[string]cachedHeader) (taskHeader,
 	h := taskHeader{crewID: crew, dispatcherPane: pane, mtime: fi.ModTime().Unix()}
 	cache[path] = cachedHeader{mtimeNano: fi.ModTime().UnixNano(), size: fi.Size(), header: h}
 	return h, true
+}
+
+// openRegular opens path and returns it only when it is the same regular file
+// want describes; otherwise it closes the file and reports false.
+func openRegular(path string, want os.FileInfo) (*os.File, bool) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // a file named taskHeaderFile in a worktree of a listed window; O_NOFOLLOW|O_NONBLOCK refuse a symlink or FIFO swapped in after the Lstat
+	if err != nil {
+		return nil, false
+	}
+	if of, err := f.Stat(); err != nil || !of.Mode().IsRegular() || !os.SameFile(want, of) {
+		_ = f.Close()
+		return nil, false
+	}
+	return f, true
 }
 
 // header reads worktree's task header through taskHeaders, or the cached real
