@@ -161,7 +161,8 @@ func (a answerAttempt) writeState(w http.ResponseWriter, qs []answer.Question, v
 	_ = json.NewEncoder(w).Encode(newQuestionState(qs, v))
 }
 
-// isClaudeAgent accepts the engine id and the process-name alias ("claude").
+// isClaudeAgent accepts the engine id and houston's own "claude" Agent label,
+// which hookyard resolves through the CLI name.
 func isClaudeAgent(agent string) bool {
 	e, _ := envelope.EngineForProcess(agent)
 	return e == envelope.ClaudeCode || agent == string(envelope.ClaudeCode)

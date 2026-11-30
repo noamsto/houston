@@ -39,3 +39,10 @@ func TestGetAgentPanicsOnEmptyRegistry(t *testing.T) {
 	}()
 	NewRegistry().GetAgent(AgentGeneric)
 }
+
+// The UI compares the pane's agent field against this literal.
+func TestAgentClaudeCodeWireValue(t *testing.T) {
+	if AgentClaudeCode != "claude-code" {
+		t.Fatalf("AgentClaudeCode = %q, UI expects claude-code", AgentClaudeCode)
+	}
+}
