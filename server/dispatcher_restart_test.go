@@ -347,6 +347,17 @@ func TestRestartDispatcherWithoutCrew(t *testing.T) {
 	f.noWindowOrKill(t)
 }
 
+func TestRestartInferredCrewRefused(t *testing.T) {
+	f := newRestartFixture(t)
+	f.markInferred()
+	rec, resp := f.post(t, `{"force":true}`)
+	wantStatus(t, rec, http.StatusNotFound)
+	if resp.Error != "dispatcher crew is not registered" || resp.OldEnded {
+		t.Errorf("response %+v", resp)
+	}
+	f.noWindowOrKill(t)
+}
+
 func TestRestartRefusesBusy(t *testing.T) {
 	cases := []struct {
 		name   string

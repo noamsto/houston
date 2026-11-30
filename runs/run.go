@@ -132,7 +132,7 @@ type PRRef struct {
 }
 
 type CrewRef struct {
-	Name       string          `json:"name"`                  // crew id — the grouping key. Crew bus only. "" when only tmux knows this run.
+	Name       string          `json:"name"`                  // crew id — the grouping key. Crew bus only (or Inferred from a worker's task header). "" when only tmux knows this run.
 	Codename   string          `json:"codename,omitempty"`    // This worker's codename: lazytmux @crew_name, else the crew bus's recorded dispatch identity.
 	Color      string          `json:"color,omitempty"`       // "#rrggbb" or "". Same sources as Codename.
 	Tier       string          `json:"tier,omitempty"`        // Crew bus only.
@@ -146,6 +146,12 @@ type CrewRef struct {
 	Attention  []CrewAttention `json:"attention,omitempty"`   // crew's attention items for this worker, or for a dispatcher run its crew-scoped items.
 	ViewNotice string          `json:"view_notice,omitempty"` // dispatcher runs: why crew's view is unavailable or unsupported, and the errors it reports; a held worker (Run.Stale): crewRosterHeldNote.
 	History    bool            `json:"history,omitempty"`     // One of a crew worker's past or extra sessions, attributed by bus and branch; not the worker itself. Crew bus only.
+
+	// Inferred marks a Name houston attributed from local evidence (a worker's
+	// WORKER_TASK.md header agreeing with the bus) for a crew crew's registry
+	// does not join. It is display-only attribution: no crew-scoped action may
+	// treat the run as that crew's registered dispatcher or worker.
+	Inferred bool `json:"inferred,omitempty"`
 
 	// LiveWorkers counts the crew's unfinished workers. Only a dispatcher's crew
 	// layer sets it: attentionOf reads it, and the Close confirm shows it.

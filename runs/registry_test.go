@@ -866,6 +866,14 @@ func TestCrewBusFieldsMergeAndReachTheSignature(t *testing.T) {
 	}
 }
 
+func TestSignatureCoversInferred(t *testing.T) {
+	a := Run{Agent: "claude", Crew: &CrewRef{Name: "c"}}
+	b := Run{Agent: "claude", Crew: &CrewRef{Name: "c", Inferred: true}}
+	if runSignature(a) == runSignature(b) {
+		t.Error("signature ignores Crew.Inferred")
+	}
+}
+
 func TestPRURLForADifferentNumberIsNotMergedIntoTmuxsPR(t *testing.T) {
 	r := NewRegistry(DefaultOrder)
 	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude", PR: &PRRef{Number: "9", State: "OPEN"}}})

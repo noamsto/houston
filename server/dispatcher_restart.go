@@ -171,6 +171,10 @@ func (s *Server) handleRunRestart(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusNotFound, dispatcherResponse{Error: "dispatcher has no crew"})
 		return
 	}
+	if run.Crew.Inferred {
+		reply(http.StatusNotFound, dispatcherResponse{Error: "dispatcher crew is not registered"})
+		return
+	}
 	if !dispatchCrewRe.MatchString(run.Crew.Name) {
 		slog.Debug("dispatcher restart: crew id is not of crew's shape", "id", id)
 		reply(http.StatusNotFound, dispatcherResponse{Error: "dispatcher has no crew"})

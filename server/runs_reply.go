@@ -76,6 +76,9 @@ func (s *Server) handleRunReply(w http.ResponseWriter, r *http.Request) {
 	case run.Crew == nil || run.Crew.Name == "":
 		replyOutcome(w, id, run.Branch, http.StatusBadRequest, "run has no crew")
 		return
+	case run.Crew.Inferred:
+		replyOutcome(w, id, run.Branch, http.StatusConflict, "run's crew is not registered")
+		return
 	case run.Branch == "":
 		replyOutcome(w, id, run.Branch, http.StatusBadRequest, "run has no branch")
 		return

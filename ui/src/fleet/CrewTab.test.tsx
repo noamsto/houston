@@ -135,6 +135,20 @@ describe('CrewTab roster', () => {
     expect(container.querySelector('.crews-dispatch')?.getAttribute('href')).toBe('#/dispatch?repo=%2Fa%2Flisted&crew=c')
   })
 
+  it('offers Restart, Close and the feed to a registered dispatcher', () => {
+    const { container } = renderTab([])
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /close dispatcher/i })).toBeTruthy()
+    expect(container.querySelector('.crew-feed-section')).toBeTruthy()
+  })
+
+  it('offers an inferred dispatcher neither Restart, Close nor the feed', () => {
+    const { container } = renderTab([], dispatcher({ crew: { name: 'c', inferred: true } }))
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /close dispatcher/i })).toBeNull()
+    expect(container.querySelector('.crew-feed-section')).toBeNull()
+  })
+
   it('renders the feed after the roster', () => {
     const { container } = renderTab([run({ id: 'a', crew: { name: 'c' } })])
     expect(container.querySelector('.crew-feed-section')).toBeTruthy()

@@ -1,0 +1,25 @@
+direction: right
+
+registry: "crew registry\ncrews/<id>/{pid,pane}\n(dead pid after handoff)" {shape: cylinder}
+overview: "crew dash overview\n(drops crew C)"
+join: "runs/crewdispatch.go\njoinDispatchers\n(registered join: unchanged, wins)"
+scan: "runs/crewsource.go\nscan"
+fallback: "runs/crewfallback.go\ninferredRuns + inferDispatchers\n(NEW)" {style.stroke: green}
+bus: "bus identity\nbranch -> crew C\n(identityFromCrewLog)"
+header: "worktree WORKER_TASK.md\ncrew_id + dispatcher_pane + mtime\n(2 fields, header only)" {style.stroke: green}
+tmux: "tmux listing\n@crew_name=dispatcher window\nServerStart <= header mtime" {style.stroke: green}
+inferred: "crew.name + crew.inferred\ndispatcher + worker layers\nno CrewBus, no state" {style.stroke: green}
+routes: "server routes\nclose / restart / reply / crew-action\nrefuse Inferred (NEW)" {style.stroke: green}
+fleet: "Fleet nesting\ngroups by crew.name\nCrewTab hides Restart/Close/feed"
+
+registry -> overview: "pid dead"
+overview -> join
+overview -> scan
+join -> scan: "registered panes"
+scan -> fallback: "unregistered crews only"
+bus -> fallback: "corroborates"
+header -> fallback: "corroborates + votes pane"
+tmux -> fallback: "vets pane"
+fallback -> inferred: "fail closed on conflict"
+inferred -> fleet
+inferred -> routes: "never accepted"

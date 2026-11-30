@@ -27,6 +27,14 @@ func (f *restartFixture) setLiveWorkers(n int) {
 	}})
 }
 
+// markInferred re-layers the fixture dispatcher's crew as inferred, keeping its
+// valid crew id and CrewBus so only the explicit check can refuse it.
+func (f *restartFixture) markInferred() {
+	f.s.runs.Apply(runs.Delta{Source: "crew", Key: "%5", Run: runs.Run{
+		Role: runs.RoleDispatcher, Crew: &runs.CrewRef{Name: f.crew, Inferred: true}, CrewBus: f.repo.commonDir + "/crew",
+	}})
+}
+
 func (f *restartFixture) noNewWindow(t *testing.T) {
 	t.Helper()
 	for _, cmd := range []string{"new-window", "new-session", "kill-window"} {
@@ -167,6 +175,19 @@ func TestCloseDispatcherWithoutCrewRefused(t *testing.T) {
 	}
 	if f.index("kill-pane") >= 0 {
 		t.Errorf("kill-pane called")
+	}
+}
+
+func TestCloseInferredCrewRefused(t *testing.T) {
+	f := newRestartFixture(t)
+	f.markInferred()
+	rec, resp := f.closeRun(t, f.runID, `{"force":true}`)
+	if rec.Code != http.StatusNotFound || resp.Error != "dispatcher crew is not registered" {
+		t.Fatalf("got %d %+v", rec.Code, resp)
+	}
+	f.noNewWindow(t)
+	if f.index("kill-pane") >= 0 {
+		t.Errorf("kill-pane called: %v", f.tmux.all())
 	}
 }
 

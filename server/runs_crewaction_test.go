@@ -362,6 +362,18 @@ func TestCrewActionRunWithoutCrew(t *testing.T) {
 	wantAction(t, f.post(t, f.runID(t, "", "feat/z"), `{"item":"stall:c1:feat/e"}`), http.StatusNotFound, "no crew")
 }
 
+func TestCrewActionInferredCrewRefused(t *testing.T) {
+	f := newActionServer(t, runs.Delta{Source: "crew", Key: "crew/" + actionBus + "/feat/inf", Run: runs.Run{
+		Agent: "claude", State: runs.StateRunning, Role: runs.RoleWorker, Branch: "feat/inf",
+		Crew:    &runs.CrewRef{Name: actionCrew, Inferred: true},
+		CrewBus: actionBus,
+	}})
+	wantAction(t, f.post(t, f.runID(t, runs.RoleWorker, "feat/inf"), `{"item":"stall:c1:feat/e"}`), http.StatusNotFound, "dispatcher crew is not registered")
+	if n := f.runner.count(); n != 0 {
+		t.Fatalf("runner called %d times", n)
+	}
+}
+
 func TestCrewActionIgnoresClientCommand(t *testing.T) {
 	f := newActionServer(t)
 	id := f.runID(t, runs.RoleWorker, "feat/e")

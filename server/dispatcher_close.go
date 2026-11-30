@@ -75,6 +75,10 @@ func (s *Server) handleRunClose(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusNotFound, closeResponse{Error: "dispatcher has no crew"})
 		return
 	}
+	if run.Crew.Inferred {
+		reply(http.StatusNotFound, closeResponse{Error: "dispatcher crew is not registered"})
+		return
+	}
 	crew, workers = run.Crew.Name, run.Crew.LiveWorkers
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxDispatchBody)

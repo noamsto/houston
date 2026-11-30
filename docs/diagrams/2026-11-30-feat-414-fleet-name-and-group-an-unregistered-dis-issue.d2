@@ -1,0 +1,19 @@
+direction: right
+
+registry: "crew registry\ncrews/<id>/{pid,pane}\n(dead pid after handoff)" {shape: cylinder}
+overview: "crew dash overview\n(drops crew C: workers: [])"
+join: "runs/crewdispatch.go\njoinDispatchers\n(needs dispatcher.pane + live pid)"
+scan: "runs/crewsource.go\nscan\n(layers only for overview rows)"
+tmux: "tmux layer\n@crew_name=dispatcher (no crew id)"
+hooks: "hook sessions\n(no crew id on a pane)"
+fleet: "Fleet nesting\nui/src/fleet/fleetEntries.ts\ngroups by crew.name"
+missing: "crew.name empty\ndispatcher + worker ungrouped" {style.stroke: red}
+
+registry -> overview: "pid dead"
+overview -> join
+overview -> scan
+join -> missing: "no join for C"
+scan -> missing: "no crew layer for C"
+tmux -> fleet: "role only"
+hooks -> fleet
+missing -> fleet
