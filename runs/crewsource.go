@@ -254,7 +254,7 @@ func crewRunAbandoned(b crewBranch, windowless, dispatcherAlive bool, now time.T
 // Likewise, under sessionKeyFor, an identity-only history layer for every hub
 // session attributeSessions files under a crew worker. A crew no registered
 // dispatcher joins is named from local evidence instead (inferredRuns): a
-// dispatcher layer, and a worker layer for a worker crew's view does not list,
+// dispatcher layer, and a worker layer for a worker no crew view lists,
 // both marked Inferred and never overriding a registered join or a keyed pane.
 //
 // ok=false means a tmux query failed — a transient error, not evidence every
@@ -402,6 +402,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	notices := map[string]string{}
 	viewErrs := map[string][]string{}
 	liveWorkers := map[string]int{} // crew id -> unfinished workers
+	viewListed := map[rowKey]bool{} // workers some bus's view lists
 	idsByBus := map[string]map[string]crewIdentity{}
 	for _, bus := range buses {
 		if s.views == nil {
@@ -438,6 +439,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		inView := map[rowKey]bool{}
 		for _, w := range ov.Workers {
 			inView[rowKey{w.Crew, w.Branch}] = true
+			viewListed[rowKey{w.Crew, w.Branch}] = true
 		}
 		type finishedJoin struct {
 			pane  string
@@ -570,7 +572,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		}
 	}
 	maps.Copy(out, s.inferredRuns(fallbackInput{
-		buses: buses, idsByBus: idsByBus, joinedOn: joinedOn, registered: registered, taken: out,
+		buses: buses, idsByBus: idsByBus, joinedOn: joinedOn, registered: registered, listed: viewListed, taken: out,
 		homes: homes, liveByCrew: liveWorkers, wins: wins, panes: panes, hookPanes: hookPanes, promptFree: promptFree,
 	}))
 	return out, true

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/noamsto/houston/hub"
 	"github.com/noamsto/houston/tmux"
@@ -76,7 +77,9 @@ func parseTaskHeader(buf []byte, truncated bool) (crewID, pane string, ok bool) 
 }
 
 // readTaskHeader reads worktree's WORKER_TASK.md. A symlink or anything but a
-// regular file is refused. cache is consulted and updated by path.
+// regular file is refused, including one swapped in after the Lstat: the open
+// follows no symlink and never blocks on a FIFO, and the opened file must be the
+// one Lstat saw. cache is consulted and updated by path.
 func readTaskHeader(worktree string, cache map[string]cachedHeader) (taskHeader, bool) {
 	path := filepath.Join(worktree, taskHeaderFile)
 	fi, err := os.Lstat(path)
@@ -88,12 +91,12 @@ func readTaskHeader(worktree string, cache map[string]cachedHeader) (taskHeader,
 		return c.header, true
 	}
 	delete(cache, path)
-	f, err := os.Open(path) //nolint:gosec // a regular file named taskHeaderFile in a worktree of a listed window; Lstat above refused symlinks
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // a file named taskHeaderFile in a worktree of a listed window; O_NOFOLLOW|O_NONBLOCK refuse a symlink or FIFO swapped in after the Lstat
 	if err != nil {
 		return taskHeader{}, false
 	}
 	defer f.Close()
-	if of, err := f.Stat(); err != nil || !os.SameFile(fi, of) {
+	if of, err := f.Stat(); err != nil || !of.Mode().IsRegular() || !os.SameFile(fi, of) {
 		return taskHeader{}, false
 	}
 	buf, err := io.ReadAll(io.LimitReader(f, taskHeaderCap))
@@ -128,6 +131,7 @@ type fallbackInput struct {
 	idsByBus   map[string]map[string]crewIdentity
 	joinedOn   map[string]string // crew id -> bus its dispatcher is registered on
 	registered map[string]bool   // panes some crew's dispatcher is registered on
+	listed     map[rowKey]bool   // workers some bus's crew view lists
 	taken      map[string]Run    // scan's runs so far
 	homes      map[string]string
 	liveByCrew map[string]int
@@ -139,7 +143,9 @@ type fallbackInput struct {
 
 // inferredRuns returns the runs the fallback adds, by registry key: a
 // dispatcher layer for each pane its crew's workers agree on, and an
-// identity-only layer for each corroborated worker the crew view does not list.
+// identity-only layer for each corroborated worker no crew view lists (a listed
+// worker keeps the view's card even when its pane join was refused, but still
+// votes for its dispatcher).
 // Registration always wins: a crew with any registered join, and any pane that
 // is registered or already keyed, is left alone.
 func (s *CrewSource) inferredRuns(in fallbackInput) map[string]Run {
@@ -162,6 +168,9 @@ func (s *CrewSource) inferredRuns(in fallbackInput) map[string]Run {
 				continue
 			}
 			headers[id.crew] = append(headers[id.crew], h)
+			if in.listed[rowKey{id.crew, branch}] {
+				continue
+			}
 			pane, n := resolvePaneWith(joinBus, branch, FromCrewState(id.state), id.statusTS/1000, id.session, id.engineSession, in.hookPanes, in.wins, in.panes, s.crewDir, s.procStart, false, in.promptFree)
 			if n != 1 || in.registered[pane] {
 				continue
@@ -199,16 +208,30 @@ func (s *CrewSource) inferredRuns(in fallbackInput) map[string]Run {
 }
 
 // inferDispatchers maps pane id -> crew id from each crew's corroborated worker
-// headers. A crew's votes must all name one pane, checked before that pane is
-// vetted, so a stale pre-handoff header is never outvoted into a different
-// pane. usable reports whether a pane may be a dispatcher given the oldest
-// header mtime among its voters (a tmux restart reuses pane ids, so the pane's
-// server must predate every vote). A pane two crews vote for goes to neither.
+// headers. First every raw vote of every crew is recorded, and a pane two crews
+// voted for goes to neither, even when one of them is discarded below. Then a
+// crew's votes must all name one pane, checked before that pane is vetted, so a
+// stale pre-handoff header is never outvoted into a different pane. usable
+// reports whether a pane may be a dispatcher given the oldest header mtime
+// among its voters (a tmux restart reuses pane ids, so the pane's server must
+// predate every vote).
 func inferDispatchers(headers map[string][]taskHeader, usable func(pane string, mtime int64) bool) map[string]string {
-	claims := map[string]string{} // "" marks a contested pane
+	voters := map[string]map[string]bool{} // pane -> crews that voted for it
+	for crew, hs := range headers {
+		for _, h := range hs {
+			if h.dispatcherPane == "" {
+				continue
+			}
+			if voters[h.dispatcherPane] == nil {
+				voters[h.dispatcherPane] = map[string]bool{}
+			}
+			voters[h.dispatcherPane][crew] = true
+		}
+	}
+	out := map[string]string{}
 	for _, crew := range slices.Sorted(maps.Keys(headers)) {
 		pane, mtime := "", int64(0)
-		agreed, voted := true, false
+		agreed := true
 		for _, h := range headers[crew] {
 			if h.dispatcherPane == "" {
 				continue
@@ -217,21 +240,15 @@ func inferDispatchers(headers map[string][]taskHeader, usable func(pane string, 
 				agreed = false
 				break
 			}
-			pane = h.dispatcherPane
-			if !voted || h.mtime < mtime {
+			if pane == "" || h.mtime < mtime {
 				mtime = h.mtime
 			}
-			voted = true
+			pane = h.dispatcherPane
 		}
-		if !agreed || pane == "" || mtime <= 0 || !usable(pane, mtime) {
+		if !agreed || pane == "" || len(voters[pane]) > 1 || mtime <= 0 || !usable(pane, mtime) {
 			continue
 		}
-		if other, has := claims[pane]; has && other != crew {
-			claims[pane] = ""
-			continue
-		}
-		claims[pane] = crew
+		out[pane] = crew
 	}
-	maps.DeleteFunc(claims, func(_, crew string) bool { return crew == "" })
-	return claims
+	return out
 }

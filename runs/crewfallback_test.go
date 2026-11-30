@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/noamsto/houston/crewview"
 	"github.com/noamsto/houston/tmux"
@@ -127,6 +129,11 @@ func TestScanFallbackFailsClosed(t *testing.T) {
 		"two crews vote for one pane": {workerNamed: true, setup: func(e *fallbackEnv) {
 			e.addWorker("1000-2", "feat/10-y", "%3", "1000-2", "%1")
 		}},
+		"a disagreeing crew still contests the pane": {workerNamed: true, setup: func(e *fallbackEnv) {
+			e.addWorker("1000-2", "feat/10-y", "%3", "1000-2", "%1")
+			e.addWorker("1000-2", "feat/11-z", "%4", "1000-2", "%5")
+			e.addDispatcherPane("%5")
+		}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -144,6 +151,34 @@ func TestScanFallbackFailsClosed(t *testing.T) {
 				t.Errorf("worker %%2 Crew.Name = %q, named = %v want %v", n, n == fallbackCrew, c.workerNamed)
 			}
 		})
+	}
+}
+
+func TestInferDispatchersContestedByAnyRawVote(t *testing.T) {
+	h := func(crew, pane string) taskHeader { return taskHeader{crewID: crew, dispatcherPane: pane, mtime: 10} }
+	got := inferDispatchers(map[string][]taskHeader{
+		"1000-1": {h("1000-1", "%1")},
+		"1000-2": {h("1000-2", "%1"), h("1000-2", "%7")},
+	}, func(string, int64) bool { return true })
+	if len(got) != 0 {
+		t.Errorf("got %v, want no pane named", got)
+	}
+}
+
+func TestScanListedWorkerGetsNoFallbackLayer(t *testing.T) {
+	const branch = "feat/9-x"
+	e := newFallbackEnv(t)
+	e.addWorker(fallbackCrew, branch, "%2", fallbackCrew, "%1")
+	// The view says done while the pane is stamped past it: the view's own join
+	// is refused, which is no reason to invent a second card.
+	e.panes[1].ClaudeStatus = "processing 9999999999 "
+	e.views = viewsOn(e.bus, overviewOf(nil, viewWorkerFor(fallbackCrew, branch, "done", 1)))
+	got := e.scan()
+	if inferredOf(got, "%2") {
+		t.Errorf("listed worker also got a fallback card: keys %v %+v", keysOf(got), got["%2"].Crew)
+	}
+	if _, ok := got["crew/"+e.bus+"/"+branch]; !ok {
+		t.Errorf("view's own card missing; keys %v", keysOf(got))
 	}
 }
 
@@ -260,6 +295,24 @@ func TestFallbackHeaderRefusesNonRegularFiles(t *testing.T) {
 	}
 	if h, ok := readHeader(dir); ok {
 		t.Errorf("followed a symlink: %+v", h)
+	}
+
+	fifoDir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(fifoDir, "WORKER_TASK.md"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool, 1)
+	go func() {
+		_, ok := readHeader(fifoDir)
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Error("read a FIFO")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reading a FIFO header hung")
 	}
 
 	dirAsFile := t.TempDir()

@@ -99,9 +99,11 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
   const registered = !!crew && !run.crew?.inferred
   const host = run.host || 'local'
   const repo = resolveCrewRepo(crew, run.project, useCrewRepos(!run.host))
-  const dispatchLink = run.host
-    ? crew && dispatchHref(undefined, crew, run.host)
-    : repo && dispatchHref(repo.path, crew)
+  const dispatchLink = run.crew?.inferred
+    ? ''
+    : run.host
+      ? crew && dispatchHref(undefined, crew, run.host)
+      : repo && dispatchHref(repo.path, crew)
 
   const members = useMemo(
     () =>

@@ -149,6 +149,18 @@ describe('CrewTab roster', () => {
     expect(container.querySelector('.crew-feed-section')).toBeNull()
   })
 
+  it('offers an inferred dispatcher no Dispatch here, local or peer, since its crew name is only inferred', async () => {
+    fetchOptions.mockResolvedValue(options([{ path: '/home/me/qa-repo', name: 'qa-repo', crews: ['crew-9'] }]))
+    const { container } = renderTab([], dispatcher({ project: 'qa-repo', crew: { name: 'crew-9', inferred: true } }))
+    await waitFor(() => expect(fetchOptions).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('qa-repo')).toBeTruthy())
+    expect(container.querySelector('.crews-dispatch')).toBeNull()
+
+    cleanup()
+    const peer = renderTab([], dispatcher({ crew: { name: 'crew-9', inferred: true }, host: 'b' }))
+    expect(peer.container.querySelector('.crews-dispatch')).toBeNull()
+  })
+
   it('renders the feed after the roster', () => {
     const { container } = renderTab([run({ id: 'a', crew: { name: 'c' } })])
     expect(container.querySelector('.crew-feed-section')).toBeTruthy()
