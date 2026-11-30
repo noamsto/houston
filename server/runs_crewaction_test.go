@@ -368,7 +368,7 @@ func TestCrewActionInferredCrewRefused(t *testing.T) {
 		Crew:    &runs.CrewRef{Name: actionCrew, Inferred: true},
 		CrewBus: actionBus,
 	}})
-	wantAction(t, f.post(t, f.runID(t, runs.RoleWorker, "feat/inf"), `{"item":"stall:c1:feat/e"}`), http.StatusNotFound, "dispatcher crew is not registered")
+	wantAction(t, f.post(t, f.runID(t, runs.RoleWorker, "feat/inf"), `{"item":"stall:c1:feat/e"}`), http.StatusNotFound, "crew is not registered")
 	if n := f.runner.count(); n != 0 {
 		t.Fatalf("runner called %d times", n)
 	}
