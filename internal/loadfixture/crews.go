@@ -20,6 +20,7 @@ type CrewOptions struct {
 	Workers int
 	Seed    int64
 	Now     time.Time // default time.Now()
+	Layout  int       // 1 (default): one bus in the repo; 2: a log per crew in <dir>/state/crew
 }
 
 // CrewWorker is a worker that gets a tmux window: its bus state is never
@@ -33,10 +34,11 @@ type CrewWorker struct {
 
 // CrewFixture describes what WriteCrews wrote.
 type CrewFixture struct {
-	Repo    string
-	Crews   []string
-	Workers []CrewWorker
-	Events  int
+	Repo      string
+	StateRoot string // layout 2: the crew state root (<dir>/state/crew)
+	Crews     []string
+	Workers   []CrewWorker
+	Events    int
 }
 
 // CrewManifest is written into the fixture dir for the tmux helper.
@@ -54,6 +56,8 @@ amber birch cedar delta elm flint glen heron iris juniper kelp larch moss north 
 // workers each, plus a few finished branches per crew, and <dir>/crews.tsv
 // naming the dispatchers and windowed workers. The crews/<id>/pane and pid
 // files are left to the tmux helper: they must postdate its tmux server.
+// With Layout 2 the repo holds no bus: each crew gets <dir>/state/crew/crews/<id>
+// with meta.json and its own events.jsonl, and no pane or pid file.
 func WriteCrews(dir string, opts CrewOptions) (CrewFixture, error) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
@@ -65,11 +69,14 @@ func WriteCrews(dir string, opts CrewOptions) (CrewFixture, error) {
 		return fx, err
 	}
 	bus := filepath.Join(repo, ".git", "crew")
-	if err := os.MkdirAll(filepath.Join(bus, "crews"), 0o755); err != nil { //nolint:gosec // test fixture dir
-		return fx, err
+	layout2 := opts.Layout == 2
+	if !layout2 {
+		if err := os.MkdirAll(filepath.Join(bus, "crews"), 0o755); err != nil { //nolint:gosec // test fixture dir
+			return fx, err
+		}
 	}
 
-	g := &crewGen{rnd: rnd}
+	g := &crewGen{rnd: rnd, reapCrewID: layout2}
 	ages := []time.Duration{2 * time.Minute, 5 * time.Minute, 20 * time.Minute, 40 * time.Minute}
 	for c := range opts.Crews {
 		crew := fmt.Sprintf("%d-%d", 1_700_000_000+opts.Seed*1000+int64(c), c+1)
@@ -90,11 +97,48 @@ func WriteCrews(dir string, opts CrewOptions) (CrewFixture, error) {
 	}
 
 	sort.SliceStable(g.events, func(i, j int) bool { return g.events[i].ts < g.events[j].ts })
+	fx.Events = len(g.events)
+	if layout2 {
+		fx.StateRoot = filepath.Join(dir, "state", "crew")
+		if err := writeLayout2(fx, g.events, opts.Now); err != nil {
+			return fx, err
+		}
+		return fx, writeManifest(filepath.Join(dir, CrewManifest), fx)
+	}
 	if err := writeEvents(filepath.Join(bus, "events.jsonl"), g.events); err != nil {
 		return fx, err
 	}
-	fx.Events = len(g.events)
 	return fx, writeManifest(filepath.Join(dir, CrewManifest), fx)
+}
+
+// writeLayout2 gives each crew its own directory under the state root, with
+// the meta.json `crew init` writes and only that crew's rows.
+func writeLayout2(fx CrewFixture, events []crewEvent, now time.Time) error {
+	byCrew := map[string][]crewEvent{}
+	for _, e := range events {
+		id, _ := e.row["crew_id"].(string)
+		byCrew[id] = append(byCrew[id], e)
+	}
+	for i, id := range fx.Crews {
+		cdir := filepath.Join(fx.StateRoot, "crews", id)
+		if err := os.MkdirAll(cdir, 0o755); err != nil { //nolint:gosec // test fixture dir
+			return err
+		}
+		meta, err := json.Marshal(map[string]any{
+			"layout": 2, "id": id, "created": now.Add(-time.Duration(i+3) * time.Hour).UnixMilli(),
+			"home_host": "fixture-host", "home_repo": filepath.Join(fx.Repo, ".git"), "created_by": "loadfixture",
+		})
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(cdir, "meta.json"), append(meta, '\n'), 0o644); err != nil { //nolint:gosec // test fixture
+			return err
+		}
+		if err := writeEvents(filepath.Join(cdir, "events.jsonl"), byCrew[id]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func initRepo(repo string) error {
@@ -161,6 +205,9 @@ type crewGen struct {
 	rnd    *rand.Rand
 	events []crewEvent
 	names  int
+	// reapCrewID stamps reap rows with their crew's id, so a per-crew log
+	// (layout 2) keeps them; the layout-1 bus rows carry none.
+	reapCrewID bool
 }
 
 func (g *crewGen) codename() string {
@@ -237,5 +284,9 @@ func (g *crewGen) reaped(crew, branch string, done time.Time) {
 	g.dispatch(crew, branch, g.codename(), done.Add(-time.Hour), n)
 	g.status(crew, branch, done.Add(-50*time.Minute), "working", "building "+words(g.rnd, 2), "")
 	g.status(crew, branch, done, "done", "merged and done", prURL(pr))
-	g.add(done.Add(10*time.Minute), map[string]any{"kind": "reap", "branch": branch, "pr": prURL(pr), "pr_state": "MERGED"})
+	row := map[string]any{"kind": "reap", "branch": branch, "pr": prURL(pr), "pr_state": "MERGED"}
+	if g.reapCrewID {
+		row["crew_id"] = crew
+	}
+	g.add(done.Add(10*time.Minute), row)
 }

@@ -281,6 +281,9 @@ func TestCursorIsCrewScoped(t *testing.T) {
 		if !strings.HasPrefix(e.ID, pb.Epoch+".") {
 			t.Errorf("B entry id %q is not in B's epoch %q", e.ID, pb.Epoch)
 		}
+		if idOff(e.ID) < 0 {
+			t.Errorf("B entry id %q is not epoch.byte-offset", e.ID)
+		}
 	}
 	last := offOf(t, pa.Entries[len(pa.Entries)-1].ID)
 	if got, ok := s.Since(bus, "B", pa.Epoch, last); ok {

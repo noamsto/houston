@@ -79,10 +79,10 @@ execution from an HTTP request, so the handler is closed by construction:
   write failure is 500 `could not save images` (the minted crew stays, named in
   the response), dispatch not run. The request log carries the image count and byte total only.
 - `crew: "new"` mints a crew itself rather than requiring an existing one:
-  `<unix>-<pid>` (houston's own pid), created with `crew init <id>` run in the repo
-  (`crewview.InitCrew`; houston never makes a directory under the crew state)
-  inside the dispatch slot so only one request can mint per second; a
-  same-second collision (`crew init` answers `created: false`) is 409 (retry). The literal `"new"` never reaches
+  the id comes from `crew new` (`crewview.NewCrewID`), and the crew is created
+  with `crew init <id>` run in the repo (`crewview.InitCrew`; houston never makes
+  a directory under the crew state). `crew new` ids are unique, so there is no
+  mint collision. The literal `"new"` never reaches
   argv — `--crew-id` always carries the minted or supplied id. A minted
   crew is never removed (houston does not delete crews; `crew init` leaves an
   empty crew a failed dispatch can reuse), so every outcome after the mint
@@ -127,7 +127,7 @@ validation, naming and statuses under "Images" in "Dispatch".
 
 - **Order** (`handleDispatcherLaunch`): tmux server `PATH` 503 → engines
   502 → fields 400 (`validateDispatcher`) → images 400/413 (`validateImages`) → repo 404 → unsafe repo path 422 →
-  houston exe/launch dir not passable to tmux 500 → slot 429 → stale launch and attachment dirs swept → crew mint 409 → images written
+  houston exe/launch dir not passable to tmux 500 → slot 429 → stale launch and attachment dirs swept → crew mint (`crew new` + `crew init`) 503/500 → images written
   → launch file → tmux 503/502. A repo-list failure is 502, a launch-file write 500;
   an image write failure is 500 `could not save images` (crew kept), and
   images are refused with 500 `houston's state path can't be listed in a prompt`
@@ -156,8 +156,8 @@ validation, naming and statuses under "Images" in "Dispatch".
   appended after the tasks, or is the whole prompt when there are none (the
   launcher's 40-char session name then reads `Owner-supplied images (data, not in…`).
   The 8 KiB cap covers the tasks part only; the paths part is bounded by 10 paths.
-- **Crew:** houston mints `<unix>-<pid>` with `crew init` (same mint as the worker's `crew: "new"`; a
-  same-second clash is 409) and forces it through the wrapper's `CREW_ID`, so the
+- **Crew:** houston mints the id with `crew new`, then creates the crew with `crew init <id>` (same mint as the worker's `crew: "new"`),
+  and forces it through the wrapper's `CREW_ID`, so the
   id is known before launch and `crews` lists it at once.
 - **No user text in tmux argv.** tmux 3.x splits a command at any argv element
   ending in `;`, format-expands `-c` (any `#`, so `#()` runs a command), and runs

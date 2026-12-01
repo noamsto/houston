@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -171,9 +170,6 @@ type Server struct {
 	// two at once against one repo is not something it is designed for.
 	dispatchSlot    chan struct{}
 	dispatchTimeout time.Duration
-	// dispatchNewCrewID mints a crew id in crew's <unix>-<pid> format for a
-	// "new" crew request. A field so a test can force a same-second collision.
-	dispatchNewCrewID func() string
 
 	// tmuxRun and launchCommonDir are the dispatcher launch's outside
 	// world, fields so tests run it without tmux or git.
@@ -369,9 +365,6 @@ func New(cfg Config) (*Server, error) {
 		dispatchAttach:  execDispatchAttach,
 		dispatchSlot:    make(chan struct{}, 1),
 		dispatchTimeout: dispatchTimeout,
-		dispatchNewCrewID: func() string {
-			return strconv.FormatInt(time.Now().Unix(), 10) + "-" + strconv.Itoa(os.Getpid())
-		},
 		tmuxRun:         execTmux,
 		launchCommonDir: gitCommonDir,
 		houstonExe:      houstonExe,
