@@ -106,14 +106,36 @@ func TestInitCrew(t *testing.T) {
 	if want := []call{{"/repo", []string{"init", "c1"}}}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls = %v, want %v", calls, want)
 	}
-	if _, err := InitCrew(context.Background(), fakeRunner(`{"id":"c1","created":false}`, nil, &calls), "/repo", "c1"); !errors.Is(err, ErrCrewExists) {
-		t.Errorf("existing crew err = %v, want ErrCrewExists", err)
-	}
 	if _, err := InitCrew(context.Background(), fakeRunner(`{"id":"other","created":true}`, nil, &calls), "/repo", "c1"); err == nil {
 		t.Error("an answer for another crew was accepted")
 	}
 	if _, err := InitCrew(context.Background(), fakeRunner(`not json`, nil, &calls), "/repo", "c1"); err == nil {
 		t.Error("garbage was accepted")
+	}
+}
+
+func TestNewCrewID(t *testing.T) {
+	var calls []call
+	id, err := NewCrewID(context.Background(), fakeRunner("12345-678\n", nil, &calls), "/repo")
+	if err != nil || id != "12345-678" {
+		t.Fatalf("NewCrewID = %q, %v", id, err)
+	}
+	if want := []call{{"/repo", []string{"new"}}}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %v, want %v", calls, want)
+	}
+	for name, out := range map[string]string{
+		"empty":      "",
+		"garbage":    "not an id",
+		"multi-line": "12345-678\n12346-678\n",
+		"flag-shape": "--json",
+	} {
+		if _, err := NewCrewID(context.Background(), fakeRunner(out, nil, &calls), "/repo"); err == nil {
+			t.Errorf("%s: accepted %q", name, out)
+		}
+	}
+	boom := errors.New("boom")
+	if _, err := NewCrewID(context.Background(), fakeRunner("", boom, &calls), "/repo"); !errors.Is(err, boom) {
+		t.Errorf("err = %v, want boom", err)
 	}
 }
 

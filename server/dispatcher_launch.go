@@ -515,8 +515,8 @@ func (s *Server) handleDispatcherLaunch(w http.ResponseWriter, r *http.Request) 
 	sweepLaunchDir(s.launchDir)
 	sweepAttachmentDir(s.attachDir)
 
-	id := s.dispatchNewCrewID()
-	if merr := s.mintDispatchCrew(r.Context(), repo.Path, id); merr != nil {
+	id, merr := s.mintDispatchCrew(r.Context(), repo.Path)
+	if merr != nil {
 		reply(merr.code, dispatcherResponse{Error: merr.msg})
 		return
 	}

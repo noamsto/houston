@@ -26,24 +26,35 @@ func TestScanNamesTheCrewOfAWorkerInAnotherRepo(t *testing.T) {
 	writeEvents(t, state, fmt.Sprintf(`{"ts":1000,"crew_id":"c1","kind":"dispatch","repo":%q,"branch":%q,"engine":"claude","engine_session":"sid-live","name":"violet","tmux":"colour97"}`+"\n", repoB, branch)+
 		statusRow(1100, branch, "working"))
 
+	// A layout-1 crew with its bus in repo D: it keeps listing next to the
+	// layout-2 crew, whose log sits in the state dir.
+	const branchD = "feat/4-y"
+	busD := t.TempDir()
+	writeEvents(t, busD, dispatchRowFor(1000, "c9", branchD)+statusRowFor(1100, "c9", branchD, "working"))
+
 	wins := []tmux.WindowOptions{
+		{Session: "h", Window: 4, Branch: branchD, GitRoot: "/wt/d"},
 		{Session: "h", Window: 1, CrewName: "dispatcher", GitRoot: "/wt/a", Branch: "main"},
 		{Session: "h", Window: 2, Branch: branch, GitRoot: "/wt/b", CrewName: "violet"},
 		{Session: "h", Window: 3, Branch: branch, GitRoot: "/wt/c"}, // same branch, another repo
 	}
 	panes := []tmux.PaneOptions{
+		{PaneID: "%4", Target: "h:4", ClaudeStatus: "processing 1 "},
 		{PaneID: "%1", Target: "h:1", ClaudeStatus: "idle 1 "},
 		{PaneID: "%2", Target: "h:2", ClaudeStatus: "processing 1 "},
 		{PaneID: "%3", Target: "h:3", ClaudeStatus: "processing 1 "},
 	}
-	views := dispatcherOn(&fakeViews{views: map[string]crewview.Overview{busA: overviewOf(nil, viewWorker(branch, "working", "", 1))}}, busA, "c1", "%1", 0)
+	views := dispatcherOn(&fakeViews{views: map[string]crewview.Overview{
+		busA: overviewOf(nil, viewWorker(branch, "working", "", 1)),
+		busD: overviewOf(nil, viewWorkerFor("c9", branchD, "working", 1)),
+	}}, busA, "c1", "%1", 0)
 	sessions := fakeHookSessions{views: []hub.SessionView{
 		{SessionID: "sid-live-old", Agent: hook.AgentClaude, State: hook.StateEnded, CWD: cwdB, GitBranch: branch},
 		{SessionID: "sid-c", Agent: hook.AgentClaude, State: hook.StateEnded, CWD: cwdC, GitBranch: branch},
 		{SessionID: "sid-live", Agent: hook.AgentClaude, State: hook.StateEnded, CWD: "/wt/gone"},
 	}}
 	s := crewScanner(map[string]string{
-		"/wt/a": busA, "/wt/b": busB, "/wt/c": busC,
+		"/wt/a": busA, "/wt/b": busB, "/wt/c": busC, "/wt/d": busD,
 		"/wt/a|c1": state,
 	}, views, wins, panes, sessions)
 	s.checkouts = &checkoutResolver{cache: map[string]checkoutEntry{}, left: 8, now: func() time.Time { return time.Unix(0, 0) }, run: func(cwd string) (string, string, error) {
@@ -66,6 +77,9 @@ func TestScanNamesTheCrewOfAWorkerInAnotherRepo(t *testing.T) {
 	}
 	if w.Worktree != "/wt/b" {
 		t.Errorf("Worktree = %q, want /wt/b", w.Worktree)
+	}
+	if r, found := got["%4"]; !found || r.Role != RoleWorker || r.Crew == nil || r.Crew.Name != "c9" {
+		t.Errorf("layout-1 worker pane %%4 = %+v (crew %+v)", r, r.Crew)
 	}
 	if r, found := got["%3"]; found {
 		t.Errorf("same-named branch in repo C joined the crew: %+v", r)

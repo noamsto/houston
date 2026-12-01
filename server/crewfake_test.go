@@ -16,7 +16,7 @@ import (
 	"github.com/noamsto/houston/crewfeed"
 )
 
-// fakeCrewCLI is the test double for the crew CLI's `init` and `crews` verbs:
+// fakeCrewCLI is the test double for the crew CLI's `new`, `init` and `crews` verbs:
 // it keeps the crews of a made-up state dir, so no test writes under a real
 // (or fixture) crew dir.
 type fakeCrewCLI struct {
@@ -26,6 +26,8 @@ type fakeCrewCLI struct {
 	initErr error
 	initPID int // dispatcher pid a crew starts with once init made it
 	listErr error
+	newErr  error
+	minted  int // ids `crew new` has answered
 }
 
 type fakeCrew struct {
@@ -113,6 +115,14 @@ func (f *fakeCrewCLI) run(_ context.Context, _ string, args ...string) ([]byte, 
 	}
 	f.calls = append(f.calls, append([]string(nil), args...))
 	switch args[0] {
+	case "new":
+		if f.newErr != nil {
+			return nil, f.newErr
+		}
+		// dispatchTestNewCrewID first, then one second later each, as
+		// `crew new` answers distinct ids to sequential calls.
+		f.minted++
+		return fmt.Appendf(nil, "%d-4242\n", 1700000000+f.minted-1), nil
 	case "init":
 		if f.initErr != nil {
 			return nil, f.initErr

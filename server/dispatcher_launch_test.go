@@ -389,6 +389,46 @@ func TestDispatcherLaunchNewSessionSuccess(t *testing.T) {
 	if !f.crewExists(t) {
 		t.Error("minted crew is gone after success")
 	}
+	fc := f.fake(t)
+	if got := fc.called("new"); len(got) != 1 {
+		t.Errorf("crew new calls = %v, want one", got)
+	}
+	if got := fc.called("init"); len(got) != 1 || got[0][1] != dispatchTestNewCrewID {
+		t.Errorf("crew init calls = %v, want one for %s", got, dispatchTestNewCrewID)
+	}
+}
+
+// TestDispatcherLaunchTwiceMintsDistinctCrews proves two sequential launches
+// each get their own crew from `crew new`: no same-second 409.
+func TestDispatcherLaunchTwiceMintsDistinctCrews(t *testing.T) {
+	f := newLaunchFixture(t)
+	f.registerOnInit(t)
+
+	crews := make([]string, 0, 2)
+	for range 2 {
+		rec, resp := f.post(t, f.request())
+		wantStatus(t, rec, http.StatusOK)
+		crews = append(crews, resp.Crew)
+	}
+	if crews[0] != dispatchTestNewCrewID || crews[1] == "" || crews[0] == crews[1] {
+		t.Errorf("crews = %v, want two distinct ids starting with %s", crews, dispatchTestNewCrewID)
+	}
+	files := launchFiles(t, f.s.launchDir)
+	if len(files) != 2 {
+		t.Fatalf("launch files = %q, want 2", files)
+	}
+	var got []string
+	for _, file := range files {
+		var lf dispatcherLaunchFile
+		if err := json.Unmarshal([]byte(readFile(t, file)), &lf); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, lf.CrewID)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, crews) {
+		t.Errorf("launch file crew ids = %q, want %q", got, crews)
+	}
 }
 
 func TestDispatcherLaunchFileContents(t *testing.T) {
@@ -948,7 +988,6 @@ func TestDispatcherLaunchRefusalsBeforeTmux(t *testing.T) {
 		}, http.StatusServiceUnavailable},
 		{"engine not enabled", func(_ *launchFixture, req *dispatcherRequest) { req.Engine, req.Model = "pi", "" }, http.StatusBadRequest},
 		{"slot busy", func(f *launchFixture, _ *dispatcherRequest) { f.s.launchSlot <- struct{}{} }, http.StatusTooManyRequests},
-		{"crew collision", func(f *launchFixture, _ *dispatcherRequest) { f.fake(t).add(dispatchTestNewCrewID, 0, true) }, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLaunchFixture(t)

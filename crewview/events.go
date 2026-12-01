@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -208,12 +207,24 @@ type InitResult struct {
 	Created bool   `json:"created"`
 }
 
-// ErrCrewExists reports that `crew init` found the crew already there.
-var ErrCrewExists = errors.New("crewview: crew already exists")
+var newCrewIDRe = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
+
+// NewCrewID mints a crew id through `crew new`, which owns the id format and
+// its uniqueness; the answer must be exactly one <unix>-<pid> line.
+func NewCrewID(ctx context.Context, run Runner, root string) (string, error) {
+	out, err := run(ctx, root, "new")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(out))
+	if !newCrewIDRe.MatchString(id) {
+		return "", fmt.Errorf("crewview: crew new answered %q, not a crew id", id)
+	}
+	return id, nil
+}
 
 // InitCrew creates crew id's directory and log through `crew init`, so houston
-// never makes a directory under the crew state itself. An id that already
-// exists is ErrCrewExists: the caller minted it and expects it to be new.
+// never makes a directory under the crew state itself.
 func InitCrew(ctx context.Context, run Runner, root, id string) (InitResult, error) {
 	out, err := run(ctx, root, "init", id)
 	if err != nil {
@@ -225,9 +236,6 @@ func InitCrew(ctx context.Context, run Runner, root, id string) (InitResult, err
 	}
 	if res.ID != id {
 		return InitResult{}, fmt.Errorf("crewview: crew init answered crew %q for %q", res.ID, id)
-	}
-	if !res.Created {
-		return res, ErrCrewExists
 	}
 	return res, nil
 }

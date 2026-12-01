@@ -22,6 +22,7 @@ func main() {
 	seed := flag.Int64("seed", 1, "random seed")
 	crews := flag.Int("crews", 0, "number of dispatcher crews to write under <dir>/repo (0 = none)")
 	workers := flag.Int("workers", 0, "windowed workers per crew")
+	layout := flag.Int("layout", 1, "crew layout: 1 (bus in the repo) or 2 (a log per crew under <dir>/state/crew)")
 	flag.Parse()
 	if *dir == "" {
 		log.Fatal("-dir is required")
@@ -39,7 +40,7 @@ func main() {
 	if *crews == 0 {
 		return
 	}
-	cf, err := loadfixture.WriteCrews(*dir, loadfixture.CrewOptions{Crews: *crews, Workers: *workers, Seed: *seed})
+	cf, err := loadfixture.WriteCrews(*dir, loadfixture.CrewOptions{Crews: *crews, Workers: *workers, Seed: *seed, Layout: *layout})
 	if err != nil {
 		log.Fatal(err)
 	}

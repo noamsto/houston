@@ -91,18 +91,17 @@ func newDispatchServer(t *testing.T, runner dispatchRunner, repos func() ([]disp
 	t.Helper()
 	allowed := []string{dispatchOrigin}
 	s := &Server{
-		auth:              &authGate{token: dispatchToken, enabled: true, allowedOrigins: allowed},
-		hosts:             deriveHosts(nil, allowed),
-		repoReg:           newRepoRegistry(filepath.Join(t.TempDir(), "repos.json"), nil, gitCommonDir),
-		dispatchEngines:   func(context.Context, string) ([]string, error) { return []string{"claude"}, nil },
-		dispatchModels:    func(context.Context, string) (dispatchModelSet, error) { return testDispatchModelSet(t), nil },
-		dispatchAttach:    func(context.Context, string) (bool, error) { return true, nil },
-		tmuxRun:           serverPathTmux,
-		dispatchRunner:    runner,
-		dispatchRepos:     repos,
-		dispatchSlot:      make(chan struct{}, 1),
-		dispatchTimeout:   5 * time.Second,
-		dispatchNewCrewID: func() string { return dispatchTestNewCrewID },
+		auth:            &authGate{token: dispatchToken, enabled: true, allowedOrigins: allowed},
+		hosts:           deriveHosts(nil, allowed),
+		repoReg:         newRepoRegistry(filepath.Join(t.TempDir(), "repos.json"), nil, gitCommonDir),
+		dispatchEngines: func(context.Context, string) ([]string, error) { return []string{"claude"}, nil },
+		dispatchModels:  func(context.Context, string) (dispatchModelSet, error) { return testDispatchModelSet(t), nil },
+		dispatchAttach:  func(context.Context, string) (bool, error) { return true, nil },
+		tmuxRun:         serverPathTmux,
+		dispatchRunner:  runner,
+		dispatchRepos:   repos,
+		dispatchSlot:    make(chan struct{}, 1),
+		dispatchTimeout: 5 * time.Second,
 	}
 	fc := installFakeCrew(s)
 	if repos != nil {
@@ -515,6 +514,9 @@ func TestDispatchNewCrew(t *testing.T) {
 			if !fc.has(dispatchTestNewCrewID) {
 				t.Errorf("crew %s was not minted through crew init", dispatchTestNewCrewID)
 			}
+			if got := fc.called("new"); len(got) != 1 {
+				t.Errorf("crew new calls = %v, want one", got)
+			}
 			if got := fc.called("init"); len(got) != 1 || got[0][1] != dispatchTestNewCrewID {
 				t.Errorf("crew init calls = %v, want one for %s", got, dispatchTestNewCrewID)
 			}
@@ -558,20 +560,32 @@ func TestDispatchExistingCrewFailureKeepsCrew(t *testing.T) {
 	}
 }
 
-// TestDispatchNewCrewCollision proves a same-second re-mint is refused
-// without ever invoking the runner, rather than silently reusing the dir.
-func TestDispatchNewCrewCollision(t *testing.T) {
-	repo := newDispatchTestRepo(t, dispatchTestNewCrewID)
-	stub := &stubDispatchRunner{}
+// TestDispatchNewCrewTwiceGetsDistinctCrews proves two sequential "new crew"
+// dispatches each mint their own crew: crew new owns uniqueness, so there is
+// no same-second 409.
+func TestDispatchNewCrewTwiceGetsDistinctCrews(t *testing.T) {
+	repo := newDispatchTestRepo(t)
+	stub := &stubDispatchRunner{result: dispatchResult{Stdout: "worker_id: w1\n"}}
 	s := newDispatchServer(t, stub.run, stubDispatchRepos([]dispatchRepo{repo}, nil))
 	req := validDispatchRequest(repo, dispatchNewCrew)
 
-	rec := doDispatch(t, s, dispatchHTTPRequest("POST", dispatchRequestJSON(t, req)))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status %d, want 409 (body %s)", rec.Code, rec.Body.String())
+	crews := make([]string, 0, 2)
+	for range 2 {
+		rec := doDispatch(t, s, dispatchHTTPRequest("POST", dispatchRequestJSON(t, req)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+		crews = append(crews, decodeDispatchResponse(t, rec).Crew)
 	}
-	if n := stub.count(); n != 0 {
-		t.Errorf("runner called %d times, want 0", n)
+	if crews[0] != dispatchTestNewCrewID || crews[1] == "" || crews[0] == crews[1] {
+		t.Errorf("crews = %v, want two distinct ids starting with %s", crews, dispatchTestNewCrewID)
+	}
+	fc := crewOf(t, s)
+	if got := fc.called("new"); len(got) != 2 {
+		t.Errorf("crew new calls = %v, want 2", got)
+	}
+	if got := fc.called("init"); len(got) != 2 || got[0][1] != crews[0] || got[1][1] != crews[1] {
+		t.Errorf("crew init calls = %v, want one per minted id %v", got, crews)
 	}
 }
 

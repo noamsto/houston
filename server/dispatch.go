@@ -578,8 +578,8 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if valid.Crew == dispatchNewCrew {
-		id := s.dispatchNewCrewID()
-		if merr := s.mintDispatchCrew(r.Context(), repo.Path, id); merr != nil {
+		id, merr := s.mintDispatchCrew(r.Context(), repo.Path)
+		if merr != nil {
 			dlog.status = merr.code
 			writeDispatchJSON(w, merr.code, dispatchResponse{Error: merr.msg})
 			return
@@ -667,24 +667,24 @@ func (s *Server) handleDispatch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mintDispatchCrew creates crew id through `crew init` run in repoPath, so
-// houston never makes a directory under the crew state itself and two requests
-// minting in the same second can't share a crew.
-func (s *Server) mintDispatchCrew(ctx context.Context, repoPath, id string) *dispatchError {
+// mintDispatchCrew has `crew new` mint a crew id (crew owns the format and its
+// uniqueness) and creates it through `crew init`, both run in repoPath, so
+// houston never makes a directory under the crew state itself.
+func (s *Server) mintDispatchCrew(ctx context.Context, repoPath string) (string, *dispatchError) {
 	if s.crewCLI == nil {
-		return &dispatchError{"crew", http.StatusServiceUnavailable, "crew is not available"}
+		return "", &dispatchError{"crew", http.StatusServiceUnavailable, "crew is not available"}
 	}
-	_, err := crewview.InitCrew(ctx, s.crewCLI, repoPath, id)
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, crewview.ErrCrewExists):
-		return &dispatchError{"crew", http.StatusConflict, "a new crew was just started in this second — retry"}
-	default:
+	id, err := crewview.NewCrewID(ctx, s.crewCLI, repoPath)
+	if err != nil {
 		// crew's own words (paths, stderr) stay in the log, not the response.
-		slog.Warn("dispatch: crew init failed", "err", err)
-		return &dispatchError{"crew", http.StatusInternalServerError, "could not create crew"}
+		slog.Warn("dispatch: crew new failed", "err", err)
+		return "", &dispatchError{"crew", http.StatusInternalServerError, "could not create crew"}
 	}
+	if _, err := crewview.InitCrew(ctx, s.crewCLI, repoPath, id); err != nil {
+		slog.Warn("dispatch: crew init failed", "err", err)
+		return "", &dispatchError{"crew", http.StatusInternalServerError, "could not create crew"}
+	}
+	return id, nil
 }
 
 // dispatchWorkerID returns the first stdout line matching `worker_id: …`,

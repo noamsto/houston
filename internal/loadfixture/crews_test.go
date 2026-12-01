@@ -115,3 +115,85 @@ func TestWriteCrewsDeterministic(t *testing.T) {
 		t.Fatal("same seed produced different buses")
 	}
 }
+
+func TestWriteCrewsLayout2(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	fx, err := WriteCrews(dir, CrewOptions{Crews: 2, Workers: 3, Seed: 5, Now: now, Layout: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoot := filepath.Join(dir, "state", "crew")
+	if fx.StateRoot != wantRoot {
+		t.Fatalf("StateRoot = %q, want %q", fx.StateRoot, wantRoot)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "repo", ".git", "crew", "events.jsonl")); err == nil {
+		t.Fatal("layout 2 wrote a repo bus")
+	}
+	total := 0
+	for _, id := range fx.Crews {
+		cdir := filepath.Join(wantRoot, "crews", id)
+		ents, err := os.ReadDir(cdir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		if strings.Join(names, ",") != "events.jsonl,meta.json" {
+			t.Fatalf("crew %s files = %v", id, names)
+		}
+		mb, err := os.ReadFile(filepath.Join(cdir, "meta.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(mb, &meta); err != nil {
+			t.Fatal(err)
+		}
+		if meta["layout"] != float64(2) || meta["id"] != id {
+			t.Fatalf("meta = %v", meta)
+		}
+		for _, k := range []string{"created", "home_host", "home_repo", "created_by"} {
+			if v, ok := meta[k]; !ok || v == nil || v == "" {
+				t.Fatalf("meta %s missing: %v", k, meta)
+			}
+		}
+		if meta["home_repo"] != filepath.Join(fx.Repo, ".git") {
+			t.Fatalf("home_repo = %v", meta["home_repo"])
+		}
+		eb, err := os.ReadFile(filepath.Join(cdir, "events.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reaped := 0
+		for line := range strings.SplitSeq(strings.TrimSpace(string(eb)), "\n") {
+			var rec struct {
+				CrewID string `json:"crew_id"`
+				Kind   string `json:"kind"`
+			}
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec.CrewID != id {
+				t.Fatalf("crew %s holds a row of %q: %s", id, rec.CrewID, line)
+			}
+			if rec.Kind == "reap" {
+				reaped++
+			}
+			total++
+		}
+		if reaped != reapedPerCrew {
+			t.Fatalf("crew %s has %d reap rows", id, reaped)
+		}
+	}
+	if total != fx.Events {
+		t.Fatalf("rows = %d, Events = %d", total, fx.Events)
+	}
+	for _, name := range []string{"pane", "pid"} {
+		if _, err := os.Stat(filepath.Join(wantRoot, "crews", fx.Crews[0], name)); err == nil {
+			t.Fatalf("%s written by the fixture", name)
+		}
+	}
+}
