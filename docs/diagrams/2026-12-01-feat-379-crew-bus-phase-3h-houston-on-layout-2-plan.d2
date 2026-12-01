@@ -1,0 +1,9 @@
+direction: right
+req: "POST /api/dispatch (crew: new)\nPOST /api/dispatch/dispatcher"
+mint: "crewview.NewCrewID\ncrew new (unique pid per call)" { style.stroke: green }
+init: "crewview.InitCrew\ncrew init <id>; created=false → 500" { style.stroke: green }
+crew: "crew CLI\nlayout-2 crew dir"
+fixtures: "internal/loadfixture/crews.go\nLayout 1 and Layout 2 (state root)" { style.stroke: green }
+e2e: "server/crew_layout_e2e_test.go\ncrew where --json: layout 2 + meta" { style.stroke: green }
+req -> mint -> init -> crew
+crew -> e2e

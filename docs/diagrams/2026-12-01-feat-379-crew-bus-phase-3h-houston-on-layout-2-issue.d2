@@ -1,0 +1,9 @@
+direction: right
+req: "POST /api/dispatch (crew: new)\nPOST /api/dispatch/dispatcher"
+mint: "server.dispatchNewCrewID\n<unix>-<pid> minted by houston"
+init: "crewview.InitCrew\ncrew init <id>"
+conflict: "same-second request\ncreated=false → 409" { style.stroke: red }
+crew: "crew CLI\nlayout-2 crew dir" 
+fixtures: "internal/loadfixture/crews.go\nlayout 1 only (repo/.git/crew)" { style.stroke: red }
+req -> mint -> init -> crew
+init -> conflict
