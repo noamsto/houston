@@ -109,6 +109,9 @@ func TestInitCrew(t *testing.T) {
 	if _, err := InitCrew(context.Background(), fakeRunner(`{"id":"other","created":true}`, nil, &calls), "/repo", "c1"); err == nil {
 		t.Error("an answer for another crew was accepted")
 	}
+	if _, err := InitCrew(context.Background(), fakeRunner(`{"id":"c1","created":false}`, nil, &calls), "/repo", "c1"); err == nil {
+		t.Error("an already existing crew was accepted")
+	}
 	if _, err := InitCrew(context.Background(), fakeRunner(`not json`, nil, &calls), "/repo", "c1"); err == nil {
 		t.Error("garbage was accepted")
 	}

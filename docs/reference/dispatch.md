@@ -127,7 +127,7 @@ validation, naming and statuses under "Images" in "Dispatch".
 
 - **Order** (`handleDispatcherLaunch`): tmux server `PATH` 503 → engines
   502 → fields 400 (`validateDispatcher`) → images 400/413 (`validateImages`) → repo 404 → unsafe repo path 422 →
-  houston exe/launch dir not passable to tmux 500 → slot 429 → stale launch and attachment dirs swept → images written
+  houston exe/launch dir not passable to tmux 500 → slot 429 → stale launch and attachment dirs swept → crew mint (`crew new` + `crew init`) 503/500 → images written
   → launch file → tmux 503/502. A repo-list failure is 502, a launch-file write 500;
   an image write failure is 500 `could not save images` (crew kept), and
   images are refused with 500 `houston's state path can't be listed in a prompt`

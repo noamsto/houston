@@ -237,6 +237,11 @@ func InitCrew(ctx context.Context, run Runner, root, id string) (InitResult, err
 	if res.ID != id {
 		return InitResult{}, fmt.Errorf("crewview: crew init answered crew %q for %q", res.ID, id)
 	}
+	if !res.Created {
+		// `crew new` promises a fresh id; an existing crew would put this
+		// launch into someone else's crew.
+		return InitResult{}, fmt.Errorf("crewview: crew init found crew %q already there", id)
+	}
 	return res, nil
 }
 
