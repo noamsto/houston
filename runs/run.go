@@ -94,10 +94,9 @@ type Run struct {
 	// no Stale opinion never blanks another's.
 	Stale bool `json:"stale,omitempty"`
 
-	// SuperPane means the pane carries @crew_role=super. That is a hint any
-	// same-user process can set, so it only ever refuses more (restart and
-	// close are hidden and refused) and never pins or labels the run; the pin
-	// is Crew.Super, from discovery's pid check.
+	// SuperPane means the pane carries @crew_role=super: a hint any same-user
+	// process can set, so it only ever refuses, never pins or labels (that is
+	// Crew.Super).
 	SuperPane bool `json:"super_pane,omitempty"`
 
 	Caps Caps `json:"caps"`
