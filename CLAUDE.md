@@ -32,6 +32,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | Route | Purpose |
 |---|---|
 | `GET /api/mode`, `GET /api/hosts` | Mode; local host + peers (both modes) |
+| `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; forward a recorded clip to the configured transcription endpoint (both modes; never forwarded to peers) |
 | `GET /api/runs*` | Run list + SSE stream (`/api/runs/stream`; `?scope=local`) |
 | `WS /api/runs/:id/terminal` | Run terminal I/O |
 | `POST /api/runs/:id/input` | Send text / key / image |
@@ -59,7 +60,7 @@ Behind the server: tmux CLI (`list-sessions`, `capture-pane`, `send-keys`, ...),
 | Styling | CSS custom properties | Dark theme, no framework dependency |
 | Build | Vite | Fast dev server with HMR, production bundling |
 | Live updates | SSE + WebSocket | SSE for session list, WS for pane I/O |
-| Voice input | Web Speech API | Built into browsers, no backend needed |
+| Voice input | MediaRecorder + configured transcription endpoint; Web Speech API fallback | Server transcription with crew vocabulary when `-transcribe-url` is set, browser Web Speech otherwise |
 | Auth | Token gate + Origin/Host allowlists | Local reverse proxy/SSH tunnel as extra layers; see Security essentials |
 
 

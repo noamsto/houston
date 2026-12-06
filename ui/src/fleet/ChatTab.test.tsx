@@ -8,6 +8,12 @@ import type { ChatPage, ChatToolDetail, ChatUpdate } from '../api/chat'
 import { installFakeEventSource } from '../testing/fakeEventSource'
 import type { FakeEventSourceHandle } from '../testing/fakeEventSource'
 
+// Keeps the composer's capability probe out of the fetch mock these tests assert on.
+vi.mock('../api/transcribe', () => ({
+  fetchTranscribeEnabled: () => Promise.resolve(false),
+  transcribeClip: vi.fn(),
+}))
+
 const now = 1_800_000_000_000 // fixed ms
 const REVEAL_TICK_MS = 1000 / 16
 

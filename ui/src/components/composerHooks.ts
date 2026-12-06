@@ -1,4 +1,6 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { transcribeClip } from '../api/transcribe'
+import { useTranscribeEnabled } from '../hooks/useTranscribeEnabled'
 import { composerMaxHeight } from './composerMaxHeight'
 
 // Web Speech API types (not in TS lib by default)
@@ -46,11 +48,133 @@ export function autoGrow(el: HTMLTextAreaElement) {
   el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden'
 }
 
-export function useVoiceInput(onTranscript: (text: string) => void) {
+// Opus-in-webm where available (Chrome, Firefox); Safari records mp4.
+const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+const MAX_RECORDING_MS = 180_000
+
+type Recording = { recorder: MediaRecorder; stream: MediaStream; timer: ReturnType<typeof setTimeout> }
+
+function stopTracks(stream: MediaStream) {
+  stream.getTracks().forEach((t) => t.stop())
+}
+
+/** Dictation into the composer. With a server transcription endpoint the mic
+ *  records a clip that is transcribed on the second toggle; otherwise the
+ *  browser's Web Speech runs as before. The transcript goes to `onTranscript`
+ *  and is never sent. `cancel` discards an in-flight recording or result. */
+export function useVoiceInput(onTranscript: (text: string) => void, onError: (message: string) => void) {
+  const transcribeEnabled = useTranscribeEnabled()
+  const recorded = transcribeEnabled && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
   const [listening, setListening] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const recordingRef = useRef<Recording | null>(null)
+  const startingRef = useRef(false)
+  // Bumped by cancel and unmount: a start or transcription from an older attempt drops its result.
+  const attemptRef = useRef(0)
+  const handlers = useRef({ onTranscript, onError })
+  useEffect(() => {
+    handlers.current = { onTranscript, onError }
+  })
+
+  const finishClip = useCallback(async (attempt: number, clip: Blob) => {
+    if (clip.size === 0) {
+      handlers.current.onError('no speech detected')
+      return
+    }
+    setTranscribing(true)
+    const result = await transcribeClip(clip)
+    if (attempt !== attemptRef.current) return
+    setTranscribing(false)
+    if (!result.ok) {
+      handlers.current.onError(result.error)
+      return
+    }
+    const text = result.text.trim()
+    if (text) handlers.current.onTranscript(text)
+    else handlers.current.onError('no speech detected')
+  }, [])
+
+  const startRecording = useCallback(async () => {
+    const attempt = ++attemptRef.current
+    startingRef.current = true
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch (e) {
+      if (attempt !== attemptRef.current) return
+      startingRef.current = false
+      handlers.current.onError(
+        e instanceof DOMException && e.name === 'NotAllowedError' ? 'microphone permission denied' : 'microphone unavailable',
+      )
+      return
+    }
+    if (attempt !== attemptRef.current) {
+      stopTracks(stream)
+      return
+    }
+    startingRef.current = false
+    try {
+      const type = RECORDING_TYPES.find((t) => MediaRecorder.isTypeSupported(t))
+      const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
+      const chunks: Blob[] = []
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data)
+      }
+      recorder.onstop = () => {
+        stopTracks(stream)
+        // The recorder can end on its own, e.g. a headset disconnecting.
+        const rec = recordingRef.current
+        if (rec?.recorder === recorder) {
+          clearTimeout(rec.timer)
+          recordingRef.current = null
+          setListening(false)
+        }
+        if (attempt !== attemptRef.current) return
+        void finishClip(attempt, new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
+      }
+      const timer = setTimeout(() => recorder.stop(), MAX_RECORDING_MS)
+      recordingRef.current = { recorder, stream, timer }
+      recorder.start()
+      setListening(true)
+    } catch {
+      recordingRef.current = null
+      stopTracks(stream)
+      handlers.current.onError('microphone unavailable')
+    }
+  }, [finishClip])
+
+  const cancel = useCallback(() => {
+    attemptRef.current++
+    startingRef.current = false
+    const rec = recordingRef.current
+    recordingRef.current = null
+    if (rec) {
+      clearTimeout(rec.timer)
+      rec.recorder.stop()
+      stopTracks(rec.stream)
+    }
+    recognitionRef.current?.stop()
+    recognitionRef.current = null
+    setListening(false)
+    setTranscribing(false)
+  }, [])
+
+  useEffect(() => cancel, [cancel])
 
   const toggle = useCallback(() => {
+    if (recorded) {
+      const rec = recordingRef.current
+      if (rec) {
+        recordingRef.current = null
+        clearTimeout(rec.timer)
+        setListening(false)
+        rec.recorder.stop()
+      } else if (!startingRef.current) {
+        void startRecording()
+      }
+      return
+    }
     if (!SpeechRecognitionCtor) return
     if (listening) {
       recognitionRef.current?.stop()
@@ -66,7 +190,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
     recognitionRef.current = rec
     setListening(true)
     rec.start()
-  }, [listening, onTranscript])
+  }, [recorded, listening, onTranscript, startRecording])
 
-  return { supported: !!SpeechRecognitionCtor, listening, toggle }
+  return { supported: recorded || !!SpeechRecognitionCtor, listening, transcribing, toggle, cancel }
 }

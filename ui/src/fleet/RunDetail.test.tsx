@@ -324,9 +324,10 @@ describe('RunDetail terminal lifecycle', () => {
       yButton.click()
     })
 
-    const fetchMock = vi.mocked(fetch)
-    expect(fetchMock).toHaveBeenCalled()
-    const [url, init] = fetchMock.mock.calls[0]
+    // The composer also asks /api/transcribe on mount, so pick the input call.
+    const input = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith('/input'))
+    expect(input).toBeTruthy()
+    const [url, init] = input ?? []
     expect(url).toBe(`/api/runs/${r.id}/input`)
     expect(JSON.parse(String(init?.body))).toEqual({ type: 'key', key: 'y' })
     expect(sendInput).not.toHaveBeenCalled()

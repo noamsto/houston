@@ -48,6 +48,9 @@ houston listens on `127.0.0.1:9090` by default. On first run it writes a random 
 | `-repo-root` | `$HOME/git` | Directory the repo registry and picker are confined to (repeatable) |
 | `-opencode-url` | none | OpenCode server URL (skips discovery) |
 | `-no-opencode` | off | Disable the OpenCode integration |
+| `-transcribe-url` | none | OpenAI-compatible `/v1/audio/transcriptions` URL for composer dictation (empty keeps browser Web Speech). `http` only for loopback, `https` otherwise |
+| `-transcribe-model` | `whisper-1` | `model` form field sent to that endpoint |
+| `-transcribe-key-file` | none | File holding a bearer key for the endpoint (or env `HOUSTON_TRANSCRIBE_KEY`) |
 | `-claude-mod` | on | Listen for the read-only Claude Code mod's records |
 | `-debug` | off | Debug logging |
 | `-no-auth` | off | Disable the token check (not recommended) |

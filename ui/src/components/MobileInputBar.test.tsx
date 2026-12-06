@@ -4,6 +4,13 @@ import { MobileInputBar } from './MobileInputBar'
 import type { TerminalAddress } from '../api/terminal'
 import { composerMaxHeight } from './composerMaxHeight'
 
+// Keeps the composer's capability probe out of the fetch mock these tests assert on.
+const transcribe = vi.hoisted(() => ({ enabled: false }))
+vi.mock('../api/transcribe', () => ({
+  fetchTranscribeEnabled: () => Promise.resolve(transcribe.enabled),
+  transcribeClip: () => new Promise(() => {}),
+}))
+
 const runAddress: TerminalAddress = { kind: 'run', id: 'run-1' }
 
 function lastJSONRequest(): { url: string; body: unknown } {
@@ -13,6 +20,7 @@ function lastJSONRequest(): { url: string; body: unknown } {
 }
 
 beforeEach(() => {
+  transcribe.enabled = false
   localStorage.clear()
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true } as Response)))
 })
@@ -511,6 +519,35 @@ describe('composer auto-grow', () => {
       expect(parseInt(el.style.minWidth, 10)).toBeGreaterThanOrEqual(44)
       expect(parseInt(el.style.minHeight, 10)).toBeGreaterThanOrEqual(44)
     }
+  })
+})
+
+describe('MobileInputBar recorded dictation', () => {
+  it('disables the voice button while the clip is being transcribed', async () => {
+    transcribe.enabled = true
+    const track = { stop: vi.fn() }
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
+    })
+    vi.stubGlobal('MediaRecorder', class {
+      static isTypeSupported = () => true
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {}
+      stop() {
+        this.ondataavailable?.({ data: new Blob(['audio']) })
+        this.onstop?.()
+      }
+    })
+    render(<MobileInputBar address={runAddress} />)
+
+    await click(await screen.findByTitle('Voice input'))
+    await click(screen.getByTitle('Stop recording'))
+
+    const busy = screen.getByTitle('Transcribing…') as HTMLButtonElement
+    expect(busy.disabled).toBe(true)
   })
 })
 

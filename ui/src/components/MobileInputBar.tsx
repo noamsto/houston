@@ -139,7 +139,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
     setText(transcript)
     setSendError(null)
   }, [setText])
-  const voice = useVoiceInput(onTranscript)
+  const voice = useVoiceInput(onTranscript, setSendError)
 
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
@@ -287,7 +287,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
               <div className="composer-actions">
                 <input ref={fileInputRef} type="file" multiple onChange={handleFileAttach} style={{ display: 'none' }} />
                 <AttachButton onClick={() => fileInputRef.current?.click()} disabled={sending} />
-                {voice.supported && <VoiceButton listening={voice.listening} onClick={voice.toggle} />}
+                {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} onClick={voice.toggle} />}
                 {commandsToggle}
                 <div className="composer-spacer" />
                 <SendButton onClick={() => void handleSend()} disabled={sending} />

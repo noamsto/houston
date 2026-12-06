@@ -42,6 +42,8 @@ turning off authentication shouldn't make the server cross-origin drivable.
 It also turns off forwarding to peers (403 `peer actions need auth`, no
 forwardable caps), since a forward acts on the peer with the peer's token.
 
+**Transcription egress.** `POST /api/transcribe` forwards a recorded clip plus a vocabulary prompt (crew codenames, project and branch names, task titles) to the single endpoint named by `-transcribe-url`: the only extra egress it adds. The client cannot choose the URL, model or prompt; redirects are not followed; `http` is accepted only for loopback hosts. An optional key (`-transcribe-key-file` or `HOUSTON_TRANSCRIBE_KEY`) is sent only as that request's bearer header and is never logged; clips, prompts and transcripts are not logged either. The route is behind the same token, Origin and Host gates as the rest of `/api/`.
+
 `/api/debug/pprof/` (`net/http/pprof`) is registered only under `-debug`, and
 sits behind the same token and Host gates as the rest of `/api/`.
 
