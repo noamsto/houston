@@ -139,6 +139,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
       recorder.start()
       setListening(true)
     } catch {
+      clearTimeout(recordingRef.current?.timer)
       recordingRef.current = null
       stopTracks(stream)
       handlers.current.onError('microphone unavailable')
@@ -158,6 +159,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
     if (recognitionRef.current) {
       // stop() still delivers a final result, which a cancel must discard.
       recognitionRef.current.onresult = null
+      recognitionRef.current.onend = null
       recognitionRef.current.stop()
       recognitionRef.current = null
     }
@@ -184,16 +186,22 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
     }
     if (!SpeechRecognitionCtor) return
     if (listening) {
+      // The final result arrives after stop(); stay busy until onend so a cancel can still discard it.
       recognitionRef.current?.stop()
       setListening(false)
+      setTranscribing(true)
       return
     }
+    if (transcribing) return
     const rec = new SpeechRecognitionCtor()
     rec.lang = 'en-US'
     rec.continuous = false
     rec.interimResults = false
     rec.onresult = (e: SpeechRecognitionEvent) => onTranscript(e.results[0]?.[0]?.transcript ?? '')
-    rec.onend = () => setListening(false)
+    rec.onend = () => {
+      setListening(false)
+      setTranscribing(false)
+    }
     recognitionRef.current = rec
     setListening(true)
     rec.start()

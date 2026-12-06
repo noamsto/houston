@@ -1344,7 +1344,8 @@ describe('ChatTab', () => {
         expect(screen.getByText(askBanner.text)).toBeTruthy()
       })
 
-      it('drops a clip that finishes transcribing after question mode began, and stops the microphone', async () => {
+      // A recorder whose stop event fires synchronously, as the browser's does not.
+      function stubRecording() {
         transcribe.enabled = true
         const track = { stop: vi.fn() }
         vi.stubGlobal('navigator', {
@@ -1362,12 +1363,16 @@ describe('ChatTab', () => {
             this.onstop?.()
           }
         })
+        localStorage.setItem(draftKey, JSON.stringify({ t: 'half a thought', at: Date.now() }))
+        // The page loads without the question; it arrives live after the recording began.
+        const opts = { ...pendingOpts(), page: page('e1', [userChunk('u1', 1, 'hello there')]) }
+        return { track, opts, stored: localStorage.getItem(draftKey) }
+      }
+
+      it('drops a clip that finishes transcribing after question mode began', async () => {
+        const { opts, stored } = stubRecording()
         let finish: (r: { ok: true; text: string }) => void = () => {}
         vi.mocked(transcribeClip).mockReturnValue(new Promise((r) => { finish = r }))
-        localStorage.setItem(draftKey, JSON.stringify({ t: 'half a thought', at: Date.now() }))
-        const stored = localStorage.getItem(draftKey)
-        // The page loads without the question; it arrives live after the clip is already out.
-        const opts = { ...pendingOpts(), page: page('e1', [userChunk('u1', 1, 'hello there')]) }
         await renderReady(blockedAsk, opts)
 
         fireEvent.click(await screen.findByTitle('Voice input'))
@@ -1383,7 +1388,24 @@ describe('ChatTab', () => {
 
         expect(transcribeClip).toHaveBeenCalledTimes(1)
         expect(localStorage.getItem(draftKey)).toBe(stored)
+      })
+
+      it('discards a recording still live when question mode begins, without transcribing it', async () => {
+        const { track, opts, stored } = stubRecording()
+        await renderReady(blockedAsk, opts)
+
+        fireEvent.click(await screen.findByTitle('Voice input'))
+        await screen.findByTitle('Stop recording')
+        expect(track.stop).not.toHaveBeenCalled()
+
+        act(() => {
+          fake.instances[0].emit('updates', [askCall({ status: 'in_progress' })])
+        })
+        await waitFor(() => expect(message()).toBeNull())
+
         expect(track.stop).toHaveBeenCalled()
+        expect(transcribeClip).not.toHaveBeenCalled()
+        expect(localStorage.getItem(draftKey)).toBe(stored)
       })
 
       it('keeps a dialog-kind note as is even in question mode', async () => {

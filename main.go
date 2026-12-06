@@ -212,6 +212,14 @@ func runServer() {
 
 	flag.Parse()
 
+	transcribeKey, err := server.LoadTranscribeKey(*transcribeKeyFile, os.Getenv("HOUSTON_TRANSCRIBE_KEY"))
+	if err != nil {
+		log.Fatalf("invalid transcribe key: %v", err)
+	}
+	// Before the mode probe and anything else that spawns tmux, dispatch or
+	// crew, so no child inherits the key.
+	_ = os.Unsetenv("HOUSTON_TRANSCRIBE_KEY")
+
 	// Configure slog
 	logLevel := slog.LevelInfo
 	if *debug {
@@ -246,13 +254,6 @@ func runServer() {
 			repoRoots = stringList{filepath.Join(home, "git")}
 		}
 	}
-
-	transcribeKey, err := server.LoadTranscribeKey(*transcribeKeyFile, os.Getenv("HOUSTON_TRANSCRIBE_KEY"))
-	if err != nil {
-		log.Fatalf("invalid -transcribe-key-file: %v", err)
-	}
-	// So dispatch, crew and tmux children never inherit the key.
-	_ = os.Unsetenv("HOUSTON_TRANSCRIBE_KEY")
 
 	// Auto-detect terminal for font size control
 	fontCtrl := terminal.NewFontController()

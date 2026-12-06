@@ -10,6 +10,7 @@ class FakeRecorder {
   static supported = ['audio/webm']
   static deferStop = false
   static emptyClip = false
+  static startThrows = false
   static isTypeSupported = (type: string) => FakeRecorder.supported.includes(type)
   state: 'inactive' | 'recording' = 'inactive'
   mimeType: string
@@ -22,6 +23,7 @@ class FakeRecorder {
     FakeRecorder.instances.push(this)
   }
   start() {
+    if (FakeRecorder.startThrows) throw new DOMException('x', 'InvalidStateError')
     this.state = 'recording'
   }
   stop() {
@@ -55,6 +57,7 @@ beforeEach(() => {
   FakeRecorder.supported = ['audio/webm']
   FakeRecorder.deferStop = false
   FakeRecorder.emptyClip = false
+  FakeRecorder.startThrows = false
   track.stop.mockClear()
   getUserMedia.mockReset()
   getUserMedia.mockResolvedValue({ getTracks: () => [track] })
@@ -253,6 +256,20 @@ describe('useVoiceInput recorded path', () => {
     expect(transcribeClip).toHaveBeenCalled()
   })
 
+  it('drops the auto-stop timer and releases the microphone when the recorder fails to start', async () => {
+    FakeRecorder.startThrows = true
+    const view = setup()
+    await ready(view)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    await toggle(view)
+
+    expect(view.onError).toHaveBeenCalledWith('microphone unavailable')
+    expect(track.stop).toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(view.result.current.listening).toBe(false)
+  })
+
   it('stops the microphone and the recorder on unmount', async () => {
     const view = setup()
     await ready(view)
@@ -298,6 +315,7 @@ describe('useVoiceInput without a transcription endpoint', () => {
   const speech = {
     instances: [] as {
       onresult: ((e: unknown) => void) | null
+      onend: (() => void) | null
       stop: ReturnType<typeof vi.fn>
     }[],
   }
@@ -346,6 +364,57 @@ describe('useVoiceInput without a transcription endpoint', () => {
     expect(result.current.listening).toBe(true)
     expect(getUserMedia).not.toHaveBeenCalled()
     expect(FakeRecorder.instances).toHaveLength(0)
+  })
+
+  it('stays busy after the stop tap until the recognizer ends, and still delivers its result', async () => {
+    const { useVoiceInput: hook } = await load(true)
+    const onTranscript = vi.fn()
+    const { result } = renderHook(() => hook(onTranscript, vi.fn()))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+
+    act(() => result.current.toggle())
+    act(() => result.current.toggle())
+    expect(speech.instances[0].stop).toHaveBeenCalled()
+    expect(result.current).toMatchObject({ listening: false, transcribing: true })
+
+    act(() => speech.instances[0].onresult?.({ results: [[{ transcript: 'spoken' }]] }))
+    expect(onTranscript).toHaveBeenCalledWith('spoken')
+    expect(result.current.transcribing).toBe(true)
+
+    act(() => speech.instances[0].onend?.())
+    expect(result.current).toMatchObject({ listening: false, transcribing: false })
+  })
+
+  it('cancel after the stop tap discards the result and clears busy', async () => {
+    const { useVoiceInput: hook } = await load(true)
+    const onTranscript = vi.fn()
+    const { result } = renderHook(() => hook(onTranscript, vi.fn()))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+
+    act(() => result.current.toggle())
+    act(() => result.current.toggle())
+    act(() => result.current.cancel())
+
+    expect(result.current).toMatchObject({ listening: false, transcribing: false })
+    speech.instances[0].onresult?.({ results: [[{ transcript: 'late' }]] })
+    expect(onTranscript).not.toHaveBeenCalled()
+  })
+
+  it('clears listening when the recognizer ends on its own', async () => {
+    const { useVoiceInput: hook } = await load(true)
+    const { result } = renderHook(() => hook(vi.fn(), vi.fn()))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+
+    act(() => result.current.toggle())
+    act(() => speech.instances[0].onend?.())
+
+    expect(result.current).toMatchObject({ listening: false, transcribing: false })
   })
 
   it('cancel discards a late Web Speech result', async () => {

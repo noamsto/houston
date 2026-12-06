@@ -285,6 +285,25 @@ func TestTranscribeUpstreamErrorRedactsKey(t *testing.T) {
 	}
 }
 
+func TestTranscribeRedactsKeyStraddlingTheCap(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		msg := strings.Repeat("x", maxUpstreamMessage-10) + " " + transcribeKey
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": msg}})
+	}))
+	defer up.Close()
+	s := newTranscribeServer(t, up.URL, transcribeKey)
+	rec := serve(s, transcribeRequest("POST", "audio/webm", "abc"))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d", rec.Code)
+	}
+	for _, leak := range []string{transcribeKey, transcribeKey[:8]} {
+		if strings.Contains(rec.Body.String(), leak) {
+			t.Errorf("body leaks %q: %q", leak, rec.Body)
+		}
+	}
+}
+
 func TestTranscribeReplyWithoutTextFieldIs502(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{}`)
