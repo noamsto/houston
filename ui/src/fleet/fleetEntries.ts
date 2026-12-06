@@ -37,8 +37,7 @@ export const COLLAPSE_OVER = 6
 
 const hostOf = (r: Run) => r.host || 'local'
 const groupId = (host: string, crew: string) => `${host}\0${crew}`
-// A super run may have no crew name yet; its run id keeps it a head of its own.
-const headId = (r: Run) => (r.crew?.name ? groupId(hostOf(r), r.crew.name) : `super:${r.id}`)
+const headId = (r: Run) => groupId(hostOf(r), r.crew?.name ?? '')
 
 // A crew id is "<unix>-<pid>"; its leading seconds order crews that have no
 // run of their own to carry a start time.
@@ -114,7 +113,7 @@ export function fleetEntries(runs: Run[], filter: Filter, now: number, mode: Mod
   // Sorted so that, should two dispatchers claim one crew, the same one wins every time.
   const heads = new Map<string, Run>()
   for (const r of [...runs].sort(stableOrder)) {
-    if (r.role !== 'dispatcher' || !(r.crew?.name || r.crew?.super)) continue
+    if (r.role !== 'dispatcher' || !r.crew?.name) continue
     const id = headId(r)
     if (!heads.has(id)) heads.set(id, r)
   }

@@ -524,16 +524,6 @@ describe('fleetEntries: super agent', () => {
     expect(s.shown).toEqual([])
   })
 
-  it('pins a super head that has no crew name under its own run id', () => {
-    const { pinned } = splitPinned(fleetEntries([superHead('S')], 'all', now, 'dispatcher'))
-    expect(pinned).toHaveLength(1)
-    const s = pinned[0]
-    expect(s.key).toBe('S')
-    if (s.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
-    expect(s.pinned).toBe(true)
-    expect(s.members).toHaveLength(0)
-  })
-
   it('leaves the super run a plain run in tmux mode', () => {
     const es = fleetEntries([superHead('S', 's1'), worker('w1', 's1')], 'all', now, 'tmux')
     expect(es.every((e) => e.kind === 'run')).toBe(true)

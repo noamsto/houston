@@ -71,7 +71,7 @@ func (s *Server) handleRunClose(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusNotFound, closeResponse{Error: "run is not a dispatcher"})
 		return
 	}
-	if run.Crew != nil && run.Crew.Super {
+	if run.SuperPane || (run.Crew != nil && run.Crew.Super) {
 		reply(http.StatusConflict, closeResponse{Error: "the super agent is managed on its host"})
 		return
 	}

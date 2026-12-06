@@ -1,9 +1,11 @@
 package runs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -322,6 +324,57 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 	})
 }
 
+// lockedBuffer is a log sink safe for the event tails' goroutines.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) count(s string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.Count(b.buf.String(), s)
+}
+
+// A discovery problem warns once per distinct error, not once per recheck.
+// slog.SetDefault is process-global, so this test must not call t.Parallel().
+func TestSuperDiscoveryWarnsOncePerProblem(t *testing.T) {
+	logs := &lockedBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	const line = "super crew discovery"
+	t0 := time.UnixMilli(busFixtureNow)
+
+	e := newSuperEnv(t)
+	e.runner.err = errors.New("crew too old")
+	s := e.scanner()
+	scanAt(t, s, t0)
+	scanAt(t, s, t0.Add(superRecheck))
+	if n := len(e.runner.listings()); n != 2 {
+		t.Fatalf("crew crews ran %d times, want a relist past the backoff", n)
+	}
+	if n := logs.count(line); n != 1 {
+		t.Errorf("%d discovery warnings after the same error twice, want 1", n)
+	}
+
+	e.runner.err = errors.New("crew exploded")
+	scanAt(t, s, t0.Add(superRecheck+5*time.Second))
+	if n := logs.count(line); n != 1 {
+		t.Errorf("%d discovery warnings after a scan inside the backoff, want still 1", n)
+	}
+	scanAt(t, s, t0.Add(2*superRecheck))
+	if n := logs.count(line); n != 2 {
+		t.Errorf("%d discovery warnings after a different error, want 2", n)
+	}
+}
+
 func TestScanSuperBusClaimsItsPaneBeforeARepoBus(t *testing.T) {
 	e := newSuperEnv(t)
 	repoBus := filepath.Join(t.TempDir(), "crew")
@@ -339,6 +392,26 @@ func TestScanSuperBusClaimsItsPaneBeforeARepoBus(t *testing.T) {
 	}
 	if d.Crew.Name != superCrewID || !d.Crew.Super || d.CrewBus != superBus(superCrewID) {
 		t.Errorf("super pane = crew %+v bus %q, want the super crew %s on %s, not the repo bus's crew", d.Crew, d.CrewBus, superCrewID, superBus(superCrewID))
+	}
+}
+
+// A super bus joins only the pid-verified discovered pane: a dispatcher record
+// in its scoped view naming another pane never moves or copies the pin.
+func TestScanSuperBusJoinsOnlyTheDiscoveredPane(t *testing.T) {
+	e := newSuperEnv(t)
+	e.wins = append(e.wins, tmux.WindowOptions{Session: "d", Window: 0, CrewName: dispatcherCrewName})
+	e.panes = append(e.panes, dispatcherPane("%5", "d:0"))
+	w := viewWorkerFor(superCrewID, "feat/x", "working", 1)
+	w.Dispatcher = &crewview.Dispatcher{Where: "here", Pane: new("%5"), Alive: new(true)}
+	e.views.views[superBus(superCrewID)] = overviewOf(nil, w)
+
+	got := scanAt(t, e.scanner(), time.UnixMilli(busFixtureNow))
+	d, ok := got["%9"]
+	if !ok || d.Crew == nil || d.Crew.Name != superCrewID || !d.Crew.Super || d.CrewBus != superBus(superCrewID) {
+		t.Fatalf("super pane = %+v, want the super crew %s joined on %s", d, superCrewID, superBus(superCrewID))
+	}
+	if o := got["%5"]; o.CrewBus == superBus(superCrewID) || o.Crew != nil && o.Crew.Super {
+		t.Errorf("other pane = crew %+v bus %q, want no super run from the super bus", o.Crew, o.CrewBus)
 	}
 }
 

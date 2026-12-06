@@ -70,9 +70,29 @@ func TestReplyRefusesADispatcherRun(t *testing.T) {
 	}
 }
 
+// superPaneDeltas is the super pane while discovery fails: a repo bus keys it
+// as an ordinary dispatcher, and only the tmux layer's @crew_role marks it.
+func superPaneDeltas() []runs.Delta {
+	return []runs.Delta{
+		{Source: "tmux", Key: superPane, Run: runs.Run{
+			Agent: "claude", Role: runs.RoleDispatcher, SuperPane: true,
+			Tmux: &runs.TmuxRef{PaneID: superPane},
+		}},
+		{Source: "crew", Key: superPane, Run: runs.Run{
+			Role: runs.RoleDispatcher, Crew: &runs.CrewRef{Name: superCrew}, CrewBus: "/w/repo/.git/crew",
+		}},
+	}
+}
+
 func TestRestartAndCloseRefuseTheSuperAgent(t *testing.T) {
+	for name, deltas := range map[string][]runs.Delta{"super crew": superDeltas(), "super pane, ordinary crew": superPaneDeltas()} {
+		t.Run(name, func(t *testing.T) { testRestartAndCloseRefuse(t, deltas) })
+	}
+}
+
+func testRestartAndCloseRefuse(t *testing.T, deltas []runs.Delta) {
 	f := newRestartFixture(t)
-	for _, d := range superDeltas() {
+	for _, d := range deltas {
 		f.s.runs.Apply(d)
 	}
 	crewRuns := 0

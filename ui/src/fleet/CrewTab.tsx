@@ -99,6 +99,7 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
   const crew = run.crew?.name ?? ''
   const registered = !!crew && !run.crew?.inferred
   const isSuper = !!run.crew?.super
+  const managedOnHost = isSuper || !!run.super_pane
   const host = run.host || 'local'
   const repo = resolveCrewRepo(crew, run.project, useCrewRepos(!run.host))
   const dispatchLink = run.crew?.inferred
@@ -133,8 +134,8 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
             Dispatch here
           </a>
         )}
-        {registered && !isSuper && !closing && <RestartDispatcher run={run} />}
-        {registered && !isSuper && <CloseDispatcher run={run} onActive={setClosing} />}
+        {registered && !managedOnHost && !closing && <RestartDispatcher run={run} />}
+        {registered && !managedOnHost && <CloseDispatcher run={run} onActive={setClosing} />}
       </div>
       <CrewViewNotice notices={run.crew?.view_notice ? [run.crew.view_notice] : []} />
       <CrewAttention runId={run.id} items={run.crew?.attention ?? []} />

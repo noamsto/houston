@@ -156,6 +156,7 @@ export interface Run {
   since?: number
   updated_at: number
   stale?: boolean
+  super_pane?: boolean // the pane carries @crew_role=super: a spoofable hint that only hides restart/close, never pins or labels
   caps: Caps
   removed?: boolean
 }

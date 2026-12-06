@@ -460,6 +460,8 @@ describe('RunDetail chat tab', () => {
     const r = liveRun({ role: 'dispatcher', crew: { name: 's1', super: true }, caps: { terminal: true, reply: true, kill: true } })
     render(<RunDetail mode="dispatcher" runs={[r]} hasSnapshot streamConnected now={now} id={r.id} />)
     expect(document.querySelector('.run-status-card')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Terminal' }).getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('.run-detail-body.terminal')).toBeNull()
     expect(screen.queryByText(/coming soon/i)).toBeNull()
   })
 

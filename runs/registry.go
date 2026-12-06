@@ -455,7 +455,7 @@ type signature struct {
 
 	startedAt int64
 
-	stale, capTerminal, capReply, capKill, capChat bool
+	stale, superPane, capTerminal, capReply, capKill, capChat bool
 }
 
 // runSignature is a cheap comparable summary of the fields that matter to a
@@ -484,6 +484,7 @@ func runSignature(r Run) signature {
 		draftKey:      r.DraftKey,
 		startedAt:     r.StartedAt,
 		stale:         r.Stale,
+		superPane:     r.SuperPane,
 		capTerminal:   r.Caps.Terminal,
 		capReply:      r.Caps.Reply,
 		capKill:       r.Caps.Kill,
@@ -768,6 +769,9 @@ func mergeInto(dst *Run, src Run) {
 	}
 	if src.Stale {
 		dst.Stale = true
+	}
+	if src.SuperPane {
+		dst.SuperPane = true
 	}
 }
 

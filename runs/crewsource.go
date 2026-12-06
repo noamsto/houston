@@ -360,7 +360,9 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	}
 	// A super pane's crew is read as its own crew-scoped bus, rooted in the
 	// folder it was discovered in. Its pane already passed discovery's pid
-	// check, so a crew whose view lists no worker yet still joins it.
+	// check, so it is the bus's only join: one whose view lists no worker yet
+	// still joins, and a dispatcher record in the view naming another pane
+	// never does.
 	superCrews := map[string]string{} // super bus -> crew id
 	supers := s.discoverSupers(wins, panes, hookPanes, now)
 	for _, paneID := range slices.Sorted(maps.Keys(supers)) {
@@ -377,10 +379,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 			}
 		}
 		busViews[bus] = bv
-		joins[bus] = joinDispatchers(bv.ov, wins, panes, hookPanes, s.procs)
-		if joins[bus][sc.crew] == "" {
-			joins[bus][sc.crew] = paneID
-		}
+		joins[bus] = map[string]string{sc.crew: paneID}
 		advance[bus] = sc.root
 		superCrews[bus] = sc.crew
 	}
@@ -626,7 +625,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 				slog.Debug("crew source: dispatcher pane already keyed", "bus", bus, "crew", crewID, "pane", paneID, "branch", held.Branch)
 				continue
 			}
-			out[paneID] = Run{Role: RoleDispatcher, Crew: &CrewRef{Name: crewID, Super: superCrews[bus] != "", LiveWorkers: liveWorkers[crewID], Attention: crewItems[bus][crewID], ViewNotice: viewNotice(notices[bus], viewErrs[bus], crewID)}, CrewBus: bus}
+			out[paneID] = Run{Role: RoleDispatcher, Crew: &CrewRef{Name: crewID, Super: superCrews[bus] == crewID, LiveWorkers: liveWorkers[crewID], Attention: crewItems[bus][crewID], ViewNotice: viewNotice(notices[bus], viewErrs[bus], crewID)}, CrewBus: bus}
 		}
 	}
 	maps.Copy(out, s.inferredRuns(fallbackInput{
