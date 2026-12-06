@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Run } from '../api/runs'
 import { agoLabel, BLOCKED_FALLBACK, isWebUrl } from './format'
-import { crewShortId } from './fleetList'
+import { crewShortId, projectOf } from './fleetList'
 import { bucket, countsLabel, isCrewHistory, dispatchHref, type CrewCounts } from './crewsModel'
 import { CrewFeedList } from './CrewFeedList'
 import { RestartDispatcher } from './RestartDispatcher'
@@ -32,7 +32,7 @@ function phase(run: Run): string {
 
 const ATTENTION_LABEL = { 'needs-you': 'needs you', stuck: 'stuck', done: 'done', standby: 'standby' } as const
 
-function Member({ run, now }: { run: Run; now: number }) {
+function Member({ run, now, showProject }: { run: Run; now: number; showProject: boolean }) {
   const stale = !isFresh(run, now)
   const attention = run.attention
   const meta = [run.crew?.tier, run.agent, run.crew?.model].filter(Boolean).join(' · ')
@@ -45,6 +45,7 @@ function Member({ run, now }: { run: Run; now: number }) {
         <span className="crews-member-head">
           <span className="crews-swatch" style={{ background: run.crew?.color || 'var(--text-faint)' }} />
           <span className="crews-codename">{run.crew?.codename || 'worker'}</span>
+          {showProject && <span className="run-project worker-row-project">{projectOf(run)}</span>}
           {remote && (
             <span className="crew-host-chip" title="runs on another machine">
               {run.crew?.host}
@@ -97,6 +98,7 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
   const [closing, setClosing] = useState(false)
   const crew = run.crew?.name ?? ''
   const registered = !!crew && !run.crew?.inferred
+  const isSuper = !!run.crew?.super
   const host = run.host || 'local'
   const repo = resolveCrewRepo(crew, run.project, useCrewRepos(!run.host))
   const dispatchLink = run.crew?.inferred
@@ -121,7 +123,7 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
   return (
     <div className="crew-tab">
       <div className="crews-head">
-        <span className="crews-repo">{repo?.name ?? run.project ?? 'unknown repo'}</span>
+        <span className="crews-repo">{isSuper ? 'Super' : (repo?.name ?? run.project ?? 'unknown repo')}</span>
         <span className="crews-id" title={crew}>
           {crewShortId(crew)}
         </span>
@@ -131,13 +133,13 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
             Dispatch here
           </a>
         )}
-        {registered && !closing && <RestartDispatcher run={run} />}
-        {registered && <CloseDispatcher run={run} onActive={setClosing} />}
+        {registered && !isSuper && !closing && <RestartDispatcher run={run} />}
+        {registered && !isSuper && <CloseDispatcher run={run} onActive={setClosing} />}
       </div>
       <CrewViewNotice notices={run.crew?.view_notice ? [run.crew.view_notice] : []} />
       <CrewAttention runId={run.id} items={run.crew?.attention ?? []} />
       {members.map((m) => (
-        <Member key={m.id} run={m} now={now} />
+        <Member key={m.id} run={m} now={now} showProject={isSuper} />
       ))}
       {!run.crew?.inferred && <CrewFeedList runId={run.id} crew={crew} host={host} runs={runs} />}
     </div>

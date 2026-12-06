@@ -4,7 +4,7 @@ import { isCrewHistory } from './crewsModel'
 import { isHistory, needsYou } from './staleness'
 import { filterRuns, groupByHost, crewShortId, stuckCount, type Filter } from './fleetList'
 import { entryRuns } from './entryRuns'
-import { fleetEntries, groupEntriesByHost, narrowToCrew } from './fleetEntries'
+import { fleetEntries, groupEntriesByHost, narrowToCrew, splitPinned } from './fleetEntries'
 import { RunList } from './RunList'
 import { CrewViewNotice } from './CrewViewNotice'
 import { crewViewNotices } from './crewViewNotices'
@@ -88,7 +88,8 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
   }, [runs, now])
 
   const base = useMemo(() => fleetEntries(runs, filter, now, mode), [runs, filter, now, mode])
-  const visible = useMemo(() => (crew ? narrowToCrew(base, crew) : base), [base, crew])
+  const { pinned, rest } = useMemo(() => splitPinned(base), [base])
+  const visible = useMemo(() => (crew ? narrowToCrew(rest, crew) : rest), [rest, crew])
   const groups = useMemo(() => groupEntriesByHost(visible), [visible])
 
   function chooseFilter(f: Filter): void {
@@ -224,7 +225,7 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
                 {crew && (
                   <>
                     <span className="run-chip codename">{crewShortId(crew)}</span>
-                    <span className="console-narrow">{visible.flatMap(entryRuns).length} of {base.flatMap(entryRuns).length}</span>
+                    <span className="console-narrow">{[...pinned, ...visible].flatMap(entryRuns).length} of {base.flatMap(entryRuns).length}</span>
                     <button type="button" className="fleet-classic" aria-label="Clear crew filter" onClick={() => setCrew(null)}>Clear</button>
                   </>
                 )}
@@ -247,7 +248,7 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
               </div>
             )}
 
-            <RunList groups={groups} now={now} onOpen={open} selectedId={route?.id} groupByProject={grouped} />
+            <RunList pinned={pinned} groups={groups} now={now} onOpen={open} selectedId={route?.id} groupByProject={grouped} />
           </div>
         </div>
 

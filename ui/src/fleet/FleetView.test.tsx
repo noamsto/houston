@@ -404,3 +404,35 @@ describe('FleetView crew view notice', () => {
       expect(screen.getAllByRole('button', { name: /^Stuck/, pressed: true }).length).toBe(1)
     })
   })
+
+describe('FleetView super agent', () => {
+  const superRuns = [
+    run({ id: 'S', started_at: 1, project: 'noamsto', branch: 'main', role: 'dispatcher', state: 'idle', crew: { name: 's1', super: true } }),
+    run({ id: 'w1', started_at: 5, project: 'houston', branch: 'feat/a', role: 'worker', crew: { name: 's1', codename: 'moss' } }),
+    run({ id: 'w2', started_at: 4, project: 'dispatcher', role: 'worker', crew: { name: 's1', codename: 'coral' } }),
+    run({ id: 'D', started_at: 9, project: 'houston', branch: 'dmain', role: 'dispatcher', crew: { name: 'd1' } }),
+    run({ id: 'dw', started_at: 8, project: 'houston', branch: 'dw-one', role: 'worker', state: 'blocked', crew: { name: 'd1' } }),
+  ]
+
+  function expectSuperFirst(container: HTMLElement) {
+    const card = container.querySelector('.fleet-group-card') as HTMLElement
+    expect(card.querySelector('.run-super')?.textContent).toBe('Super')
+    expect(Array.from(card.querySelectorAll('.worker-row-project')).map((e) => e.textContent).sort())
+      .toEqual(['dispatcher', 'houston'])
+    const pinned = container.querySelector('.fleet-pinned') as HTMLElement
+    expect(pinned.contains(card)).toBe(true)
+    const header = container.querySelector('.fleet-group') as HTMLElement
+    expect(pinned.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+
+  it('pins the super group above the local host section with every member repo chip', () => {
+    const { container } = render(<FleetView runs={superRuns} connected now={now} mode="dispatcher" />)
+    expectSuperFirst(container)
+  })
+
+  it('keeps the super group first when grouping by project', () => {
+    localStorage.setItem('houston-fleet-group-by-project', 'true')
+    const { container } = render(<FleetView runs={superRuns} connected now={now} mode="dispatcher" />)
+    expectSuperFirst(container)
+  })
+})

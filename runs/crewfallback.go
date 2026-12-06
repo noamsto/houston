@@ -192,7 +192,7 @@ func (s *CrewSource) inferredRuns(in fallbackInput) map[string]Run {
 			if _, claimed := out[pane]; claimed {
 				continue
 			}
-			out[pane] = Run{Role: RoleWorker, Branch: branch, Project: ProjectFromCommonDir(filepath.Dir(joinBus)), Crew: &CrewRef{
+			out[pane] = Run{Role: RoleWorker, Branch: branch, Project: busProject(joinBus), Crew: &CrewRef{
 				Name: id.crew, Codename: id.codename, Color: id.color, Title: id.title, Tier: id.tier, Model: id.model,
 				Sessions: id.sessions, Home: in.homes[id.crew], Inferred: true,
 			}}

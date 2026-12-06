@@ -167,6 +167,10 @@ func (s *Server) handleRunRestart(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusNotFound, dispatcherResponse{Error: "run is not a dispatcher"})
 		return
 	}
+	if run.Crew != nil && run.Crew.Super {
+		reply(http.StatusConflict, dispatcherResponse{Error: "the super agent is managed on its host"})
+		return
+	}
 	if run.Crew == nil || run.Crew.Name == "" || run.CrewBus == "" {
 		reply(http.StatusNotFound, dispatcherResponse{Error: "dispatcher has no crew"})
 		return

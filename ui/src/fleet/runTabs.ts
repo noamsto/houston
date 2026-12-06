@@ -20,6 +20,11 @@ export function offeredTabs(run: Run, mode: Mode | null): DetailTab[] {
 
 /** The tab shown for a route, ignoring whether the terminal has ever been live. */
 export function activeTab(run: Run, mode: Mode | null, tab: DetailTab | undefined): DetailTab {
+  if (run.crew?.super && tab === undefined) {
+    if (run.caps.chat) return 'chat'
+    if (run.caps.terminal) return 'terminal'
+    return offeredTabs(run, mode).includes('crew') ? 'crew' : 'chat'
+  }
   if (offeredTabs(run, mode).includes('crew') && (tab === undefined || tab === 'crew')) return 'crew'
   return tab === 'terminal' && run.caps.terminal ? 'terminal' : 'chat'
 }

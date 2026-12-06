@@ -9,6 +9,7 @@ import {
   groupEntriesByHost,
   groupEntriesByProject,
   narrowToCrew,
+  splitPinned,
   type FleetEntry,
 } from './fleetEntries'
 import { filterRuns } from './fleetList'
@@ -484,5 +485,59 @@ describe('fleetEntries: crew history sessions', () => {
     const d = fleetEntries([dispatcher('d1', '1700-1', { state: 'idle' }), history('sess-a')], 'all', now, 'dispatcher')[0]
     if (d.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
     expect(Object.values(d.counts).reduce((a, b) => a + b, 0)).toBe(0)
+  })
+})
+
+describe('fleetEntries: super agent', () => {
+  const superHead = (id: string, crew?: string, p: Partial<Run> = {}) =>
+    dispatcher(id, crew ?? '', { crew: { name: crew ?? '', super: true }, ...p })
+
+  it('pins the super head with its members above the ordinary dispatchers', () => {
+    const runs = [
+      dispatcher('D', 'd1', { started_at: 200 }),
+      worker('dw', 'd1', { state: 'blocked', attention: 'needs-you' }),
+      superHead('S', 's1', { state: 'idle', started_at: 10 }),
+      worker('w1', 's1', { project: 'houston' }),
+      worker('w2', 's1', { project: 'dispatcher' }),
+    ]
+    const { pinned, rest } = splitPinned(fleetEntries(runs, 'all', now, 'dispatcher'))
+    expect(keys(pinned)).toEqual(['S'])
+    const s = pinned[0]
+    if (s.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
+    expect(s.pinned).toBe(true)
+    expect(ids(s.members).sort()).toEqual(['w1', 'w2'])
+    expect(keys(rest)[0]).toBe('D')
+    expect(rest.every((e) => !(e.kind === 'dispatcher' && e.pinned))).toBe(true)
+  })
+
+  it('keeps the super head pinned when the filter matches nothing of it', () => {
+    const runs = [
+      superHead('S', 's1', { state: 'idle', attention: 'standby' }),
+      dispatcher('D', 'd1'),
+      worker('dw', 'd1', { state: 'blocked', attention: 'needs-you' }),
+    ]
+    const { pinned } = splitPinned(fleetEntries(runs, 'needs-you', now, 'dispatcher'))
+    expect(keys(pinned)).toEqual(['S'])
+    const s = pinned[0]
+    if (s.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
+    expect(s.headShown).toBe(false)
+    expect(s.shown).toEqual([])
+  })
+
+  it('pins a super head that has no crew name under its own run id', () => {
+    const { pinned } = splitPinned(fleetEntries([superHead('S')], 'all', now, 'dispatcher'))
+    expect(pinned).toHaveLength(1)
+    const s = pinned[0]
+    expect(s.key).toBe('S')
+    if (s.kind !== 'dispatcher') throw new Error('expected a dispatcher entry')
+    expect(s.pinned).toBe(true)
+    expect(s.members).toHaveLength(0)
+  })
+
+  it('leaves the super run a plain run in tmux mode', () => {
+    const es = fleetEntries([superHead('S', 's1'), worker('w1', 's1')], 'all', now, 'tmux')
+    expect(es.every((e) => e.kind === 'run')).toBe(true)
+    const { pinned } = splitPinned(es)
+    expect(pinned).toEqual([])
   })
 })

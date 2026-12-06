@@ -141,6 +141,7 @@ func deltasFromTmux(wins []tmux.WindowOptions, panes []tmux.PaneOptions, project
 			r.Role = RoleWorker
 			if w.CrewName == dispatcherCrewName {
 				r.Role = RoleDispatcher
+				r.Crew.Super = p.IsSuper()
 			}
 		}
 		out = append(out, Delta{Source: "tmux", Key: p.PaneID, Run: r})

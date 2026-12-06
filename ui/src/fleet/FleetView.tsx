@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Run } from '../api/runs'
 import type { Mode } from '../api/mode'
 import { needsYou } from './staleness'
-import { fleetEntries, groupEntriesByHost } from './fleetEntries'
+import { fleetEntries, groupEntriesByHost, splitPinned } from './fleetEntries'
 import { stuckCount, type Filter } from './fleetList'
 import { CrewViewNotice } from './CrewViewNotice'
 import { crewViewNotices } from './crewViewNotices'
@@ -33,7 +33,9 @@ export function FleetView({ runs, connected, now, mode, onOpen }: FleetViewProps
 
   const notices = useMemo(() => crewViewNotices(runs), [runs])
 
-  const groups = useMemo(() => groupEntriesByHost(entries), [entries])
+  const { pinned, rest } = useMemo(() => splitPinned(entries), [entries])
+
+  const groups = useMemo(() => groupEntriesByHost(rest), [rest])
 
   return (
     <div className="fleet mocha">
@@ -76,13 +78,13 @@ export function FleetView({ runs, connected, now, mode, onOpen }: FleetViewProps
         </button>
       </nav>
 
-      {entries.length === 0 && (
+      {rest.length === 0 && pinned.length === 0 && (
         <div className="fleet-empty">
           {connected ? 'No runs match this filter.' : 'Connecting to the run stream…'}
         </div>
       )}
 
-      <RunList groups={groups} now={now} onOpen={onOpen} groupByProject={grouped} />
+      <RunList pinned={pinned} groups={groups} now={now} onOpen={onOpen} groupByProject={grouped} />
     </div>
   )
 }

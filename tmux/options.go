@@ -73,24 +73,34 @@ type PaneOptions struct {
 	Command     string // #{pane_current_command}
 	Index       int    // #{pane_index}
 	Active      bool   // #{pane_active}
-	CrewRole    string // #{@crew_role}: a role name on a role-grid pane, "lead" on a grid lead (the worker itself), empty outside a grid
+	CrewRole    string // #{@crew_role}: a role name on a role-grid pane, "lead" on a grid lead (the worker itself), "super" on the super agent's own pane, empty outside a grid
 	// ServerPID and ServerStart identify the tmux server that produced this
 	// listing. Pane ids (e.g. %307) are unique only within one server
 	// incarnation, so these are what a caller needs to tell a live pane from
 	// one minted by a since-restarted server reusing the same id.
 	ServerPID   string
 	ServerStart int64
-	PanePID     int // #{pane_pid}: the pane's first process — usually the login shell; 0 when unparseable
+	PanePID     int    // #{pane_pid}: the pane's first process — usually the login shell; 0 when unparseable
+	Cwd         string // #{pane_current_path}
 }
 
 // CrewRoleLead is the @crew_role the dispatcher's grid contract stamps on the
 // worker's own pane.
 const CrewRoleLead = "lead"
 
+// CrewRoleSuper is the @crew_role on the super agent's own pane.
+const CrewRoleSuper = "super"
+
 // IsRolePane reports whether the pane is a role-grid pane (a critic or
-// reviewer), as opposed to the worker itself or a pane outside a grid.
+// reviewer), as opposed to the worker itself, the super agent's own pane or a
+// pane outside a grid.
 func (p PaneOptions) IsRolePane() bool {
-	return p.CrewRole != "" && p.CrewRole != CrewRoleLead
+	return p.CrewRole != "" && p.CrewRole != CrewRoleLead && p.CrewRole != CrewRoleSuper
+}
+
+// IsSuper reports whether the pane is the super agent's own pane.
+func (p PaneOptions) IsSuper() bool {
+	return p.CrewRole == CrewRoleSuper
 }
 
 // WithoutCrew returns a copy of wins with the crew fields cleared: tmux mode
@@ -173,7 +183,7 @@ func paneOptionsFromRow(r rtmux.PaneRow) PaneOptions {
 		PaneID: r.ID, Target: fmt.Sprintf("%s:%d", r.Session, r.WindowIndex),
 		ClaudeStatus: x[extraClaudeStatus], AgentScreen: x[extraAgentScreen],
 		ClaudeTask: x[extraClaudeTask], Command: r.Command, Index: r.PaneIndex,
-		Active: r.Active, CrewRole: x[extraCrewRole],
+		Active: r.Active, CrewRole: x[extraCrewRole], Cwd: r.Cwd,
 		ServerPID: serverPID, ServerStart: start, PanePID: r.PID,
 	}
 }

@@ -72,7 +72,8 @@ func shape(it Item) []string {
 		return []string{"where", "--crew", it.Crew, "--", it.Branch}
 	case "nudge":
 		// Worker is the codename, else the branch: the target crew nudge expects.
-		if it.Worker == "" || strings.HasPrefix(it.Worker, "-") {
+		// A role-qualified target (dispatcher:<crew>) would reach the lead.
+		if it.Worker == "" || strings.HasPrefix(it.Worker, "-") || strings.Contains(it.Worker, ":") {
 			return nil
 		}
 		return []string{"nudge", "--crew", it.Crew, "--", it.Worker}

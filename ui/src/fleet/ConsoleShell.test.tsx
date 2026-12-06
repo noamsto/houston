@@ -315,6 +315,21 @@ describe('ConsoleShell project grouping', () => {
     expect(within(list).getByText('2 of 4')).toBeTruthy()
   })
 
+  it('keeps the pinned super agent above a crew narrowing and counts it', () => {
+    const superRuns = [
+      run({ id: 'S', role: 'dispatcher', state: 'idle', repo: 'r-s', branch: 'b-super', crew: { name: 's1', super: true } }),
+      run({ id: 'sw', role: 'worker', repo: 'r-sw', branch: 'b-sw', crew: { name: 's1' } }),
+      run({ id: 'x1', role: 'worker', crew: { name: 'X' }, repo: 'r-x1', branch: 'b-x1' }),
+      run({ id: 'y1', role: 'worker', crew: { name: 'Y' }, repo: 'r-y1', branch: 'b-y1' }),
+    ]
+    render(<ConsoleShell runs={superRuns} connected hasSnapshot now={now} mode="dispatcher" />)
+    fireEvent.click(within(screen.getByLabelText('rail')).getByTitle('X'))
+    const list = screen.getByLabelText('fleet list')
+    expect(list.querySelector('.fleet-pinned .run-super')).toBeTruthy()
+    expect(within(list).queryByText('b-y1')).toBeNull()
+    expect(within(list).getByText('3 of 4')).toBeTruthy()
+  })
+
   it('counts workers only in the rail crews list, keeping the blocked count', () => {
     render(<ConsoleShell runs={runs} connected hasSnapshot now={now} mode="dispatcher" />)
     const rail = screen.getByLabelText('rail')

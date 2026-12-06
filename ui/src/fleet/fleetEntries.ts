@@ -12,6 +12,8 @@ export type FleetEntry =
       head: Run
       // False when the head is only the container for matching members.
       headShown: boolean
+      // The super agent: rendered above the host sections, whatever the filter.
+      pinned?: boolean
       shown: Run[]
       members: Run[]
       needsYou: number
@@ -35,6 +37,8 @@ export const COLLAPSE_OVER = 6
 
 const hostOf = (r: Run) => r.host || 'local'
 const groupId = (host: string, crew: string) => `${host}\0${crew}`
+// A super run may have no crew name yet; its run id keeps it a head of its own.
+const headId = (r: Run) => (r.crew?.name ? groupId(hostOf(r), r.crew.name) : `super:${r.id}`)
 
 // A crew id is "<unix>-<pid>"; its leading seconds order crews that have no
 // run of their own to carry a start time.
@@ -110,8 +114,8 @@ export function fleetEntries(runs: Run[], filter: Filter, now: number, mode: Mod
   // Sorted so that, should two dispatchers claim one crew, the same one wins every time.
   const heads = new Map<string, Run>()
   for (const r of [...runs].sort(stableOrder)) {
-    if (r.role !== 'dispatcher' || !r.crew?.name) continue
-    const id = groupId(hostOf(r), r.crew.name)
+    if (r.role !== 'dispatcher' || !(r.crew?.name || r.crew?.super)) continue
+    const id = headId(r)
     if (!heads.has(id)) heads.set(id, r)
   }
 
@@ -123,7 +127,7 @@ export function fleetEntries(runs: Run[], filter: Filter, now: number, mode: Mod
       const list = members.get(id)
       if (list) list.push(r)
       else members.set(id, [r])
-    } else if (r.role !== 'dispatcher' || heads.get(groupId(hostOf(r), r.crew?.name ?? '')) !== r) {
+    } else if (r.role !== 'dispatcher' || heads.get(headId(r)) !== r) {
       plain.push(r)
     }
   }
@@ -135,8 +139,18 @@ export function fleetEntries(runs: Run[], filter: Filter, now: number, mode: Mod
     const all = members.get(id) ?? []
     const shown = filterRuns(all, filter, now)
     const headShown = headMatches.has(head)
-    if (!headShown && shown.length === 0) continue
-    out.push({ kind: 'dispatcher', key: head.id, head, headShown, shown, members: all, ...summarize(all, now) })
+    const pinned = head.crew?.super === true
+    if (!headShown && shown.length === 0 && !pinned) continue
+    out.push({
+      kind: 'dispatcher',
+      key: head.id,
+      head,
+      headShown,
+      ...(pinned && { pinned }),
+      shown,
+      members: all,
+      ...summarize(all, now),
+    })
   }
   for (const [id, all] of members) {
     if (heads.has(id)) continue
@@ -156,6 +170,22 @@ export function fleetEntries(runs: Run[], filter: Filter, now: number, mode: Mod
     })
   }
   return out.sort(entryCompare(filter, now))
+}
+
+const isPinned = (e: FleetEntry) => e.kind === 'dispatcher' && e.pinned === true
+
+/** Splits the pinned super agent off the entries; local first, then stable order. */
+export function splitPinned(es: FleetEntry[]): { pinned: FleetEntry[]; rest: FleetEntry[] } {
+  const head = (e: FleetEntry) => (e.kind === 'dispatcher' ? e.head : undefined)
+  const pinned = es.filter(isPinned).sort((a, b) => {
+    const ha = head(a)
+    const hb = head(b)
+    if (!ha || !hb) return 0
+    const la = hostOf(ha) === 'local' ? 0 : 1
+    const lb = hostOf(hb) === 'local' ? 0 : 1
+    return la - lb || stableOrder(ha, hb)
+  })
+  return { pinned, rest: es.filter((e) => !isPinned(e)) }
 }
 
 export function entryHost(e: FleetEntry): string {

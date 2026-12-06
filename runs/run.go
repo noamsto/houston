@@ -153,6 +153,10 @@ type CrewRef struct {
 	// treat the run as that crew's registered dispatcher or worker.
 	Inferred bool `json:"inferred,omitempty"`
 
+	// Super marks the super agent's own run: set by the tmux layer from
+	// @crew_role=super, and by the crew layer's super join.
+	Super bool `json:"super,omitempty"`
+
 	// LiveWorkers counts the crew's unfinished workers. Only a dispatcher's crew
 	// layer sets it: attentionOf reads it, and the Close confirm shows it.
 	LiveWorkers int `json:"live_workers,omitempty"`

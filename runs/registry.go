@@ -429,7 +429,7 @@ type signature struct {
 	crewModel, crewDetail                                  string
 	crewSessions                                           int
 	crewHome                                               string
-	crewHistory, crewInferred                              bool
+	crewHistory, crewInferred, crewSuper                   bool
 	crewOrigin, crewHost, crewViewNotice                   string
 	// crewAttention encodes the items as a string; the struct must stay comparable.
 	crewAttention string
@@ -519,7 +519,7 @@ func runSignature(r Run) signature {
 		s.crewTitle, s.crewModel, s.crewDetail = r.Crew.Title, r.Crew.Model, r.Crew.Detail
 		s.crewSessions = r.Crew.Sessions
 		s.crewHome = r.Crew.Home
-		s.crewHistory, s.crewInferred = r.Crew.History, r.Crew.Inferred
+		s.crewHistory, s.crewInferred, s.crewSuper = r.Crew.History, r.Crew.Inferred, r.Crew.Super
 		s.crewOrigin, s.crewHost, s.crewViewNotice = r.Crew.Origin, r.Crew.Host, r.Crew.ViewNotice
 		s.crewAttention = attentionDigest(r.Crew.Attention)
 	}
@@ -714,6 +714,9 @@ func mergeInto(dst *Run, src Run) {
 		}
 		if src.Crew.Inferred {
 			dst.Crew.Inferred = true
+		}
+		if src.Crew.Super {
+			dst.Crew.Super = true
 		}
 		if src.Crew.LiveWorkers != 0 {
 			dst.Crew.LiveWorkers = src.Crew.LiveWorkers

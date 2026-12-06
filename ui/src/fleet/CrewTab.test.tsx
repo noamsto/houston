@@ -374,3 +374,18 @@ describe('CrewTab reply surfaces', () => {
     expect(screen.getByRole('button', { name: /send/i })).toBeTruthy()
   })
 })
+
+describe('CrewTab super agent', () => {
+  it('offers no Restart or Close and shows each member repo chip', () => {
+    const d = dispatcher({ crew: { name: 'c', super: true } })
+    const { container } = renderTab([run({ id: 'a', project: 'houston', crew: { name: 'c', codename: 'Mine' } })], d)
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(container.querySelector('.worker-row-project')?.textContent).toBe('houston')
+  })
+
+  it('shows no member repo chip for an ordinary dispatcher', () => {
+    const { container } = renderTab([run({ id: 'a', project: 'houston', crew: { name: 'c', codename: 'Mine' } })])
+    expect(container.querySelector('.worker-row-project')).toBeNull()
+  })
+})

@@ -8,6 +8,7 @@ import { capHistory, HISTORY_PAGE } from './historyCap'
 import type { Run } from '../api/runs'
 
 interface RunListProps {
+  pinned?: FleetEntry[]
   groups: [string, FleetEntry[]][]
   now: number
   onOpen?: (r: Run) => void
@@ -21,7 +22,7 @@ function runsIn(entries: FleetEntry[]): Run[] {
   return entries.flatMap(entryRuns)
 }
 
-export function RunList({ groups, now, onOpen, selectedId, groupByProject: grouped }: RunListProps) {
+export function RunList({ pinned = [], groups, now, onOpen, selectedId, groupByProject: grouped }: RunListProps) {
   const entry = (e: FleetEntry) => {
     if (e.kind === 'dispatcher') return <DispatcherGroup key={e.key} entry={e} now={now} onOpen={onOpen} selectedId={selectedId} />
     if (e.kind === 'crew') return <CrewGroup key={e.key} entry={e} now={now} onOpen={onOpen} selectedId={selectedId} />
@@ -51,6 +52,11 @@ export function RunList({ groups, now, onOpen, selectedId, groupByProject: group
 
   return (
     <>
+      {pinned.length > 0 && (
+        <section className="fleet-pinned" aria-label="pinned">
+          {pinned.map(entry)}
+        </section>
+      )}
       {groups.map(([host, list]) => (
         <section key={host}>
           <div className="fleet-group">

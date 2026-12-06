@@ -37,6 +37,8 @@ type eventTails struct {
 	tails map[string]*busTail
 	// scoped holds the tails of crews read with `--crew`: bus -> crew id -> tail.
 	scoped map[string]map[string]*busTail
+	// crewOf is the crew id a crew-scoped bus (advanceScoped) is read by.
+	crewOf map[string]string
 }
 
 // busTail is one bus's position and fold.
@@ -48,7 +50,7 @@ type busTail struct {
 }
 
 func newEventTails(run crewview.Runner) *eventTails {
-	return &eventTails{run: run, roots: map[string]string{}, tails: map[string]*busTail{}, scoped: map[string]map[string]*busTail{}}
+	return &eventTails{run: run, roots: map[string]string{}, tails: map[string]*busTail{}, scoped: map[string]map[string]*busTail{}, crewOf: map[string]string{}}
 }
 
 // advance reads the rows bus gained since the last call, from the bus crew
@@ -63,6 +65,16 @@ func (e *eventTails) advance(ctx context.Context, bus, root string, feed *crewfe
 // Its rows join the bus's identity but not the activity feed.
 func (e *eventTails) advanceCrew(ctx context.Context, bus, root, crew string) {
 	e.advanceTail(ctx, bus, root, crew, nil)
+}
+
+// advanceScoped is advance for a bus that is one crew read with `--crew` (a
+// super crew): that read is the bus's only tail, so its rows feed the activity
+// feed as well as the identity, and an older feed page rereads it by crew.
+func (e *eventTails) advanceScoped(ctx context.Context, bus, root, crew string, feed *crewfeed.Store) {
+	e.mu.Lock()
+	e.crewOf[bus] = crew
+	e.mu.Unlock()
+	e.advanceTail(ctx, bus, root, crew, feed)
 }
 
 func (e *eventTails) advanceTail(ctx context.Context, bus, root, crew string, feed *crewfeed.Store) {
@@ -211,12 +223,18 @@ func (e *eventTails) crewsOn(bus string) map[string]bool {
 // rescan reads bus's whole log (bounded) for an older feed page.
 func (e *eventTails) rescan(ctx context.Context, bus string) (crewfeed.Batch, error) {
 	e.mu.Lock()
-	root := e.roots[bus]
+	root, crew := e.roots[bus], e.crewOf[bus]
 	e.mu.Unlock()
 	if root == "" {
 		return crewfeed.Batch{}, crewfeed.ErrNoBus
 	}
-	page, err := crewview.FetchEvents(ctx, e.run, root, "", rescanEventsLimit)
+	var page crewview.EventsPage
+	var err error
+	if crew != "" {
+		page, err = crewview.FetchCrewEvents(ctx, e.run, root, crew, "", rescanEventsLimit)
+	} else {
+		page, err = crewview.FetchEvents(ctx, e.run, root, "", rescanEventsLimit)
+	}
 	if err != nil {
 		return crewfeed.Batch{}, err
 	}

@@ -35,6 +35,7 @@ export function RunCard({ run, now, onOpen, selected, crewLine }: RunCardProps) 
   // from time-stale (updated_at is old); a run can be both, either, or neither.
   const connStale = run.stale === true
 
+  const isSuper = run.role === 'dispatcher' && run.crew?.super === true
   const stuck = isStuck(run, now)
   const done = isDone(run, now)
 
@@ -53,8 +54,12 @@ export function RunCard({ run, now, onOpen, selected, crewLine }: RunCardProps) 
     >
       <div className="run-head">
         <span className="run-dot" style={{ background: `var(--state-${run.state}, var(--text-faint))` }} />
-        <span className="run-project">{projectOf(run)}</span>
-        <span className="run-name">{run.branch || nameLabel(run)}</span>
+        {isSuper ? (
+          <span className="run-project run-super">Super</span>
+        ) : (
+          <span className="run-project">{projectOf(run)}</span>
+        )}
+        <span className="run-name">{run.branch || (isSuper ? 'super agent' : nameLabel(run))}</span>
         <span className={`run-age${stale ? ' stale' : ''}`}>{agoLabel(run.updated_at, now)}</span>
       </div>
 
