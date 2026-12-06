@@ -275,6 +275,43 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 		}
 	})
 
+	t.Run("a failure is recorded once and cleared by a success", func(t *testing.T) {
+		e := newSuperEnv(t)
+		e.runner.err = errors.New("crew too old")
+		s := e.scanner()
+		scanAt(t, s, t0)
+		first := s.supers["%9"]
+		if first.err == "" || !strings.Contains(first.err, "crew too old") {
+			t.Fatalf("err = %q, want the listing failure recorded", first.err)
+		}
+		scanAt(t, s, t0.Add(superRecheck))
+		if n := len(e.runner.listings()); n != 2 {
+			t.Fatalf("crew crews ran %d times, want a relist past the backoff", n)
+		}
+		if again := s.supers["%9"]; again.err != first.err {
+			t.Errorf("err = %q after the same failure, want it unchanged (%q)", again.err, first.err)
+		}
+		e.runner.err = nil
+		scanAt(t, s, t0.Add(2*superRecheck))
+		if sc := s.supers["%9"]; sc.err != "" || sc.crew != superCrewID {
+			t.Errorf("entry = %+v after a success, want the crew and no err", sc)
+		}
+	})
+
+	t.Run("a missing cwd is recorded", func(t *testing.T) {
+		e := newSuperEnv(t)
+		gone := filepath.Join(e.cwd, "gone")
+		e.panes = []tmux.PaneOptions{superPane(gone, superPanePID)}
+		s := e.scanner()
+		scanAt(t, s, t0)
+		if got := s.supers["%9"].err; got != "super pane cwd is missing: "+gone {
+			t.Errorf("err = %q, want the missing cwd named", got)
+		}
+		if n := len(e.runner.listings()); n != 0 {
+			t.Errorf("crew crews ran %d times with no cwd, want 0", n)
+		}
+	})
+
 	t.Run("no super pane runs no listing", func(t *testing.T) {
 		e := newSuperEnv(t)
 		e.panes = []tmux.PaneOptions{dispatcherPane("%1", "super:0")}
@@ -283,6 +320,26 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 			t.Errorf("crew crews ran %d times with no super pane, want 0", n)
 		}
 	})
+}
+
+func TestScanSuperBusClaimsItsPaneBeforeARepoBus(t *testing.T) {
+	e := newSuperEnv(t)
+	repoBus := filepath.Join(t.TempDir(), "crew")
+	e.dirs["/w/repo-wt"] = repoBus
+	e.wins = append(e.wins, tmux.WindowOptions{Session: "r", Window: 1, Branch: "feat/x", GitRoot: "/w/repo-wt"})
+	e.panes = append(e.panes, agentPane("%1", "r:1"))
+	w := viewWorkerFor(otherCrewID, "feat/x", "working", 1)
+	w.Dispatcher = &crewview.Dispatcher{Where: "here", Pane: new("%9"), PID: new(superPID), Alive: new(true)}
+	e.views.views[repoBus] = overviewOf(nil, w)
+
+	got := scanAt(t, e.scanner(), time.UnixMilli(busFixtureNow))
+	d, ok := got["%9"]
+	if !ok || d.Crew == nil {
+		t.Fatalf("no crew layer on the super pane: %v", keysOf(got))
+	}
+	if d.Crew.Name != superCrewID || !d.Crew.Super || d.CrewBus != superBus(superCrewID) {
+		t.Errorf("super pane = crew %+v bus %q, want the super crew %s on %s, not the repo bus's crew", d.Crew, d.CrewBus, superCrewID, superBus(superCrewID))
+	}
 }
 
 func TestBusProjectOfSuperBusIsEmpty(t *testing.T) {

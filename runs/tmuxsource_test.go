@@ -108,8 +108,8 @@ func TestDeltasFromTmuxSuperPane(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%d deltas, want 1 (the role pane stays skipped)", len(got))
 	}
-	if r := got[0].Run; got[0].Key != "%9" || r.Role != RoleDispatcher || r.Crew == nil || !r.Crew.Super {
-		t.Errorf("delta = %+v, want the super pane as a dispatcher with Crew.Super", got[0])
+	if r := got[0].Run; got[0].Key != "%9" || r.Role != RoleDispatcher || r.Crew == nil || r.Crew.Super {
+		t.Errorf("delta = %+v, want the super pane as a dispatcher without Crew.Super (the pin comes from the crew layer)", got[0])
 	}
 
 	got = deltasFromTmux(tmux.WithoutCrew(wins), panes, fakeProject)

@@ -72,7 +72,9 @@ type Run struct {
 	CrewSession string `json:"-"`
 
 	// CrewBus is the crew bus directory (<git-common-dir>/crew) the crew
-	// layer read this run from, on both worker and dispatcher layers.
+	// layer read this run from, on both worker and dispatcher layers. For a
+	// super crew it is instead the synthetic key crew-super:<id>, not a path
+	// (see isSuperBus).
 	// Internal; never on the wire.
 	CrewBus string `json:"-"`
 	// CrewFinished marks a finished worker read from the bus log because crew's
@@ -153,8 +155,8 @@ type CrewRef struct {
 	// treat the run as that crew's registered dispatcher or worker.
 	Inferred bool `json:"inferred,omitempty"`
 
-	// Super marks the super agent's own run: set by the tmux layer from
-	// @crew_role=super, and by the crew layer's super join.
+	// Super marks the super agent's own run: set only by the crew layer's
+	// super join (pid-verified discovery), never from tmux options alone.
 	Super bool `json:"super,omitempty"`
 
 	// LiveWorkers counts the crew's unfinished workers. Only a dispatcher's crew

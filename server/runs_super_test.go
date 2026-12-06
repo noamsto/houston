@@ -20,7 +20,6 @@ func superDeltas() []runs.Delta {
 		{Source: "tmux", Key: superPane, Run: runs.Run{
 			Agent: "claude", Role: runs.RoleDispatcher,
 			Tmux: &runs.TmuxRef{PaneID: superPane},
-			Crew: &runs.CrewRef{Super: true},
 		}},
 		{Source: "crew", Key: superPane, Run: runs.Run{
 			Role: runs.RoleDispatcher, Crew: &runs.CrewRef{Name: superCrew, Super: true}, CrewBus: "crew-super:" + superCrew,
@@ -51,8 +50,8 @@ func TestOwnerMessageToSuperGoesOnlyToItsPane(t *testing.T) {
 	}
 
 	rec = doReply(t, s, replyRequest("POST", "/api/runs/"+id+"/reply", `{"text":"x"}`))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("reply: got %d %q, want 400", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || rec.Body.String() != "run is a dispatcher\n" {
+		t.Fatalf("reply: got %d %q, want 400 run is a dispatcher", rec.Code, rec.Body.String())
 	}
 	if reply.count() != 0 || crewRuns != 0 || len(cli.calls) != 0 {
 		t.Errorf("a crew command ran: reply %d, crew %d, cli %v", reply.count(), crewRuns, cli.calls)

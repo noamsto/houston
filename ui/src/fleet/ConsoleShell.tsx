@@ -242,7 +242,7 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
 
             <CrewViewNotice notices={notices} />
 
-            {visible.length === 0 && (
+            {visible.length === 0 && pinned.length === 0 && (
               <div className="fleet-empty">
                 {connected ? 'No runs match this filter.' : 'Connecting to the run stream…'}
               </div>

@@ -46,6 +46,9 @@ type superCrew struct {
 	panePID, pid int
 	crew, root   string
 	checked      time.Time
+	// err is the last discovery problem, kept so a condition that holds every
+	// recheck is logged once.
+	err string
 }
 
 // discoverSupers maps each listed super pane (@crew_role super, in a window
@@ -71,12 +74,20 @@ func (s *CrewSource) discoverSupers(wins []tmux.WindowOptions, panes []tmux.Pane
 			continue
 		}
 		listed[p.PaneID] = true
-		sc := s.supers[p.PaneID]
+		prev := s.supers[p.PaneID]
+		sc := prev
 		if sc.crew != "" && (sc.panePID != p.PanePID || !s.ownsPane(sc.pid, p.PanePID)) {
 			sc = superCrew{checked: sc.checked}
 		}
-		if sc.crew == "" && (sc.checked.IsZero() || now.Sub(sc.checked) >= superRecheck) && isDir(p.Cwd) {
-			sc = s.listSuper(p, now)
+		if sc.crew == "" && (sc.checked.IsZero() || now.Sub(sc.checked) >= superRecheck) {
+			if isDir(p.Cwd) {
+				sc = s.listSuper(p, now)
+			} else {
+				sc.err = "super pane cwd is missing: " + p.Cwd
+			}
+		}
+		if sc.err != "" && sc.err != prev.err {
+			slog.Warn("crew source: super crew discovery", "pane", p.PaneID, "problem", sc.err)
 		}
 		s.supers[p.PaneID] = sc
 		if sc.crew != "" {
@@ -92,14 +103,15 @@ func (s *CrewSource) discoverSupers(wins []tmux.WindowOptions, panes []tmux.Pane
 }
 
 // listSuper runs `crew crews` in p's cwd for the crew p's process runs. A
-// failed listing or no match is an entry with no crew, so the backoff holds.
+// failed listing (recorded in err) or no match is an entry with no crew, so the
+// backoff holds.
 func (s *CrewSource) listSuper(p tmux.PaneOptions, now time.Time) superCrew {
 	sc := superCrew{panePID: p.PanePID, checked: now}
 	ctx, cancel := context.WithTimeout(context.Background(), superListTimeout)
 	defer cancel()
 	rows, err := crewview.ListCrews(ctx, s.crewRun, p.Cwd, false)
 	if err != nil {
-		slog.Debug("crew source: list super crews", "pane", p.PaneID, "error", err)
+		sc.err = err.Error()
 		return sc
 	}
 	for _, r := range rows {

@@ -48,9 +48,13 @@ describe('terminalTarget', () => {
 describe('activeTab: super agent', () => {
   const superRun = (caps: Run['caps']) => run({ role: 'dispatcher', crew: { name: 's1', super: true }, caps })
 
-  it('opens on Chat when chat is offered, else Terminal', () => {
+  it('opens on Chat whether or not chat is offered yet', () => {
     expect(activeTab(superRun({ terminal: true, chat: true, reply: false, kill: false }), 'dispatcher', undefined)).toBe('chat')
-    expect(activeTab(superRun({ terminal: true, reply: false, kill: false }), 'dispatcher', undefined)).toBe('terminal')
+    expect(activeTab(superRun({ terminal: true, reply: false, kill: false }), 'dispatcher', undefined)).toBe('chat')
+  })
+
+  it('honours an explicit terminal tab', () => {
+    expect(activeTab(superRun({ terminal: true, reply: false, kill: false }), 'dispatcher', 'terminal')).toBe('terminal')
   })
 
   it('honours an explicit crew tab', () => {
