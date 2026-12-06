@@ -381,6 +381,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
               ref={textareaRef}
               value={text}
               disabled={disabled}
+              readOnly={voice.transcribing}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

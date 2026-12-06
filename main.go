@@ -251,6 +251,8 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("invalid -transcribe-key-file: %v", err)
 	}
+	// So dispatch, crew and tmux children never inherit the key.
+	_ = os.Unsetenv("HOUSTON_TRANSCRIBE_KEY")
 
 	// Auto-detect terminal for font size control
 	fontCtrl := terminal.NewFontController()

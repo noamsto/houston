@@ -79,10 +79,10 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
 
   const finishClip = useCallback(async (attempt: number, clip: Blob) => {
     if (clip.size === 0) {
+      setTranscribing(false)
       handlers.current.onError('no speech detected')
       return
     }
-    setTranscribing(true)
     const result = await transcribeClip(clip)
     if (attempt !== attemptRef.current) return
     setTranscribing(false)
@@ -131,6 +131,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
           setListening(false)
         }
         if (attempt !== attemptRef.current) return
+        setTranscribing(true)
         void finishClip(attempt, new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
       }
       const timer = setTimeout(() => recorder.stop(), MAX_RECORDING_MS)
@@ -154,8 +155,12 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
       rec.recorder.stop()
       stopTracks(rec.stream)
     }
-    recognitionRef.current?.stop()
-    recognitionRef.current = null
+    if (recognitionRef.current) {
+      // stop() still delivers a final result, which a cancel must discard.
+      recognitionRef.current.onresult = null
+      recognitionRef.current.stop()
+      recognitionRef.current = null
+    }
     setListening(false)
     setTranscribing(false)
   }, [])
@@ -169,8 +174,10 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
         recordingRef.current = null
         clearTimeout(rec.timer)
         setListening(false)
+        // The recorder's stop event is asynchronous; stay busy until finishClip clears this.
+        setTranscribing(true)
         rec.recorder.stop()
-      } else if (!startingRef.current) {
+      } else if (!startingRef.current && !transcribing) {
         void startRecording()
       }
       return
@@ -190,7 +197,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
     recognitionRef.current = rec
     setListening(true)
     rec.start()
-  }, [recorded, listening, onTranscript, startRecording])
+  }, [recorded, listening, transcribing, onTranscript, startRecording])
 
   return { supported: recorded || !!SpeechRecognitionCtor, listening, transcribing, toggle, cancel }
 }

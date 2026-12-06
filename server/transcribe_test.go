@@ -265,6 +265,59 @@ func TestTranscribeUpstreamErrorBecomes502WithMessage(t *testing.T) {
 	}
 }
 
+func TestTranscribeUpstreamErrorRedactsKey(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		msg := "Incorrect API key provided: " + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": msg}})
+	}))
+	defer up.Close()
+	s := newTranscribeServer(t, up.URL, transcribeKey)
+	rec := serve(s, transcribeRequest("POST", "audio/webm", "abc"))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), transcribeKey) {
+		t.Errorf("body leaks the key: %q", rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "[redacted]") {
+		t.Errorf("body %q lacks the redaction marker", rec.Body)
+	}
+}
+
+func TestTranscribeReplyWithoutTextFieldIs502(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer up.Close()
+	s := newTranscribeServer(t, up.URL, "")
+	rec := serve(s, transcribeRequest("POST", "audio/webm", "abc"))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "returned no text field") {
+		t.Errorf("body %q", rec.Body)
+	}
+}
+
+func TestTranscribeExplicitEmptyTextIs200(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"text":""}`)
+	}))
+	defer up.Close()
+	s := newTranscribeServer(t, up.URL, "")
+	rec := serve(s, transcribeRequest("POST", "audio/webm", "abc"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Text == nil || *out.Text != "" {
+		t.Errorf("body %q (%v)", rec.Body, err)
+	}
+}
+
 func TestTranscribeUpstreamErrorMessageIsCapped(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -460,6 +513,24 @@ func TestLoadTranscribeKey(t *testing.T) {
 	t.Run("empty file errors", func(t *testing.T) {
 		if _, err := LoadTranscribeKey(file(" \n"), "from-env"); err == nil {
 			t.Error("empty file accepted")
+		}
+	})
+	t.Run("whitespace or control characters in the key error", func(t *testing.T) {
+		for name, tc := range map[string]struct{ path, env string }{
+			"file newline": {file("abc\ndef\n"), ""},
+			"file space":   {file("abc def"), ""},
+			"env newline":  {"", "abc\ndef"},
+			"env space":    {"", "abc def"},
+			"env control":  {"", "abc\x00def"},
+		} {
+			got, err := LoadTranscribeKey(tc.path, tc.env)
+			if err == nil {
+				t.Errorf("%s: accepted %q", name, got)
+				continue
+			}
+			if strings.Contains(err.Error(), "abc") || strings.Contains(err.Error(), "def") {
+				t.Errorf("%s: error leaks the key: %v", name, err)
+			}
 		}
 	})
 	t.Run("oversize file errors", func(t *testing.T) {

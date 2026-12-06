@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatTab } from './ChatTab'
+import { transcribeClip } from '../api/transcribe'
 import { QuestionCard } from './QuestionCard'
 import type { Run } from '../api/runs'
 import type { Prompt, QuestionState } from '../api/answer'
@@ -9,8 +10,9 @@ import { installFakeEventSource } from '../testing/fakeEventSource'
 import type { FakeEventSourceHandle } from '../testing/fakeEventSource'
 
 // Keeps the composer's capability probe out of the fetch mock these tests assert on.
+const transcribe = vi.hoisted(() => ({ enabled: false }))
 vi.mock('../api/transcribe', () => ({
-  fetchTranscribeEnabled: () => Promise.resolve(false),
+  fetchTranscribeEnabled: () => Promise.resolve(transcribe.enabled),
   transcribeClip: vi.fn(),
 }))
 
@@ -109,6 +111,7 @@ function mockMatchMedia(matches: boolean) {
 let fake: FakeEventSourceHandle
 
 beforeEach(() => {
+  transcribe.enabled = false
   localStorage.clear()
   fake = installFakeEventSource()
   mockMatchMedia(false)
@@ -1339,6 +1342,48 @@ describe('ChatTab', () => {
         expect(message()).toBeTruthy()
         expect(sendBtn()).toBeTruthy()
         expect(screen.getByText(askBanner.text)).toBeTruthy()
+      })
+
+      it('drops a clip that finishes transcribing after question mode began, and stops the microphone', async () => {
+        transcribe.enabled = true
+        const track = { stop: vi.fn() }
+        vi.stubGlobal('navigator', {
+          ...navigator,
+          mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
+        })
+        vi.stubGlobal('MediaRecorder', class {
+          static isTypeSupported = () => true
+          mimeType = 'audio/webm'
+          ondataavailable: ((e: { data: Blob }) => void) | null = null
+          onstop: (() => void) | null = null
+          start() {}
+          stop() {
+            this.ondataavailable?.({ data: new Blob(['audio']) })
+            this.onstop?.()
+          }
+        })
+        let finish: (r: { ok: true; text: string }) => void = () => {}
+        vi.mocked(transcribeClip).mockReturnValue(new Promise((r) => { finish = r }))
+        localStorage.setItem(draftKey, JSON.stringify({ t: 'half a thought', at: Date.now() }))
+        const stored = localStorage.getItem(draftKey)
+        // The page loads without the question; it arrives live after the clip is already out.
+        const opts = { ...pendingOpts(), page: page('e1', [userChunk('u1', 1, 'hello there')]) }
+        await renderReady(blockedAsk, opts)
+
+        fireEvent.click(await screen.findByTitle('Voice input'))
+        fireEvent.click(await screen.findByTitle('Stop recording'))
+        await screen.findByTitle('Transcribing…')
+        expect((message() as HTMLTextAreaElement).readOnly).toBe(true)
+
+        act(() => {
+          fake.instances[0].emit('updates', [askCall({ status: 'in_progress' })])
+        })
+        await waitFor(() => expect(message()).toBeNull())
+        await act(async () => finish({ ok: true, text: 'dictated words' }))
+
+        expect(transcribeClip).toHaveBeenCalledTimes(1)
+        expect(localStorage.getItem(draftKey)).toBe(stored)
+        expect(track.stop).toHaveBeenCalled()
       })
 
       it('keeps a dialog-kind note as is even in question mode', async () => {

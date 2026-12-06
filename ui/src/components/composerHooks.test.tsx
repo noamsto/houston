@@ -8,6 +8,8 @@ vi.mock('../api/transcribe')
 class FakeRecorder {
   static instances: FakeRecorder[] = []
   static supported = ['audio/webm']
+  static deferStop = false
+  static emptyClip = false
   static isTypeSupported = (type: string) => FakeRecorder.supported.includes(type)
   state: 'inactive' | 'recording' = 'inactive'
   mimeType: string
@@ -24,8 +26,9 @@ class FakeRecorder {
   }
   stop() {
     this.state = 'inactive'
-    this.ondataavailable?.({ data: new Blob(['audio'], { type: this.mimeType }) })
-    this.onstop?.()
+    if (!FakeRecorder.emptyClip) this.ondataavailable?.({ data: new Blob(['audio'], { type: this.mimeType }) })
+    if (FakeRecorder.deferStop) queueMicrotask(() => this.onstop?.())
+    else this.onstop?.()
   }
 }
 
@@ -50,6 +53,8 @@ async function toggle(view: ReturnType<typeof setup>) {
 beforeEach(() => {
   FakeRecorder.instances = []
   FakeRecorder.supported = ['audio/webm']
+  FakeRecorder.deferStop = false
+  FakeRecorder.emptyClip = false
   track.stop.mockClear()
   getUserMedia.mockReset()
   getUserMedia.mockResolvedValue({ getTracks: () => [track] })
@@ -86,6 +91,39 @@ describe('useVoiceInput recorded path', () => {
     expect(view.result.current).toMatchObject({ listening: false, transcribing: false })
     expect(track.stop).toHaveBeenCalled()
     expect(view.onError).not.toHaveBeenCalled()
+  })
+
+  it('ignores a second tap while the recorder is still stopping', async () => {
+    FakeRecorder.deferStop = true
+    const view = setup()
+    await ready(view)
+    await toggle(view)
+
+    // Synchronous acts: the recorder's stop event has not fired yet.
+    act(() => view.result.current.toggle())
+    expect(view.result.current).toMatchObject({ listening: false, transcribing: true })
+    act(() => view.result.current.toggle())
+    await act(async () => {})
+
+    expect(FakeRecorder.instances).toHaveLength(1)
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(view.onTranscript).toHaveBeenCalledWith('hello world'))
+    expect(transcribeClip).toHaveBeenCalledTimes(1)
+    expect(view.result.current.transcribing).toBe(false)
+  })
+
+  it('clears busy when the recorder produced an empty clip', async () => {
+    FakeRecorder.deferStop = true
+    FakeRecorder.emptyClip = true
+    const view = setup()
+    await ready(view)
+
+    await toggle(view)
+    await toggle(view)
+
+    expect(view.onError).toHaveBeenCalledWith('no speech detected')
+    expect(transcribeClip).not.toHaveBeenCalled()
+    expect(view.result.current).toMatchObject({ listening: false, transcribing: false })
   })
 
   it('posts a clip typed by the recorder, falling back to audio/webm', async () => {
@@ -257,6 +295,16 @@ describe('useVoiceInput recorded path', () => {
 })
 
 describe('useVoiceInput without a transcription endpoint', () => {
+  const speech = {
+    instances: [] as {
+      onresult: ((e: unknown) => void) | null
+      stop: ReturnType<typeof vi.fn>
+    }[],
+  }
+  beforeEach(() => {
+    speech.instances = []
+  })
+
   // The Web Speech constructor is captured when composerHooks loads.
   async function load(withSpeech: boolean) {
     vi.resetModules()
@@ -267,6 +315,9 @@ describe('useVoiceInput without a transcription endpoint', () => {
         onend: (() => void) | null = null
         start = vi.fn()
         stop = vi.fn()
+        constructor() {
+          speech.instances.push(this)
+        }
       })
     }
     return import('./composerHooks')
@@ -295,5 +346,23 @@ describe('useVoiceInput without a transcription endpoint', () => {
     expect(result.current.listening).toBe(true)
     expect(getUserMedia).not.toHaveBeenCalled()
     expect(FakeRecorder.instances).toHaveLength(0)
+  })
+
+  it('cancel discards a late Web Speech result', async () => {
+    const { useVoiceInput: hook } = await load(true)
+    const onTranscript = vi.fn()
+    const { result } = renderHook(() => hook(onTranscript, vi.fn()))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+
+    act(() => result.current.toggle())
+    act(() => result.current.cancel())
+
+    expect(result.current.listening).toBe(false)
+    expect(speech.instances[0].stop).toHaveBeenCalled()
+    // SpeechRecognition.stop still delivers a final result, via the handler if one is left.
+    speech.instances[0].onresult?.({ results: [[{ transcript: 'late' }]] })
+    expect(onTranscript).not.toHaveBeenCalled()
   })
 })

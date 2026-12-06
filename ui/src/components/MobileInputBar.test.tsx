@@ -548,6 +548,8 @@ describe('MobileInputBar recorded dictation', () => {
 
     const busy = screen.getByTitle('Transcribing…') as HTMLButtonElement
     expect(busy.disabled).toBe(true)
+    // Text typed now would be overwritten when the transcript lands.
+    expect((screen.getByPlaceholderText('Send a message...') as HTMLTextAreaElement).readOnly).toBe(true)
   })
 })
 

@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -81,7 +82,7 @@ func validateTranscribeURL(raw string) error {
 // key. Errors never carry the value.
 func LoadTranscribeKey(path, env string) (string, error) {
 	if path == "" {
-		return strings.TrimSpace(env), nil
+		return checkTranscribeKey(strings.TrimSpace(env))
 	}
 	f, err := os.Open(path) //nolint:gosec // G304: the operator names the key file
 	if err != nil {
@@ -98,6 +99,15 @@ func LoadTranscribeKey(path, env string) (string, error) {
 	key := strings.TrimSpace(string(b))
 	if key == "" {
 		return "", errors.New("transcribe key file empty")
+	}
+	return checkTranscribeKey(key)
+}
+
+// checkTranscribeKey rejects a key that cannot be a header value, so a stray
+// newline fails at startup instead of on every request.
+func checkTranscribeKey(key string) (string, error) {
+	if strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return "", errors.New("transcribe key contains whitespace or control characters")
 	}
 	return key, nil
 }
@@ -212,18 +222,21 @@ func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg := fmt.Sprintf("transcription endpoint returned HTTP %d", resp.StatusCode)
-		if detail := upstreamMessage(raw); detail != "" {
+		if detail := upstreamMessage(raw, t.key); detail != "" {
 			msg += ": " + detail
 		}
 		return "", http.StatusBadGateway, msg
 	}
 	var out struct {
-		Text string `json:"text"`
+		Text *string `json:"text"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return "", http.StatusBadGateway, "transcription endpoint returned an unreadable response"
 	}
-	return out.Text, http.StatusOK, ""
+	if out.Text == nil {
+		return "", http.StatusBadGateway, "transcription endpoint returned no text field"
+	}
+	return *out.Text, http.StatusOK, ""
 }
 
 func failed(ctx context.Context) (string, int, string) {
@@ -233,8 +246,10 @@ func failed(ctx context.Context) (string, int, string) {
 	return "", http.StatusBadGateway, "transcription endpoint unreachable"
 }
 
-// upstreamMessage extracts OpenAI's {"error":{"message"}} text, capped.
-func upstreamMessage(raw []byte) string {
+// upstreamMessage extracts OpenAI's {"error":{"message"}} text, capped. Some
+// endpoints echo the bearer key back, so it is redacted before the cap can cut
+// it into an unrecognisable prefix.
+func upstreamMessage(raw []byte, key string) string {
 	var e struct {
 		Error struct {
 			Message string `json:"message"`
@@ -243,7 +258,11 @@ func upstreamMessage(raw []byte) string {
 	if json.Unmarshal(raw, &e) != nil {
 		return ""
 	}
-	msg := []rune(strings.Join(strings.Fields(e.Error.Message), " "))
+	detail := strings.Join(strings.Fields(e.Error.Message), " ")
+	if key != "" {
+		detail = strings.ReplaceAll(detail, key, "[redacted]")
+	}
+	msg := []rune(detail)
 	if len(msg) > maxUpstreamMessage {
 		msg = msg[:maxUpstreamMessage]
 	}

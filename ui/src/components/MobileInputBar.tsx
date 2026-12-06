@@ -266,6 +266,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
                 className="composer-field"
                 ref={textareaRef}
                 value={text}
+                readOnly={voice.transcribing}
                 onChange={(e) => {
                   setText(e.target.value)
                   setSendError(null)
