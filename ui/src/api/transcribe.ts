@@ -26,7 +26,6 @@ export function resetTranscribeEnabledForTest(): void {
   enabled = null
 }
 
-/** The transcript lands in the composer; nothing here sends it anywhere else. */
 export async function transcribeClip(clip: Blob): Promise<TranscribeResult> {
   try {
     const res = await fetch('/api/transcribe', {
