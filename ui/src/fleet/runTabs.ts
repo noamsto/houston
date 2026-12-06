@@ -20,6 +20,12 @@ export function offeredTabs(run: Run, mode: Mode | null): DetailTab[] {
 
 /** The tab shown for a route, ignoring whether the terminal has ever been live. */
 export function activeTab(run: Run, mode: Mode | null, tab: DetailTab | undefined): DetailTab {
-  if (offeredTabs(run, mode).includes('crew') && (tab === undefined || tab === 'crew')) return 'crew'
-  return tab === 'terminal' && run.caps.terminal ? 'terminal' : 'chat'
+  const t = tab ?? superDefaultTab(run)
+  if (offeredTabs(run, mode).includes('crew') && (t === undefined || t === 'crew')) return 'crew'
+  return t === 'terminal' && run.caps.terminal ? 'terminal' : 'chat'
+}
+
+/** The super agent always opens on Chat (the status card when chat is not offered) unless the route names a tab. */
+export function superDefaultTab(run: Run): DetailTab | undefined {
+  return run.crew?.super ? 'chat' : undefined
 }

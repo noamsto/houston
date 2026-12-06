@@ -31,7 +31,7 @@ export function DispatcherGroup({ entry, now, onOpen, selectedId }: GroupProps<'
         crewLine={crewLine}
       />
       {entry.needsYou > 0 && <span className="fleet-group-badge">{entry.needsYou} need you</span>}
-      <MemberRows shown={entry.shown} now={now} onOpen={onOpen} selectedId={selectedId} groupProject={projectOf(entry.head)} />
+      <MemberRows shown={entry.shown} now={now} onOpen={onOpen} selectedId={selectedId} groupProject={entry.head.crew?.super ? undefined : projectOf(entry.head)} />
     </div>
   )
 }

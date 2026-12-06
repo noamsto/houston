@@ -98,6 +98,26 @@ func TestDeltasFromTmuxSkipsRolePanes(t *testing.T) {
 	}
 }
 
+func TestDeltasFromTmuxSuperPane(t *testing.T) {
+	wins := []tmux.WindowOptions{{Session: "super", Window: 0, CrewName: "dispatcher"}}
+	panes := []tmux.PaneOptions{
+		{PaneID: "%9", Target: "super:0", ClaudeStatus: "waiting", CrewRole: tmux.CrewRoleSuper},
+		{PaneID: "%10", Target: "super:0", ClaudeStatus: "waiting", CrewRole: "plan-critic"},
+	}
+	got := deltasFromTmux(wins, panes, fakeProject)
+	if len(got) != 1 {
+		t.Fatalf("%d deltas, want 1 (the role pane stays skipped)", len(got))
+	}
+	if r := got[0].Run; got[0].Key != "%9" || r.Role != RoleDispatcher || r.Crew == nil || r.Crew.Super || !r.SuperPane {
+		t.Errorf("delta = %+v, want the super pane as a SuperPane dispatcher without Crew.Super (the pin comes from the crew layer)", got[0])
+	}
+
+	got = deltasFromTmux(tmux.WithoutCrew(wins), panes, fakeProject)
+	if len(got) != 1 || got[0].Key != "%9" || got[0].Run.Crew != nil {
+		t.Errorf("tmux mode: %+v, want the super pane listed plain with no Crew", got)
+	}
+}
+
 func TestDeltasFromTmuxKeepsTheGridLeadPane(t *testing.T) {
 	// The dispatcher stamps @crew_role=lead on the worker's own pane in a role
 	// grid; it is the worker, so it stays a listed run while the critics don't.

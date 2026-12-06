@@ -456,6 +456,25 @@ describe('RunDetail chat tab', () => {
     await waitFor(() => expect(screen.queryByText(/loading chat/i)).toBeNull())
   })
 
+  it('opens a super run on Chat when no tab is routed, even before chat is offered', () => {
+    const r = liveRun({ role: 'dispatcher', crew: { name: 's1', super: true }, caps: { terminal: true, reply: true, kill: true } })
+    render(<RunDetail mode="dispatcher" runs={[r]} hasSnapshot streamConnected now={now} id={r.id} />)
+    expect(document.querySelector('.run-status-card')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Terminal' }).getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('.run-detail-body.terminal')).toBeNull()
+    expect(screen.queryByText(/coming soon/i)).toBeNull()
+  })
+
+  it('opens a super run on Chat when chat is offered, and on Terminal when routed', async () => {
+    stubChatFetch(emptyPage)
+    const r = liveRun({ role: 'dispatcher', crew: { name: 's1', super: true }, caps: { terminal: true, reply: true, kill: true, chat: true } })
+    const { rerender } = render(<RunDetail mode="dispatcher" runs={[r]} hasSnapshot streamConnected now={now} id={r.id} />)
+    expect(screen.getByRole('button', { name: 'Chat' }).getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(screen.queryByText(/loading chat/i)).toBeNull())
+    rerender(<RunDetail mode="dispatcher" runs={[r]} hasSnapshot streamConnected now={now} id={r.id} tab="terminal" />)
+    expect(screen.getByRole('button', { name: 'Terminal' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('the tabs row holds exactly Chat and Terminal', async () => {
     stubChatFetch(emptyPage)
     const r = chatRun()

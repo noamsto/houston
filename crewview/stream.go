@@ -90,12 +90,24 @@ type Stream struct {
 }
 
 func NewStream(crewPath, root string) *Stream {
+	return newStream(root, func(context.Context, string) *exec.Cmd {
+		return exec.Command(crewPath, "dash", "--json", "--view", "overview", "--watch") //nolint:gosec // crewPath is resolved by houston at startup, not taken from a request
+	})
+}
+
+// NewCrewStream is NewStream scoped to one crew of root's state dir. The caller
+// validates crew as a crew id before use.
+func NewCrewStream(crewPath, root, crew string) *Stream {
+	return newStream(root, func(context.Context, string) *exec.Cmd {
+		return exec.Command(crewPath, "dash", "--json", "--view", "overview", "--watch", "--crew", crew) //nolint:gosec // crewPath is resolved by houston at startup; crew is validated by the caller
+	})
+}
+
+func newStream(root string, command func(context.Context, string) *exec.Cmd) *Stream {
 	return &Stream{
-		root: root,
-		env:  os.Environ(),
-		command: func(context.Context, string) *exec.Cmd {
-			return exec.Command(crewPath, "dash", "--json", "--view", "overview", "--watch") //nolint:gosec // crewPath is resolved by houston at startup, not taken from a request
-		},
+		root:       root,
+		env:        os.Environ(),
+		command:    command,
 		backoffMin: time.Second,
 		backoffMax: 30 * time.Second,
 		fresh:      60 * time.Second,
@@ -534,6 +546,8 @@ func firstLine(r io.Reader) (string, bool) {
 type Manager struct {
 	ctx       context.Context
 	newStream func(root string) *Stream
+	// newCrewStream builds a stream scoped to one crew of root.
+	newCrewStream func(root, crew string) *Stream
 
 	mu      sync.Mutex
 	streams map[string]*Stream
@@ -546,7 +560,10 @@ func NewManager(ctx context.Context, crewPath string) *Manager {
 	return &Manager{
 		ctx:       ctx,
 		newStream: func(root string) *Stream { return NewStream(crewPath, root) },
-		streams:   map[string]*Stream{},
+		newCrewStream: func(root, crew string) *Stream {
+			return NewCrewStream(crewPath, root, crew)
+		},
+		streams: map[string]*Stream{},
 	}
 }
 
@@ -554,6 +571,15 @@ func NewManager(ctx context.Context, crewPath string) *Manager {
 // running stream keeps its root while that directory exists; once it is gone
 // (a reaped worker's worktree) the stream is replaced by one in root.
 func (m *Manager) Ensure(bus, root string) {
+	m.ensure(bus, root, func() *Stream { return m.newStream(root) })
+}
+
+// EnsureCrew is Ensure for a stream scoped to one crew of root.
+func (m *Manager) EnsureCrew(bus, root, crew string) {
+	m.ensure(bus, root, func() *Stream { return m.newCrewStream(root, crew) })
+}
+
+func (m *Manager) ensure(bus, root string, build func() *Stream) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pruneLocked()
@@ -563,7 +589,7 @@ func (m *Manager) Ensure(bus, root string) {
 		}
 		m.retireLocked(old)
 	}
-	s := m.newStream(root)
+	s := build()
 	s.Start(m.ctx)
 	m.streams[bus] = s
 }

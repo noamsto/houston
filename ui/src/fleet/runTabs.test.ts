@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from '../api/runs'
-import { offeredTabs, terminalTarget } from './runTabs'
+import { activeTab, offeredTabs, terminalTarget } from './runTabs'
 
 function run(p: Partial<Run> = {}): Run {
   return {
@@ -42,5 +42,28 @@ describe('terminalTarget', () => {
     expect(terminalTarget(run({ tmux: { session: 's', window: 0, pane_id: '%1' } }))).toBe(true)
     expect(terminalTarget(run({ host: 'b' }))).toBe(true)
     expect(terminalTarget(run())).toBe(false)
+  })
+})
+
+describe('activeTab: super agent', () => {
+  const superRun = (caps: Run['caps']) => run({ role: 'dispatcher', crew: { name: 's1', super: true }, caps })
+
+  it('opens on Chat whether or not chat is offered yet', () => {
+    expect(activeTab(superRun({ terminal: true, chat: true, reply: false, kill: false }), 'dispatcher', undefined)).toBe('chat')
+    expect(activeTab(superRun({ terminal: true, reply: false, kill: false }), 'dispatcher', undefined)).toBe('chat')
+  })
+
+  it('honours an explicit terminal tab', () => {
+    expect(activeTab(superRun({ terminal: true, reply: false, kill: false }), 'dispatcher', 'terminal')).toBe('terminal')
+  })
+
+  it('honours an explicit crew tab', () => {
+    const r = superRun({ terminal: true, chat: true, reply: false, kill: false })
+    expect(activeTab(r, 'dispatcher', 'crew')).toBe('crew')
+  })
+
+  it('leaves an ordinary dispatcher on Crew', () => {
+    const r = run({ role: 'dispatcher', crew: { name: '1700-1' }, caps: { terminal: true, chat: true, reply: false, kill: false } })
+    expect(activeTab(r, 'dispatcher', undefined)).toBe('crew')
   })
 })

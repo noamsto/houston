@@ -962,13 +962,17 @@ func viewsOn(bus string, ov crewview.Overview) *fakeViews {
 
 // fakeViews is a crewViews over fixed views that records what scan asks of it.
 type fakeViews struct {
-	views    map[string]crewview.Overview // a bus absent here has no view
-	status   map[string]crewview.Status   // zero reads ok when the bus has a view
-	ensured  [][2]string                  // (bus, root) per Ensure call
-	retained []map[string]bool
+	views       map[string]crewview.Overview // a bus absent here has no view
+	status      map[string]crewview.Status   // zero reads ok when the bus has a view
+	ensured     [][2]string                  // (bus, root) per Ensure call
+	ensuredCrew [][3]string                  // (bus, root, crew) per EnsureCrew call
+	retained    []map[string]bool
 }
 
-func (f *fakeViews) Ensure(bus, root string)      { f.ensured = append(f.ensured, [2]string{bus, root}) }
+func (f *fakeViews) Ensure(bus, root string) { f.ensured = append(f.ensured, [2]string{bus, root}) }
+func (f *fakeViews) EnsureCrew(bus, root, crew string) {
+	f.ensuredCrew = append(f.ensuredCrew, [3]string{bus, root, crew})
+}
 func (f *fakeViews) Retain(buses map[string]bool) { f.retained = append(f.retained, buses) }
 
 func (f *fakeViews) Latest(bus string) (crewview.Overview, crewview.Status, bool) {

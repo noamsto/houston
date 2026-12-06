@@ -704,3 +704,34 @@ func TestHasRemote(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerEnsureCrewScopesTheStream(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	m := NewManager(ctx, "crew")
+	var made []*Stream
+	var calls [][2]string
+	m.newCrewStream = func(root, crew string) *Stream {
+		calls = append(calls, [2]string{root, crew})
+		s := testStream(t, helper{mode: "golden"})
+		s.root = root
+		made = append(made, s)
+		return s
+	}
+	t.Cleanup(func() {
+		cancel()
+		for _, s := range made {
+			<-s.done
+		}
+	})
+
+	m.EnsureCrew("crew-super:c1", "/r", "c1")
+	m.EnsureCrew("crew-super:c1", "/r", "c1")
+	if len(made) != 1 || len(calls) != 1 || calls[0] != [2]string{"/r", "c1"} {
+		t.Fatalf("made %d streams with %v, want one for (/r, c1)", len(made), calls)
+	}
+
+	cmd := NewCrewStream("crew", "/r", "c1").command(ctx, "/r")
+	if want := []string{"crew", "dash", "--json", "--view", "overview", "--watch", "--crew", "c1"}; !slices.Equal(cmd.Args, want) {
+		t.Errorf("argv = %q, want %q", cmd.Args, want)
+	}
+}

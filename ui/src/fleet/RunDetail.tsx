@@ -14,7 +14,7 @@ import { CrewTab } from './CrewTab'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
 import { tabHash, type DetailTab } from './routes'
 import { back, switchRunTab } from './nav'
-import { DETAIL_TAB_LABEL, offeredTabs, terminalTarget } from './runTabs'
+import { DETAIL_TAB_LABEL, offeredTabs, superDefaultTab, terminalTarget } from './runTabs'
 import { isPendingRun, relaunchAdvice, restartFailure } from './pendingRuns'
 import './fleet.css'
 
@@ -118,8 +118,9 @@ export function RunDetail({ runs, hasSnapshot, streamConnected, now, id, tab, mo
 
 function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tabsInBar }: { run: Run; runs: Run[]; tab?: DetailTab; mode: Mode | null; streamConnected: boolean; now: number; onBack: () => void; tabsInBar: boolean }) {
   const capable = run.caps.terminal && terminalTarget(run)
-  const lifecycle = useTerminalLifecycle(run.id, capable, tab === 'terminal', streamConnected)
   const chatOffered = Boolean(run.caps.chat)
+  const routeTab = tab ?? superDefaultTab(run)
+  const lifecycle = useTerminalLifecycle(run.id, capable, routeTab === 'terminal', streamConnected)
   const crewOffered = offeredTabs(run, mode).includes('crew')
 
   // A deep link to `.../terminal` for a run that has never actually gone live
@@ -132,9 +133,9 @@ function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tab
   // A dispatcher's own run opens on its Crew tab unless the route names Chat or
   // Terminal; a crew route on any other run degrades like an unknown tab.
   const effectiveTab: DetailTab =
-    crewOffered && (tab === undefined || tab === 'crew')
+    crewOffered && (routeTab === undefined || routeTab === 'crew')
       ? 'crew'
-      : tab === 'terminal' && (run.caps.terminal || lifecycle.everLive)
+      : routeTab === 'terminal' && (run.caps.terminal || lifecycle.everLive)
         ? 'terminal'
         : 'chat'
   // useRunChat keeps its last updates once disabled, so gate the result too.

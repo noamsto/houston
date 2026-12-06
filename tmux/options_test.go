@@ -180,6 +180,7 @@ func TestIsRolePane(t *testing.T) {
 	}{
 		{"", false},
 		{CrewRoleLead, false},
+		{CrewRoleSuper, false},
 		{"spec-critic", true},
 		{"plan-critic", true},
 		{"reviewer", true},
@@ -188,5 +189,19 @@ func TestIsRolePane(t *testing.T) {
 		if got := (PaneOptions{CrewRole: tc.role}).IsRolePane(); got != tc.want {
 			t.Errorf("IsRolePane(%q) = %v, want %v", tc.role, got, tc.want)
 		}
+	}
+}
+
+func TestIsSuper(t *testing.T) {
+	for role, want := range map[string]bool{"": false, CrewRoleLead: false, "plan-critic": false, CrewRoleSuper: true} {
+		if got := (PaneOptions{CrewRole: role}).IsSuper(); got != want {
+			t.Errorf("IsSuper(%q) = %v, want %v", role, got, want)
+		}
+	}
+}
+
+func TestPaneOptionsFromRowCwd(t *testing.T) {
+	if got := paneOptionsFromRow(rtmux.PaneRow{ID: "%1", Cwd: "/x"}).Cwd; got != "/x" {
+		t.Errorf("Cwd = %q, want /x", got)
 	}
 }

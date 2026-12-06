@@ -1,0 +1,44 @@
+direction: down
+title: "Change: super agent pinned as Fleet's front door" {near: top-center; shape: text; style.font-size: 20}
+
+classes: {
+  new: {style: {stroke: "#2a7"; stroke-width: 3}}
+}
+
+tmux: "tmux listing" {
+  direction: down
+  super: "super pane %420\n@crew_role=super, cwd = repos folder"
+  workers: "worker panes in repos"
+}
+
+opts: "tmux/options.go\nIsSuper(); IsRolePane excludes super\nPaneOptions.Cwd" {class: new}
+
+src: "runs" {
+  direction: down
+  tmuxsrc: "tmuxsource: role dispatcher\n+ super_pane (refuse-only hint)" {class: new}
+  disc: "crewsuper.go discoverSupers\ncrew crews in pane cwd\n+ pid owns pane (cached)\n→ only source of crew.super" {class: new}
+  bus: "crew-scoped bus crew-super:<id>\noverview --watch --crew\nevents --crew → identity + feed" {class: new}
+  scan: "crewsource scan\nworkers join on their repo bus (#409)"
+}
+
+server: "server" {
+  direction: down
+  input: "/input /answer WS → runPane → SendKeys\n(owner → super pane only)"
+  refuse: "/reply refuses dispatchers\nrestart/close refuse super / super_pane\nnudge guard" {class: new}
+}
+
+ui: "UI" {
+  direction: down
+  pin: "fleetEntries splitPinned\nSuper pinned above host sections" {class: new}
+  rows: "workers from every repo\nwith repo chip" {class: new}
+  detail: "Chat default · Terminal · Crew tab feed" {class: new}
+}
+
+tmux.super -> opts -> src.tmuxsrc
+tmux.super -> src.disc -> src.bus -> src.scan
+tmux.workers -> src.scan
+src.scan -> ui.pin
+ui.pin -> ui.rows
+ui.pin -> ui.detail
+ui.detail -> server.input: "owner text"
+server.refuse -> ui.detail: "no bus path" {style.stroke-dash: 3}

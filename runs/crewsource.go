@@ -59,6 +59,14 @@ type CrewSource struct {
 	// not care, tmux mode).
 	events *eventTails
 
+	// crewRun runs the crew binary for super crew discovery (discoverSupers);
+	// nil discovers none (tests that do not care, tmux mode).
+	crewRun crewview.Runner
+
+	// supers is discovery's cache, super pane id -> its crew. Same
+	// single-goroutine rule as crewDirs.
+	supers map[string]superCrew
+
 	// views supplies crew's view per bus; nil means no worker runs, only
 	// dispatcher joins (tests that do not care).
 	views crewViews
@@ -91,6 +99,7 @@ type CrewSource struct {
 // runner, and feeds the activity feed from it.
 func (s *CrewSource) WithCrew(run crewview.Runner) *CrewSource {
 	s.events = newEventTails(run)
+	s.crewRun = run
 	if s.feed != nil {
 		s.feed.SetRescan(s.events.rescan)
 	}
@@ -100,6 +109,7 @@ func (s *CrewSource) WithCrew(run crewview.Runner) *CrewSource {
 // crewViews is crew's view per bus (crewview.Manager).
 type crewViews interface {
 	Ensure(bus, root string)
+	EnsureCrew(bus, root, crew string)
 	Retain(buses map[string]bool)
 	Latest(bus string) (crewview.Overview, crewview.Status, bool)
 }
@@ -348,18 +358,50 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 			advance[bus] = cmp.Or(busRoot[bus], repo)
 		}
 	}
+	// A super pane's crew is read as its own crew-scoped bus, rooted in the
+	// folder it was discovered in. Its pane already passed discovery's pid
+	// check, so it is the bus's only join: one whose view lists no worker yet
+	// still joins, and a dispatcher record in the view naming another pane
+	// never does.
+	superCrews := map[string]string{} // super bus -> crew id
+	supers := s.discoverSupers(wins, panes, hookPanes, now)
+	for _, paneID := range slices.Sorted(maps.Keys(supers)) {
+		sc := supers[paneID]
+		bus := superBus(sc.crew)
+		busRoot[bus] = sc.root
+		var bv busView
+		if s.views != nil {
+			bv.ov, bv.st, bv.ok = s.views.Latest(bus)
+			if bv.ok {
+				bv.ov, rosters[bus], _, bv.spliced = spliceHeld(bv.ov, heldCrewsOf(bv.ov.Errors), s.rosters[bus])
+			} else {
+				rosters[bus] = s.rosters[bus]
+			}
+		}
+		busViews[bus] = bv
+		joins[bus] = map[string]string{sc.crew: paneID}
+		advance[bus] = sc.root
+		superCrews[bus] = sc.crew
+	}
 	// Each bus's events are read concurrently and bounded by one tick timeout,
 	// so a hung crew stalls neither the other buses nor the joins for long.
 	if s.events != nil && len(advance) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), eventsTickTimeout)
 		var wg sync.WaitGroup
 		for bus, root := range advance {
+			if crew := superCrews[bus]; crew != "" {
+				wg.Go(func() { s.events.advanceScoped(ctx, bus, root, crew, s.feed) })
+				continue
+			}
 			wg.Go(func() { s.events.advance(ctx, bus, root, s.feed) })
 		}
 		wg.Wait()
 		// A crew kept in its own state dir is absent from crew's unscoped events
 		// view, so each crew its overview lists without rows is read by id.
 		for bus, bv := range busViews {
+			if superCrews[bus] != "" {
+				continue
+			}
 			for _, crewID := range slices.Sorted(maps.Keys(viewCrews(bv.ov))) {
 				if !s.events.crewHasRows(bus, crewID) {
 					wg.Go(func() { s.events.advanceCrew(ctx, bus, advance[bus], crewID) })
@@ -372,7 +414,12 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	buses := slices.Sorted(maps.Keys(joins))
 	if s.views != nil {
 		for _, bus := range buses {
-			if root := busRoot[bus]; root != "" {
+			root := busRoot[bus]
+			switch {
+			case root == "":
+			case superCrews[bus] != "":
+				s.views.EnsureCrew(bus, root, superCrews[bus])
+			default:
 				s.views.Ensure(bus, root)
 			}
 		}
@@ -484,14 +531,14 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		vr := crewRunsFromView(ov, ids)
 		crewItems[bus] = vr.crewItems
 
-		project := ProjectFromCommonDir(filepath.Dir(bus))
+		project := busProject(bus)
 		for branch, b := range vr.local {
 			joinBus := workerBus(bus, b.Crew.Name, ids[branch])
 			routed := routeCrewQuestion(b, dispatcherLive(joinedOn, b.Crew.Name), now)
 			if home := homes[b.Crew.Name]; home != "" {
 				routed.Crew.Home = home
 			}
-			routed.Project = ProjectFromCommonDir(filepath.Dir(joinBus))
+			routed.Project = busProject(joinBus)
 			routed.Role = RoleWorker
 			routed.CrewBus = bus
 			routed.Worktree = worktreeFor(joinBus, branch, wins, s.crewDir)
@@ -560,15 +607,25 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	}
 
 	// Sorted so that two buses naming one pane resolve the same way every tick.
-	registered := map[string]bool{}
+	// Super buses go first: a super pane belongs to its super crew, never to a
+	// repo bus that also reported it.
+	var superBuses, repoBuses []string
 	for _, bus := range buses {
+		if superCrews[bus] != "" {
+			superBuses = append(superBuses, bus)
+		} else {
+			repoBuses = append(repoBuses, bus)
+		}
+	}
+	registered := map[string]bool{}
+	for _, bus := range slices.Concat(superBuses, repoBuses) {
 		for crewID, paneID := range joins[bus] {
 			registered[paneID] = true
 			if held, taken := out[paneID]; taken {
 				slog.Debug("crew source: dispatcher pane already keyed", "bus", bus, "crew", crewID, "pane", paneID, "branch", held.Branch)
 				continue
 			}
-			out[paneID] = Run{Role: RoleDispatcher, Crew: &CrewRef{Name: crewID, LiveWorkers: liveWorkers[crewID], Attention: crewItems[bus][crewID], ViewNotice: viewNotice(notices[bus], viewErrs[bus], crewID)}, CrewBus: bus}
+			out[paneID] = Run{Role: RoleDispatcher, Crew: &CrewRef{Name: crewID, Super: superCrews[bus] == crewID, LiveWorkers: liveWorkers[crewID], Attention: crewItems[bus][crewID], ViewNotice: viewNotice(notices[bus], viewErrs[bus], crewID)}, CrewBus: bus}
 		}
 	}
 	maps.Copy(out, s.inferredRuns(fallbackInput{
@@ -651,6 +708,9 @@ func (s *CrewSource) busIdentity(bus string) map[string]crewIdentity {
 func (s *CrewSource) crewHomes(buses []string, joins map[string]map[string]string) map[string]string {
 	holders := map[string][]string{} // crew id -> buses holding the crew
 	for _, bus := range buses {
+		if isSuperBus(bus) {
+			continue
+		}
 		held := map[string]bool{}
 		if s.events != nil {
 			held = s.events.crewsOn(bus)

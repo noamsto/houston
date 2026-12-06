@@ -159,7 +159,7 @@ func attributeSessions(snap []hub.SessionView, paneSessions map[string]string, i
 		out[sessionKeyFor(v.SessionID)] = Run{
 			Role:    RoleWorker,
 			Branch:  branch,
-			Project: ProjectFromCommonDir(filepath.Dir(bus)),
+			Project: busProject(bus),
 			CrewBus: bus,
 			Crew:    crew,
 		}

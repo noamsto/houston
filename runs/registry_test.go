@@ -874,6 +874,52 @@ func TestSignatureCoversInferred(t *testing.T) {
 	}
 }
 
+func TestSignatureCoversSuper(t *testing.T) {
+	a := Run{Agent: "claude", Crew: &CrewRef{Name: "c"}}
+	b := Run{Agent: "claude", Crew: &CrewRef{Name: "c", Super: true}}
+	if runSignature(a) == runSignature(b) {
+		t.Error("signature ignores Crew.Super")
+	}
+}
+
+func TestRegistryMergesCrewSuper(t *testing.T) {
+	tmuxD := Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude", Role: RoleDispatcher, Crew: &CrewRef{Codename: "dispatcher", Super: true}}}
+	crewD := Delta{Source: "crew", Key: "%1", Run: Run{Role: RoleDispatcher, Crew: &CrewRef{Name: "c1"}}}
+	for name, order := range map[string][]Delta{"tmux first": {tmuxD, crewD}, "crew first": {crewD, tmuxD}} {
+		r := NewRegistry(DefaultOrder)
+		for _, d := range order {
+			r.Apply(d)
+		}
+		got := firstRun(t, r).Crew
+		if got == nil || !got.Super || got.Name != "c1" {
+			t.Errorf("%s: Crew = %+v, want Super and Name c1", name, got)
+		}
+	}
+}
+
+func TestSignatureCoversSuperPane(t *testing.T) {
+	a := Run{Agent: "claude"}
+	b := Run{Agent: "claude", SuperPane: true}
+	if runSignature(a) == runSignature(b) {
+		t.Error("signature ignores SuperPane")
+	}
+}
+
+func TestRegistryMergesSuperPane(t *testing.T) {
+	tmuxD := Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude", Role: RoleDispatcher, SuperPane: true, Crew: &CrewRef{Codename: "dispatcher"}}}
+	crewD := Delta{Source: "crew", Key: "%1", Run: Run{Role: RoleDispatcher, Crew: &CrewRef{Name: "c1"}}}
+	for name, order := range map[string][]Delta{"tmux first": {tmuxD, crewD}, "crew first": {crewD, tmuxD}} {
+		r := NewRegistry(DefaultOrder)
+		for _, d := range order {
+			r.Apply(d)
+		}
+		got := firstRun(t, r)
+		if !got.SuperPane || got.Crew == nil || got.Crew.Super {
+			t.Errorf("%s: SuperPane %v Crew %+v, want SuperPane with a non-super crew", name, got.SuperPane, got.Crew)
+		}
+	}
+}
+
 func TestPRURLForADifferentNumberIsNotMergedIntoTmuxsPR(t *testing.T) {
 	r := NewRegistry(DefaultOrder)
 	r.Apply(Delta{Source: "tmux", Key: "%1", Run: Run{Agent: "claude", PR: &PRRef{Number: "9", State: "OPEN"}}})

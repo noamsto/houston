@@ -247,3 +247,33 @@ func TestActionArgv0Accepted(t *testing.T) {
 		t.Errorf("Args = %q, want %q", got, want)
 	}
 }
+
+func TestShapeNeverAddressesTheDispatcher(t *testing.T) {
+	it := withArgv(withWorker(golden(t, "stall:c1:feat/e"), "dispatcher:c1"), "crew", "nudge", "--crew", "c1", "--", "dispatcher:c1")
+	if err := Check(it); !errors.Is(err, ErrNotExecutable) {
+		t.Errorf("Check(nudge dispatcher:c1) = %v, want ErrNotExecutable", err)
+	}
+
+	pr := 7
+	base := golden(t, "stall:c1:feat/e")
+	base.Worker = "otter"
+	base.Branch = "feat/e"
+	for _, verb := range []string{"peek", "nudge", "reply", "merge"} {
+		it := base
+		it.Action = &Action{Verb: verb, PR: &pr}
+		argv := append([]string{"crew"}, shape(it)...)
+		it.Action.Argv = argv
+		args, err := Args(it, "hi")
+		if err != nil {
+			t.Fatalf("%s: Args = %v", verb, err)
+		}
+		if !slices.Contains(args, "--crew") {
+			t.Errorf("%s: args %q lack --crew", verb, args)
+		}
+		for _, a := range args {
+			if strings.HasPrefix(a, "dispatcher:") {
+				t.Errorf("%s: args %q address the dispatcher", verb, args)
+			}
+		}
+	}
+}
