@@ -1,0 +1,35 @@
+direction: down
+title: "Today: the super agent is invisible in houston" {near: top-center; shape: text; style.font-size: 20}
+
+tmux: "tmux listing" {
+  direction: down
+  super: "super pane %420\n@crew_role=super\n@crew_name=dispatcher\nno @git_root"
+  workers: "worker panes\n(@git_root = houston, dispatcher, …)"
+}
+
+rolepane: "tmux.PaneOptions.IsRolePane()\nsuper ≠ lead → role-grid pane" {style.stroke: "#d33"}
+
+src: "runs layers" {
+  direction: down
+  tmuxsrc: "tmuxsource.go:103\nskips role panes"
+  hooks: "hooksource.go paneSetFrom\ndrops its sessions"
+  crewsrc: "crewsource.go scan\nbuses = windows' @git_root"
+}
+
+store: "crew state dir\ncrews/<id>/ (home_repo: null)\nevents.jsonl" {shape: cylinder}
+repoview: "crew dash --view overview\nin each repo bus\n→ lists no super crew rows" {style.stroke: "#d33"}
+
+fleet: "Fleet (fleetEntries.ts)" {
+  direction: down
+  none: "no Super card / Chat / Terminal" {style.stroke: "#d33"}
+  loose: "workers ungrouped, no feed" {style.stroke: "#d33"}
+}
+
+tmux.super -> rolepane
+rolepane -> src.tmuxsrc: dropped
+rolepane -> src.hooks: dropped
+tmux.workers -> src.crewsrc
+src.crewsrc -> repoview
+store -> repoview: "not read\n(no home repo)" {style.stroke-dash: 3}
+src.tmuxsrc -> fleet.none
+repoview -> fleet.loose
