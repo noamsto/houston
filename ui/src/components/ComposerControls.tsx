@@ -36,3 +36,11 @@ export function SendButton({ onClick, disabled }: { onClick: () => void; disable
     </button>
   )
 }
+
+export function DropOverlay() {
+  return (
+    <div className="composer-drop" role="status" aria-live="polite">
+      Drop to attach
+    </div>
+  )
+}

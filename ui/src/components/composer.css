@@ -31,3 +31,10 @@
   display: flex; gap: 8px; padding: 8px; overflow-x: auto; border-top: 1px solid var(--composer-line, var(--border));
   background: var(--bg-sunken, var(--bg-header));
 }
+.composer { position: relative; }
+.composer-drop {
+  position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--accent, var(--accent-working)); border-radius: 10px; pointer-events: none;
+  background: color-mix(in srgb, var(--composer-bg) 88%, transparent);
+  color: var(--text, var(--text-primary)); font-size: 15px; font-weight: 600;
+}

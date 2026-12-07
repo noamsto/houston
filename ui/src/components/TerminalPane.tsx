@@ -684,6 +684,7 @@ export function TerminalPane({ address, isFocused, onFocus, onClose, hideHeader 
 
   return (
     <div
+      data-drop-zone=""
       style={{
         display: 'flex',
         flexDirection: 'column',
