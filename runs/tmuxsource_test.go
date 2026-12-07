@@ -369,7 +369,7 @@ func TestDeltasFromTmuxProjectAndRole(t *testing.T) {
 func TestDeltasFromTmuxSuperPaneInAnyWindow(t *testing.T) {
 	for name, crewName := range map[string]string{"no crew name": "", "worker codename": "bronze"} {
 		t.Run(name, func(t *testing.T) {
-			wins := []tmux.WindowOptions{{Session: "s", Window: 1, CrewName: crewName}}
+			wins := []tmux.WindowOptions{{Session: "s", Window: 1, CrewName: crewName, CrewColor: "colour99", Branch: "feat/x", GitRoot: "/wt/x", PRNumber: "7"}}
 			panes := []tmux.PaneOptions{{PaneID: "%9", Target: "s:1", ClaudeStatus: "idle", CrewRole: tmux.CrewRoleSuper}}
 			got := deltasFromTmux(wins, panes, fakeProject)
 			if len(got) != 1 {
@@ -377,6 +377,9 @@ func TestDeltasFromTmuxSuperPaneInAnyWindow(t *testing.T) {
 			}
 			if r := got[0].Run; r.Role != RoleDispatcher || !r.SuperPane {
 				t.Errorf("run = role %q SuperPane %v, want a SuperPane dispatcher", r.Role, r.SuperPane)
+			}
+			if r := got[0].Run; r.Branch != "" || r.PR != nil || r.Worktree != "" || r.Crew == nil || r.Crew.Color != "" {
+				t.Errorf("run = %+v, want none of the window's branch, PR, worktree or colour", r)
 			}
 		})
 	}

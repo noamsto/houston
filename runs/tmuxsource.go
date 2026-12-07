@@ -22,7 +22,8 @@ type lister interface {
 // TmuxSource reads the enrichment lazytmux already computes and parks in tmux
 // user-options: branch, worktree, linked issue, PR state and crew membership.
 // Houston never recomputes any of it. In tmux mode the crew membership is
-// dropped: the windows' @crew_name/@crew_color are ignored.
+// dropped: the windows' @crew_name/@crew_color and the panes'
+// @crew_role=super are ignored.
 type TmuxSource struct {
 	client   lister
 	every    time.Duration
@@ -108,6 +109,11 @@ func deltasFromTmux(wins []tmux.WindowOptions, panes []tmux.PaneOptions, project
 		if !ok {
 			continue
 		}
+		// A super pane in a worker's (or unnamed) window must not inherit that
+		// window's branch, repo, issue or PR: they describe someone else.
+		if p.IsSuper() && w.CrewName != dispatcherCrewName {
+			w = tmux.WindowOptions{Session: w.Session, Window: w.Window}
+		}
 
 		r := Run{
 			State:     FromClaudeStatus(p.ClaudeStatus),
@@ -138,10 +144,7 @@ func deltasFromTmux(wins []tmux.WindowOptions, panes []tmux.PaneOptions, project
 			}
 		}
 		if isDispatcherPane(p, w) {
-			r.Crew = &CrewRef{Codename: dispatcherCrewName}
-			if w.CrewName == dispatcherCrewName {
-				r.Crew.Color = tmuxColorToHex(w.CrewColor)
-			}
+			r.Crew = &CrewRef{Codename: dispatcherCrewName, Color: tmuxColorToHex(w.CrewColor)}
 			r.Role = RoleDispatcher
 			r.SuperPane = p.IsSuper()
 		} else if w.CrewName != "" {
