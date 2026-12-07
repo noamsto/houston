@@ -8,6 +8,7 @@ export type ChatStatus = 'loading' | 'ready' | 'unavailable' | 'error'
 
 export interface UseRunChatResult {
   status: ChatStatus
+  epoch: string | null
   updates: ChatUpdate[]
   liveIds: Set<string>
   more: boolean
@@ -31,6 +32,7 @@ function lastSeqOf(updates: ChatUpdate[]): number {
  */
 export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
   const [status, setStatus] = useState<ChatStatus>('loading')
+  const [epoch, setEpoch] = useState<string | null>(null)
   const [updates, setUpdates] = useState<ChatUpdate[]>([])
   const [liveIds, setLiveIds] = useState<Set<string>>(new Set())
   const [more, setMore] = useState(false)
@@ -62,6 +64,7 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
     setLiveIds(new Set())
     setMore(false)
     epochRef.current = null
+    setEpoch(null)
 
     function newGeneration() {
       generationRef.current++
@@ -146,6 +149,7 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
         const page = await fetchChatPage(runId, { limit: 50, signal: controller.signal })
         if (cancelled) return
         epochRef.current = page.epoch
+        setEpoch(page.epoch)
         setUpdates(page.updates)
         setLiveIds(new Set())
         setMore(page.more)
@@ -189,6 +193,7 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
       if (generation !== generationRef.current) return
       if (page.epoch !== epochRef.current) {
         epochRef.current = page.epoch
+        setEpoch(page.epoch)
         setUpdates(page.updates)
         setLiveIds(new Set())
         setMore(page.more)
@@ -205,5 +210,5 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
     }
   }, [runId, enabled, more])
 
-  return { status, updates, liveIds, more, loadEarlier, retry }
+  return { status, epoch, updates, liveIds, more, loadEarlier, retry }
 }

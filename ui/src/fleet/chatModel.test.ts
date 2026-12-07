@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatUpdate } from '../api/chat'
+import type { Optimistic } from './chatModel'
 import {
   buildItems,
   mergeUpdates,
+  deriveBubbles,
   newestTs,
+  queuedMessages,
   provisionalTool,
   reconcileOptimistic,
   toolRowLabel,
@@ -421,5 +424,95 @@ describe('buildItems AskUserQuestion', () => {
     expect(items).toHaveLength(1)
     const item = items[0]
     expect(item.kind === 'question' && item.call.status).toBe('completed')
+  })
+})
+
+function queueOp(id: string, seq: number, operation: string, text?: string): ChatUpdate {
+  return {
+    id, seq, ts: seq * 1000, sessionUpdate: 'queue_operation', _meta: { operation },
+    ...(text !== undefined && { content: [{ type: 'content' as const, content: { type: 'text' as const, text } }] }),
+  }
+}
+
+describe('queue_operation', () => {
+  it('buildItems ignores queue_operation rows', () => {
+    expect(buildItems([queueOp('q1', 1, 'enqueue', 'hi')])).toEqual([])
+  })
+
+  it('folds FIFO: enqueue pushes, dequeue takes the oldest, popAll empties', () => {
+    const q = (u: ChatUpdate[]) => queuedMessages(u).map((m) => m.text)
+    const e = [queueOp('a', 1, 'enqueue', 'one'), queueOp('b', 2, 'enqueue', 'two'), queueOp('c', 3, 'enqueue', 'three')]
+    expect(q(e)).toEqual(['one', 'two', 'three'])
+    expect(q([...e, queueOp('d', 4, 'dequeue')])).toEqual(['two', 'three'])
+    expect(q([...e, queueOp('d', 4, 'popAll')])).toEqual([])
+  })
+
+  it('remove deletes the first entry with the same normalized text; no match is a no-op', () => {
+    const e = [queueOp('a', 1, 'enqueue', 'one'), queueOp('b', 2, 'enqueue', 'two  x'), queueOp('c', 3, 'enqueue', 'two x')]
+    expect(queuedMessages([...e, queueOp('d', 4, 'remove', 'two\nx')]).map((m) => m.id)).toEqual(['a', 'c'])
+    expect(queuedMessages([...e, queueOp('d', 4, 'remove', 'nope')]).map((m) => m.id)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('deriveBubbles', () => {
+  const opt = (over: Partial<Optimistic> = {}): Optimistic => ({
+    localId: 'p1', text: 'hello', sentAt: 10_000, anchorTs: 0, epoch: 'e1', ...over,
+  })
+  const ctx = (over = {}) => ({ now: 11_000, epoch: 'e1', sessionEnded: false, ...over })
+
+  it('a task-notification enqueue keeps the FIFO aligned but never shows as a bubble', () => {
+    const updates = [
+      queueOp('q1', 1, 'enqueue', '<task-notification>x</task-notification>'),
+      queueOp('q2', 2, 'enqueue', 'hello'),
+      queueOp('q3', 3, 'dequeue'),
+    ]
+    const { bubbles } = deriveBubbles([], updates, ctx())
+    expect(bubbles.map((b) => b.text)).toEqual(['hello'])
+  })
+
+  it('pending, then unconfirmed after 30s, when nothing matches', () => {
+    expect(deriveBubbles([opt()], [], ctx()).bubbles[0].state).toBe('pending')
+    expect(deriveBubbles([opt()], [], ctx({ now: 50_000 })).bubbles[0].state).toBe('unconfirmed')
+  })
+
+  it('queued when an enqueue row matches', () => {
+    const { bubbles } = deriveBubbles([opt()], [queueOp('q1', 1, 'enqueue', 'hello')], ctx({ now: 50_000 }))
+    expect(bubbles).toMatchObject([{ localId: 'p1', queueId: 'q1', state: 'queued' }])
+  })
+
+  it('an entry only matches once, oldest bubble first; the rest stay pending', () => {
+    const { bubbles } = deriveBubbles(
+      [opt(), opt({ localId: 'p2', sentAt: 10_500 })],
+      [queueOp('q1', 1, 'enqueue', 'hello')],
+      ctx(),
+    )
+    expect(bubbles.map((b) => b.state)).toEqual(['queued', 'pending'])
+  })
+
+  it('undelivered when the session ended with the entry still enqueued', () => {
+    const { bubbles } = deriveBubbles([opt()], [queueOp('q1', 1, 'enqueue', 'hello')], ctx({ sessionEnded: true }))
+    expect(bubbles[0].state).toBe('undelivered')
+  })
+
+  it('undelivered when the epoch changed since send', () => {
+    expect(deriveBubbles([opt()], [], ctx({ epoch: 'e2' })).bubbles[0].state).toBe('undelivered')
+    expect(deriveBubbles([opt({ epoch: '' })], [], ctx({ epoch: 'e2' })).bubbles[0].state).toBe('pending')
+  })
+
+  it('a transcript chunk confirms the bubble even after the queue entry', () => {
+    const updates = [queueOp('q1', 1, 'enqueue', 'hello'), queueOp('q2', 2, 'dequeue'), userChunk('u1', 3, 'hello')]
+    expect(deriveBubbles([opt()], updates, ctx())).toEqual({ confirmed: ['p1'], bubbles: [] })
+  })
+
+  it('a failed send stays failed with its reason', () => {
+    const { bubbles } = deriveBubbles([opt({ status: 'failed', reason: 'HTTP 500' })], [], ctx())
+    expect(bubbles).toMatchObject([{ state: 'failed', reason: 'HTTP 500' }])
+  })
+
+  it('terminal-typed queue entries render as queued, or undelivered after the session ends', () => {
+    const updates = [queueOp('q1', 1, 'enqueue', 'typed there')]
+    expect(deriveBubbles([], updates, ctx()).bubbles).toMatchObject([{ key: 'q1', state: 'queued' }])
+    expect(deriveBubbles([], updates, ctx({ sessionEnded: true })).bubbles[0].state).toBe('undelivered')
+    expect(deriveBubbles([], updates, ctx({ hiddenQueueIds: new Set(['q1']) })).bubbles).toEqual([])
   })
 })

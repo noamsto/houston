@@ -14,8 +14,8 @@ import { DROP_ZONE_ATTR, pastedFiles, stageDropped, useFileDrop } from '../compo
 import { readBase64, skippedMessage, useStagedImage } from '../components/useStagedImage'
 import { useRunChat } from '../hooks/useRunChat'
 import { useStickyScroll } from '../hooks/useStickyScroll'
-import { buildItems, newestTs, provisionalTool, reconcileOptimistic, toolRowLabel } from './chatModel'
-import type { AssistantItem, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
+import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } from './chatModel'
+import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
@@ -252,6 +252,36 @@ function ChatItemRow({ item, runId, canAnswer, answerable, live, reducedMotion, 
   return <AssistantBubble item={item} live={live} reducedMotion={reducedMotion} revealed={revealed} onRevealed={onRevealed} onTick={onTick} />
 }
 
+const BUBBLE_FLAGS: Partial<Record<Bubble['state'], string>> = {
+  queued: "Queued \u2014 sends when the agent's turn ends",
+  unconfirmed: 'not confirmed',
+  undelivered: 'Not delivered \u2014 the session ended first',
+}
+
+function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
+  bubble: Bubble
+  canResend: boolean
+  onResend: () => void
+  onDismiss: () => void
+}) {
+  const { state } = bubble
+  const flag = state === 'failed' ? `Not sent: ${bubble.reason ?? 'unknown error'}` : BUBBLE_FLAGS[state]
+  const flagged = flag !== undefined
+  const resend = (state === 'failed' || state === 'undelivered') && canResend
+  return (
+    <div className={`chat-bubble chat-user chat-optimistic ${state}`} data-id={bubble.key}>
+      <CollapsibleText text={bubble.text} />
+      {flagged && <span className="chat-optimistic-flag">{flag}</span>}
+      {(resend || state === 'failed') && (
+        <span className="chat-optimistic-actions">
+          {resend && <button type="button" className="chat-optimistic-btn" onClick={onResend}>Resend</button>}
+          {state === 'failed' && <button type="button" className="chat-optimistic-btn" onClick={onDismiss}>Dismiss</button>}
+        </span>
+      )}
+    </div>
+  )
+}
+
 /** `onSend` resolves to an error reason, or null once the text was sent.
  *  `questionMode`: the question wizard is the way to answer, so only Esc
  *  shows; the component stays mounted so the draft and staged images survive. */
@@ -428,7 +458,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
 }
 
 export function ChatTab({ run, now }: { run: Run; now: number }) {
-  const { status, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
+  const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
   const answerable = canAnswer && isClaudeAgent(run.agent)
@@ -450,7 +480,12 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     return () => clearInterval(id)
   }, [pending.length])
 
-  const reconciled = useMemo(() => reconcileOptimistic(pending, updates, nowTick), [pending, updates, nowTick])
+  const [hiddenQueueIds, setHiddenQueueIds] = useState<ReadonlySet<string>>(new Set())
+  const sessionEnded = run.state === 'done' || run.state === 'failed'
+  const reconciled = useMemo(
+    () => deriveBubbles(pending, updates, { now: nowTick, epoch, sessionEnded, hiddenQueueIds }),
+    [pending, updates, nowTick, epoch, sessionEnded, hiddenQueueIds],
+  )
   // Drop confirmed bubbles during render (React's "adjusting state" pattern,
   // as in useTerminalLifecycle.ts).
   if (reconciled.confirmed.length > 0) {
@@ -469,7 +504,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
-    [items, provisional, reconciled.remaining, revealVersion],
+    [items, provisional, reconciled.bubbles, revealVersion],
     items[0]?.seq,
   )
 
@@ -480,10 +515,23 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   const handleSend = async (text: string) => {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates) }])
+    setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates), epoch: epoch ?? '' }])
     const err = await sendText({ kind: 'run', id: run.id }, text)
-    if (err) setPending((p) => p.filter((x) => x.localId !== localId))
+    if (err) setPending((p) => p.map((x) => (x.localId === localId ? { ...x, status: 'failed', reason: err } : x)))
     return err
+  }
+
+  // Drops a bubble; its queue entry (if any) is hidden so it cannot reappear
+  // as a terminal-typed one.
+  const dropBubble = (b: Bubble) => {
+    if (b.localId) setPending((p) => p.filter((x) => x.localId !== b.localId))
+    const queueId = b.queueId
+    if (queueId) setHiddenQueueIds((prev) => new Set(prev).add(queueId))
+  }
+
+  const handleResend = (b: Bubble) => {
+    dropBubble(b)
+    void handleSend(b.text)
   }
 
   const pendingQuestions = answerable
@@ -580,15 +628,14 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
             />
           ))}
 
-          {reconciled.remaining.map((p) => (
-            <div
-              key={p.localId}
-              className={`chat-bubble chat-user chat-optimistic${p.unconfirmed ? ' unconfirmed' : ''}`}
-              data-id={p.localId}
-            >
-              <CollapsibleText text={p.text} />
-              {p.unconfirmed && <span className="chat-optimistic-flag">not confirmed</span>}
-            </div>
+          {reconciled.bubbles.map((b) => (
+            <OptimisticBubble
+              key={b.key}
+              bubble={b}
+              canResend={canAnswer}
+              onResend={() => handleResend(b)}
+              onDismiss={() => dropBubble(b)}
+            />
           ))}
 
           {provisional && (

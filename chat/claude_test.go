@@ -30,6 +30,7 @@ var goldenFixtures = []string{
 	"queued_prompt",
 	"legacy_no_origin",
 	"unknown_origin",
+	"queue_operation",
 	"noise",
 }
 

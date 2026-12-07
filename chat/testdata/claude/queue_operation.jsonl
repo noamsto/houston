@@ -1,0 +1,8 @@
+{"type":"queue-operation","operation":"enqueue","timestamp":"2024-01-01T00:00:40.000Z","sessionId":"s","content":"Idk if this is queued"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2024-01-01T00:00:41.000Z","sessionId":"s","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}
+{"type":"queue-operation","operation":"enqueue","timestamp":"2024-01-01T00:00:42.000Z","sessionId":"s","content":[{"type":"text","text":"array content"}]}
+{"type":"queue-operation","operation":"dequeue","timestamp":"2024-01-01T00:00:43.000Z","sessionId":"s"}
+{"type":"queue-operation","operation":"remove","timestamp":"2024-01-01T00:00:44.000Z","sessionId":"s","content":"Idk if this is queued"}
+{"type":"queue-operation","operation":"remove","timestamp":"2024-01-01T00:00:45.000Z","sessionId":"s","content":"<task-notification>x</task-notification>"}
+{"type":"queue-operation","operation":"popAll","timestamp":"2024-01-01T00:00:46.000Z","sessionId":"s"}
+{"type":"queue-operation","operation":"mystery","timestamp":"2024-01-01T00:00:47.000Z","sessionId":"s"}

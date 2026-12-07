@@ -475,13 +475,6 @@ func (c *Client) SendKeys(ctx context.Context, p Pane, keys string, enter bool) 
 	lock.Lock()
 	defer lock.Unlock()
 
-	failSend := func(delivered int, err error) error {
-		if delivered == 0 {
-			return err
-		}
-		return &DeliveryPartialError{Err: err}
-	}
-
 	delivered := 0
 	if strings.ContainsAny(keys, "\r\n") {
 		// Agent TUIs drop typed LF bytes; a bracketed paste carries the breaks.
@@ -505,22 +498,61 @@ func (c *Client) SendKeys(ctx context.Context, p Pane, keys string, enter bool) 
 		}
 	}
 
-	// Send Enter separately (not literal).
 	if enter {
-		if keys != "" {
-			timer := time.NewTimer(enterSettle)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return failSend(delivered, ctx.Err())
-			case <-timer.C:
-			}
-		} else if err := ctx.Err(); err != nil {
+		return c.sendEnter(ctx, p, keys != "", delivered)
+	}
+	return nil
+}
+
+// SendPasted delivers text as one bracketed paste, so an agent TUI inserts it
+// verbatim instead of interpreting each typed key (a leading "I" is a command
+// in a vim-style composer's normal mode). Locking, the Enter settle and
+// partial-delivery errors match SendKeys.
+func (c *Client) SendPasted(ctx context.Context, p Pane, text string, enter bool) error {
+	mu, _ := c.sendLocks.LoadOrStore(p.Target(), new(sync.Mutex))
+	lock := mu.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+
+	delivered := 0
+	if text != "" {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := c.run("send-keys", "-t", p.Target(), "Enter"); err != nil {
-			return failSend(delivered, err)
+		if err := c.pasteText(ctx, p, text); err != nil {
+			return err
 		}
+		delivered++
+	}
+	if enter {
+		return c.sendEnter(ctx, p, text != "", delivered)
+	}
+	return nil
+}
+
+// failSend marks an error partial once some of a send already reached tmux.
+func failSend(delivered int, err error) error {
+	if delivered == 0 {
+		return err
+	}
+	return &DeliveryPartialError{Err: err}
+}
+
+// sendEnter sends Enter as its own key, after enterSettle when text preceded it.
+func (c *Client) sendEnter(ctx context.Context, p Pane, settle bool, delivered int) error {
+	if settle {
+		timer := time.NewTimer(enterSettle)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return failSend(delivered, ctx.Err())
+		case <-timer.C:
+		}
+	} else if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.run("send-keys", "-t", p.Target(), "Enter"); err != nil {
+		return failSend(delivered, err)
 	}
 	return nil
 }

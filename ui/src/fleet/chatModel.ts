@@ -226,11 +226,18 @@ export interface Optimistic {
   sentAt: number
   /** Newest transcript `ts` at send (server clock). */
   anchorTs: number
+  /** Chat epoch at send; a later, different epoch means a newer session replaced it. */
+  epoch: string
+  /** `failed`: the send request itself errored (`reason` says why). */
+  status?: 'failed'
+  reason?: string
 }
 
-export interface ReconcileResult {
+type Anchored = Pick<Optimistic, 'localId' | 'text' | 'sentAt' | 'anchorTs'>
+
+export interface ReconcileResult<T extends Anchored = Optimistic> {
   confirmed: string[]
-  remaining: (Optimistic & { unconfirmed: boolean })[]
+  remaining: (T & { unconfirmed: boolean })[]
 }
 
 const OPTIMISTIC_UNCONFIRMED_MS = 30000
@@ -261,7 +268,7 @@ export function normalizeText(s: string): string {
  * claim a chunk oldest-sent first. Unmatched after 30s is flagged
  * unconfirmed, not dropped.
  */
-export function reconcileOptimistic(pending: Optimistic[], updates: ChatUpdate[], now: number): ReconcileResult {
+export function reconcileOptimistic<T extends Anchored>(pending: T[], updates: ChatUpdate[], now: number): ReconcileResult<T> {
   const chunks = updates
     .filter((u) => u.sessionUpdate === 'user_message_chunk' && !DIVIDER_LABELS.has(u._meta?.origin ?? ''))
     .map((u) => ({ text: normalizeText(textOf(u)), ts: u.ts }))
@@ -269,7 +276,7 @@ export function reconcileOptimistic(pending: Optimistic[], updates: ChatUpdate[]
   const claimed = new Set<number>()
 
   const confirmed: string[] = []
-  const remaining: (Optimistic & { unconfirmed: boolean })[] = []
+  const remaining: (T & { unconfirmed: boolean })[] = []
 
   for (const p of [...pending].sort((a, b) => a.sentAt - b.sentAt)) {
     const text = normalizeText(p.text)
@@ -283,6 +290,109 @@ export function reconcileOptimistic(pending: Optimistic[], updates: ChatUpdate[]
   }
 
   return { confirmed, remaining }
+}
+
+export interface QueuedMessage {
+  id: string
+  text: string
+  ts: number
+}
+
+/**
+ * Messages the engine holds in its input queue: FIFO fold over the
+ * `queue_operation` rows in seq order. `enqueue` pushes, `dequeue` takes the
+ * oldest, `popAll` empties, `remove` deletes the first entry with the same
+ * normalized text (no match: no-op).
+ */
+export function queuedMessages(updates: ChatUpdate[]): QueuedMessage[] {
+  const queue: QueuedMessage[] = []
+  const sorted = updates.filter((u) => u.sessionUpdate === 'queue_operation').sort((a, b) => a.seq - b.seq)
+  for (const u of sorted) {
+    const op = u._meta?.operation
+    if (op === 'enqueue') {
+      queue.push({ id: u.id, text: textOf(u), ts: u.ts })
+    } else if (op === 'dequeue') {
+      queue.shift()
+    } else if (op === 'popAll') {
+      queue.length = 0
+    } else if (op === 'remove') {
+      const key = normalizeText(textOf(u))
+      const i = queue.findIndex((q) => normalizeText(q.text) === key)
+      if (i >= 0) queue.splice(i, 1)
+    }
+  }
+  return queue
+}
+
+export type BubbleState = 'pending' | 'queued' | 'unconfirmed' | 'undelivered' | 'failed'
+
+export interface Bubble {
+  /** Optimistic localId, or the enqueue row id for a message typed in the terminal. */
+  key: string
+  /** The optimistic bubble this is; absent for a terminal-typed queue entry. */
+  localId?: string
+  /** The enqueue row this bubble is waiting on, if any. */
+  queueId?: string
+  text: string
+  state: BubbleState
+  reason?: string
+}
+
+export interface BubbleContext {
+  now: number
+  /** Current chat epoch (null before the first page). */
+  epoch: string | null
+  /** The run's session is over (done/failed). */
+  sessionEnded: boolean
+  /** Queue entries already resent or dismissed; they render nothing. */
+  hiddenQueueIds?: ReadonlySet<string>
+}
+
+/**
+ * Everything the transcript has not yet confirmed, as render-ready bubbles:
+ * a failed send is `failed`; one matching a still-queued entry (normalized
+ * text, entry ts after the anchor, oldest first, each entry once) is
+ * `queued`; a session end or epoch change with the message unconfirmed makes
+ * it `undelivered`; otherwise `pending`, and `unconfirmed` after 30s. Queue
+ * entries no bubble claimed (typed in the terminal) follow as their own bubbles.
+ */
+export function deriveBubbles(
+  pending: Optimistic[],
+  updates: ChatUpdate[],
+  ctx: BubbleContext,
+): { confirmed: string[]; bubbles: Bubble[] } {
+  const live = pending.filter((p) => p.status !== 'failed')
+  const { confirmed, remaining } = reconcileOptimistic(live, updates, ctx.now)
+  const queue = queuedMessages(updates).filter((q) => !ctx.hiddenQueueIds?.has(q.id) && !q.text.includes('<task-notification>'))
+  const claimedQueue = new Set<string>()
+  const bubbles: Bubble[] = []
+
+  const ended = (p: Optimistic | undefined) =>
+    ctx.sessionEnded || (p !== undefined && p.epoch !== '' && ctx.epoch !== null && p.epoch !== ctx.epoch)
+
+  const failed = pending.filter((p) => p.status === 'failed').map((p) => ({ ...p, unconfirmed: false }))
+  const ordered = [...remaining, ...failed].sort((a, b) => a.sentAt - b.sentAt)
+  for (const p of ordered) {
+    if (p.status === 'failed') {
+      bubbles.push({ key: p.localId, localId: p.localId, text: p.text, state: 'failed', reason: p.reason })
+      continue
+    }
+    const key = normalizeText(p.text)
+    const entry = queue.find((q) => !claimedQueue.has(q.id) && normalizeText(q.text) === key && q.ts > p.anchorTs)
+    if (entry) claimedQueue.add(entry.id)
+    let state: BubbleState
+    if (ended(p)) state = 'undelivered'
+    else if (entry) state = 'queued'
+    else state = p.unconfirmed ? 'unconfirmed' : 'pending'
+    bubbles.push({ key: p.localId, localId: p.localId, queueId: entry?.id, text: p.text, state })
+  }
+
+  for (const q of queue) {
+    if (claimedQueue.has(q.id)) continue
+    bubbles.push({ key: q.id, queueId: q.id, text: q.text, state: ended(undefined) ? 'undelivered' : 'queued' })
+  }
+
+  return { confirmed, bubbles }
 }
 
 export interface ProvisionalTool {

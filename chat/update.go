@@ -9,6 +9,7 @@ const (
 	SessionUpdateToolCall          = "tool_call"
 	SessionUpdateToolCallUpdate    = "tool_call_update"
 	SessionUpdatePlan              = "plan"
+	SessionUpdateQueueOperation    = "queue_operation"
 )
 
 // Status values for tool_call / tool_call_update.
