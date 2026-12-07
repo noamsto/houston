@@ -51,26 +51,25 @@ type superCrew struct {
 	err string
 }
 
-// discoverSupers maps each listed super pane (@crew_role super, in a window
-// stamped @crew_name dispatcher, with an engine status or a live hook session)
+// discoverSupers maps each listed super pane (@crew_role super, in any window,
+// with an engine status or a live hook session)
 // to its crew: the live crew `crew crews`, run in the pane's cwd, lists with a
 // pid under the pane's process, greatest id winning. A known crew is kept only
 // while its pid is alive and still under the same pane process; a failed check
 // drops it at once, and a pane with no crew relists at most every
 // superRecheck. Panes it finds no crew for are left out.
-func (s *CrewSource) discoverSupers(wins []tmux.WindowOptions, panes []tmux.PaneOptions, hookPanes map[string]hub.SessionView, now time.Time) map[string]superCrew {
+func (s *CrewSource) discoverSupers(panes []tmux.PaneOptions, hookPanes map[string]hub.SessionView, now time.Time) map[string]superCrew {
 	if s.crewRun == nil {
 		return nil
 	}
 	if s.supers == nil {
 		s.supers = map[string]superCrew{}
 	}
-	byTarget := windowsByTarget(wins)
 	listed := map[string]bool{}
 	out := map[string]superCrew{}
 	for _, p := range panes {
 		_, hasHook := hookPanes[p.PaneID]
-		if !p.IsSuper() || byTarget[p.Target].CrewName != dispatcherCrewName || p.ClaudeStatus == "" && p.AgentScreen == "" && !hasHook {
+		if !p.IsSuper() || p.ClaudeStatus == "" && p.AgentScreen == "" && !hasHook {
 			continue
 		}
 		listed[p.PaneID] = true

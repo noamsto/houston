@@ -2794,3 +2794,20 @@ func TestPaneHookViewsRejectsEndedAndForeign(t *testing.T) {
 		t.Errorf("live session missing: %v", got)
 	}
 }
+
+// The super pane is no worker's pane even when it shares the worker's window:
+// it must neither make the join ambiguous nor become the worker's pane.
+func TestResolvePaneSkipsTheSuperPane(t *testing.T) {
+	win := tmux.WindowOptions{Session: "h", Window: 1, Branch: "fix/412", GitRoot: "/wt/a", CrewName: "bronze"}
+	worker := tmux.PaneOptions{PaneID: "%1", Target: "h:1", ClaudeStatus: "processing 1 "}
+	super := tmux.PaneOptions{PaneID: "%9", Target: "h:1", ClaudeStatus: "idle 1 ", CrewRole: tmux.CrewRoleSuper}
+	resolve := func(panes ...tmux.PaneOptions) (string, int) {
+		return resolvePane(testBus, "fix/412", StateRunning, 100, 50, "", nil, []tmux.WindowOptions{win}, panes, testBusOf, startAt(60))
+	}
+	if pane, n := resolve(worker, super); n != 1 || pane != "%1" {
+		t.Errorf("with the worker's pane: got (%q, %d), want (%%1, 1)", pane, n)
+	}
+	if pane, n := resolve(super); n != 0 || pane != "" {
+		t.Errorf("super pane alone: got (%q, %d), want no candidate", pane, n)
+	}
+}

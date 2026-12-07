@@ -208,7 +208,7 @@ func (s *CrewSource) inferredRuns(in fallbackInput) map[string]Run {
 		p, listed := byID[id]
 		_, hasHook := in.hookPanes[id]
 		return listed && (p.ClaudeStatus != "" || p.AgentScreen != "" || hasHook) && !p.IsRolePane() &&
-			byTarget[p.Target].CrewName == dispatcherCrewName && p.ServerStart > 0 && p.ServerStart <= mtime
+			isDispatcherPane(p, byTarget[p.Target]) && p.ServerStart > 0 && p.ServerStart <= mtime
 	}) {
 		if _, taken := in.taken[pane]; taken || in.registered[pane] {
 			continue

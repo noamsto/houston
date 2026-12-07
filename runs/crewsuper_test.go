@@ -177,6 +177,29 @@ func TestScanJoinsTheSuperPaneToItsCrew(t *testing.T) {
 	}
 }
 
+func TestScanFindsTheSuperPaneInAnyWindow(t *testing.T) {
+	for name, crewName := range map[string]string{"no crew name": "", "worker codename": "bronze"} {
+		t.Run(name, func(t *testing.T) {
+			e := newSuperEnv(t)
+			e.wins[0].CrewName = crewName
+			got := scanAt(t, e.scanner(), time.UnixMilli(busFixtureNow))
+			if d, ok := got["%9"]; !ok || d.Crew == nil || !d.Crew.Super || d.Crew.Name != superCrewID {
+				t.Errorf("super pane = %+v, want it pinned to %s", d, superCrewID)
+			}
+		})
+	}
+
+	t.Run("pid outside the pane is still refused", func(t *testing.T) {
+		e := newSuperEnv(t)
+		e.wins[0].CrewName = ""
+		s := e.scanner()
+		s.procs = fakeProcs{parents: map[int]int{superPID: 1}}
+		if d := scanAt(t, s, time.UnixMilli(busFixtureNow))["%9"]; d.Crew != nil && d.Crew.Super {
+			t.Errorf("super pane = %+v, want no pin", d)
+		}
+	})
+}
+
 func TestScanNestsSuperWorkersFromTwoRepos(t *testing.T) {
 	e := newSuperEnv(t)
 	root := t.TempDir()

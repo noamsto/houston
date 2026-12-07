@@ -100,7 +100,8 @@ func resolvePaneWith(bus, branch string, busState State, busUpdatedAt, busSessio
 		// A role-grid pane reports to the bus under role:<branch>:<role>,
 		// not worker:<branch> — it must not count as a second agent pane and
 		// make the join ambiguous.
-		if p.IsRolePane() {
+		// The super pane is no worker's pane, whichever window it sits in.
+		if p.IsRolePane() || p.IsSuper() {
 			continue
 		}
 		w, ok := byTarget[p.Target]
