@@ -4,12 +4,13 @@ import { fetchTool } from '../api/chat'
 import type { ChatToolDetail } from '../api/chat'
 import { sendImages, sendKey, sendText } from '../api/terminal'
 import type { TerminalAddress } from '../api/terminal'
-import { AttachButton, SendButton, VoiceButton } from '../components/ComposerControls'
+import { AttachButton, DropOverlay, SendButton, VoiceButton } from '../components/ComposerControls'
 import { COMPOSER_TAP_PX, autoGrow, useVoiceInput } from '../components/composerHooks'
 import { QuickCommands } from '../components/QuickCommands'
 import { StagedImageChip } from '../components/StagedImageChip'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
 import { useComposerDraft } from '../components/useComposerDraft'
+import { DROP_ZONE_ATTR, pastedFiles, stageDropped, useFileDrop } from '../components/useFileDrop'
 import { readBase64, skippedMessage, useStagedImage } from '../components/useStagedImage'
 import { useRunChat } from '../hooks/useRunChat'
 import { useStickyScroll } from '../hooks/useStickyScroll'
@@ -347,6 +348,17 @@ function Composer({ run, suggestion, questionMode, onSend }: {
     if (skipped > 0) setError(skippedMessage(skipped))
   }
 
+  const composerRef = useRef<HTMLDivElement>(null)
+  const attachFiles = useCallback((files: File[]) => {
+    if (sendingRef.current) {
+      setError('busy — attach the file again')
+      return
+    }
+    setError(stageDropped(files, stage))
+  }, [stage])
+  // A question hides the composer, so a drop has nowhere to land.
+  const dropping = useFileDrop(composerRef, !questionMode && !disabled, attachFiles)
+
   const escButton = (
     <button type="button" className="composer-btn" style={{ minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }} disabled={disabled} onClick={() => void attempt(() => sendKey(address, 'Escape'), null)}>
       Esc
@@ -363,7 +375,8 @@ function Composer({ run, suggestion, questionMode, onSend }: {
   }
 
   return (
-    <div className="chat-composer composer">
+    <div className="chat-composer composer" ref={composerRef}>
+      {dropping && <DropOverlay />}
       <QuickCommands address={address} agent={disabled ? undefined : run.agent} state={run.state} suggestion={suggestion} onPrefill={prefill}>
         {(commandsToggle) => (
           <>
@@ -383,6 +396,12 @@ function Composer({ run, suggestion, questionMode, onSend }: {
               disabled={disabled}
               readOnly={voice.transcribing}
               onChange={(e) => setText(e.target.value)}
+              onPaste={(e) => {
+                const files = pastedFiles(e)
+                if (files.length === 0) return
+                e.preventDefault()
+                attachFiles(files)
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault()
@@ -534,7 +553,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   }
 
   return (
-    <div className="chat">
+    <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
       {header}
 
       <div className="chat-timeline-wrap">

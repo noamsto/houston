@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendImages, sendKey, sendText, terminalKey, type TerminalAddress } from '../api/terminal'
-import { AttachButton, SendButton, VoiceButton } from './ComposerControls'
+import { AttachButton, DropOverlay, SendButton, VoiceButton } from './ComposerControls'
 import { autoGrow, useVoiceInput } from './composerHooks'
 import type { ToolCall } from '../fleet/chatModel'
 import { QuickCommands } from './QuickCommands'
 import { StagedImageChip } from './StagedImageChip'
 import { TerminalQuestionPanel } from './TerminalQuestionPanel'
 import { useComposerDraft } from './useComposerDraft'
+import { pastedFiles, stageDropped, useFileDrop } from './useFileDrop'
 import { readBase64, skippedMessage, useStagedImage } from './useStagedImage'
 
 interface Props {
@@ -155,6 +156,15 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
     if (skipped > 0) setSendError(skippedMessage(skipped))
   }
 
+  const composerRef = useRef<HTMLDivElement>(null)
+  const attachFiles = useCallback((files: File[]) => {
+    if (sendingRef.current) {
+      setSendError('busy — attach the file again')
+      return
+    }
+    setSendError(stageDropped(files, stage))
+  }, [stage])
+  const dropping = useFileDrop(composerRef, true, attachFiles)
 
   return (
     <div
@@ -244,7 +254,8 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
         </div>
       )}
 
-      <div className="composer">
+      <div className="composer" ref={composerRef}>
+        {dropping && <DropOverlay />}
         <QuickCommands address={address} agent={runAgent} state={runState} suggestion={suggestion} onPrefill={prefill}>
           {(commandsToggle) => (
             <>
@@ -271,6 +282,12 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
                   setText(e.target.value)
                   setSendError(null)
                   autoGrow(e.target)
+                }}
+                onPaste={(e) => {
+                  const files = pastedFiles(e)
+                  if (files.length === 0) return
+                  e.preventDefault()
+                  attachFiles(files)
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { MobileInputBar } from './MobileInputBar'
+import { MAX_STAGED_BYTES } from './useStagedImage'
+
+vi.mock('../api/transcribe', () => ({
+  fetchTranscribeEnabled: () => Promise.resolve(false),
+  transcribeClip: () => new Promise(() => {}),
+}))
+
+beforeEach(() => {
+  localStorage.clear()
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true } as Response)))
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const png = (name: string, size = 1) => new File([new Uint8Array(size)], name, { type: 'image/png' })
+const pdf = (name: string) => new File(['x'], name, { type: 'application/pdf' })
+
+function dragEvent(type: string, el: Element, dt: Partial<DataTransfer>) {
+  const ev = createEvent(type, el) as Event & { dataTransfer?: Partial<DataTransfer> }
+  ev.dataTransfer = dt
+  fireEvent(el, ev)
+  return ev
+}
+const fileDrag = (files: File[]) => ({ types: ['Files'], files: files as unknown as FileList })
+
+const composer = () => document.querySelector('.composer') as HTMLElement
+const names = () => screen.queryAllByTestId('staged-image').map((c) => c.textContent)
+
+function setup() {
+  render(<MobileInputBar address={{ kind: 'run', id: 'r1' }} draftKey="k" />)
+}
+
+describe('composer file drop', () => {
+  it('stages 3 dropped images in order', () => {
+    setup()
+    dragEvent('drop', composer(), fileDrag([png('a.png'), png('b.png'), png('c.png')]))
+    const got = names()
+    expect(got).toHaveLength(3)
+    expect(got[0]).toContain('a.png')
+    expect(got[1]).toContain('b.png')
+    expect(got[2]).toContain('c.png')
+  })
+
+  it('stages only the images of a mixed drop and reports the rest', () => {
+    setup()
+    dragEvent('drop', composer(), fileDrag([png('a.png'), pdf('doc.pdf'), png('b.png')]))
+    expect(names()).toHaveLength(2)
+    expect(screen.getByTestId('send-error').textContent).toContain('1 file skipped')
+  })
+
+  it('applies the total cap to a drop', () => {
+    setup()
+    dragEvent('drop', composer(), fileDrag([png('big.png', MAX_STAGED_BYTES), png('over.png', 10)]))
+    expect(names()).toHaveLength(1)
+    expect(screen.getByTestId('send-error').textContent).toContain('1 file skipped')
+  })
+
+  it('ignores a drag that carries no files', () => {
+    setup()
+    const ev = dragEvent('dragenter', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
+    expect(ev.defaultPrevented).toBe(false)
+    expect(screen.queryByText('Drop to attach')).toBeNull()
+    const drop = dragEvent('drop', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
+    expect(drop.defaultPrevented).toBe(false)
+    expect(names()).toHaveLength(0)
+  })
+
+  it('shows the overlay while files are dragged over and hides it on leave, drop and Esc', () => {
+    setup()
+    const drag = fileDrag([png('a.png')])
+    dragEvent('dragenter', composer(), drag)
+    expect(screen.getByText('Drop to attach')).toBeTruthy()
+    dragEvent('dragleave', composer(), drag)
+    expect(screen.queryByText('Drop to attach')).toBeNull()
+
+    dragEvent('dragenter', composer(), drag)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByText('Drop to attach')).toBeNull()
+
+    dragEvent('dragenter', composer(), drag)
+    dragEvent('drop', composer(), drag)
+    expect(screen.queryByText('Drop to attach')).toBeNull()
+  })
+
+  it('accepts a drop anywhere in the surrounding drop zone', () => {
+    render(
+      <div data-drop-zone="" data-testid="zone">
+        <MobileInputBar address={{ kind: 'run', id: 'r1' }} draftKey="k" />
+      </div>,
+    )
+    dragEvent('drop', screen.getByTestId('zone'), fileDrag([png('z.png')]))
+    expect(names()).toHaveLength(1)
+  })
+
+  it('stages an image pasted into the field and leaves a text paste alone', () => {
+    setup()
+    const field = screen.getByPlaceholderText('Send a message...')
+    const item = (file: File) => ({ kind: 'file', type: file.type, getAsFile: () => file })
+    const paste = (items: unknown[]) => {
+      const ev = createEvent.paste(field)
+      Object.defineProperty(ev, 'clipboardData', { value: { items } })
+      fireEvent(field, ev)
+      return ev
+    }
+    const text = paste([{ kind: 'string', type: 'text/plain', getAsFile: () => null }])
+    expect(text.defaultPrevented).toBe(false)
+    expect(names()).toHaveLength(0)
+    const img = paste([item(png('shot.png'))])
+    expect(img.defaultPrevented).toBe(true)
+    expect(names()).toHaveLength(1)
+  })
+})
