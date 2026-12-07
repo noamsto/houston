@@ -350,10 +350,10 @@ export interface BubbleContext {
 
 /**
  * Everything the transcript has not yet confirmed, as render-ready bubbles:
- * a failed send is `failed`; one matching a still-queued entry (normalized
+ * a failed send is `failed` (unless the transcript shows it arrived); one matching a still-queued entry (normalized
  * text, entry ts after the anchor, oldest first, each entry once) is
- * `queued`; a session end or epoch change with the message unconfirmed makes
- * it `undelivered`; otherwise `pending`, and `unconfirmed` after 30s. Queue
+ * `queued`; an epoch change, or a session end while it is matched to a queue
+ * entry, makes it `undelivered`; otherwise `pending`, and `unconfirmed` after 30s. Queue
  * entries no bubble claimed (typed in the terminal) follow as their own bubbles.
  */
 export function deriveBubbles(
@@ -361,18 +361,14 @@ export function deriveBubbles(
   updates: ChatUpdate[],
   ctx: BubbleContext,
 ): { confirmed: string[]; bubbles: Bubble[] } {
-  const live = pending.filter((p) => p.status !== 'failed')
-  const { confirmed, remaining } = reconcileOptimistic(live, updates, ctx.now)
+  const { confirmed, remaining } = reconcileOptimistic(pending, updates, ctx.now)
   const queue = queuedMessages(updates).filter((q) => !ctx.hiddenQueueIds?.has(q.id) && !q.text.includes('<task-notification>'))
   const claimedQueue = new Set<string>()
   const bubbles: Bubble[] = []
 
-  const ended = (p: Optimistic | undefined) =>
-    ctx.sessionEnded || (p !== undefined && p.epoch !== '' && ctx.epoch !== null && p.epoch !== ctx.epoch)
+  const epochChanged = (p: Optimistic) => p.epoch !== '' && ctx.epoch !== null && p.epoch !== ctx.epoch
 
-  const failed = pending.filter((p) => p.status === 'failed').map((p) => ({ ...p, unconfirmed: false }))
-  const ordered = [...remaining, ...failed].sort((a, b) => a.sentAt - b.sentAt)
-  for (const p of ordered) {
+  for (const p of remaining) {
     if (p.status === 'failed') {
       bubbles.push({ key: p.localId, localId: p.localId, text: p.text, state: 'failed', reason: p.reason })
       continue
@@ -381,7 +377,7 @@ export function deriveBubbles(
     const entry = queue.find((q) => !claimedQueue.has(q.id) && normalizeText(q.text) === key && q.ts > p.anchorTs)
     if (entry) claimedQueue.add(entry.id)
     let state: BubbleState
-    if (ended(p)) state = 'undelivered'
+    if (epochChanged(p) || (ctx.sessionEnded && entry)) state = 'undelivered'
     else if (entry) state = 'queued'
     else state = p.unconfirmed ? 'unconfirmed' : 'pending'
     bubbles.push({ key: p.localId, localId: p.localId, queueId: entry?.id, text: p.text, state })
@@ -389,7 +385,7 @@ export function deriveBubbles(
 
   for (const q of queue) {
     if (claimedQueue.has(q.id)) continue
-    bubbles.push({ key: q.id, queueId: q.id, text: q.text, state: ended(undefined) ? 'undelivered' : 'queued' })
+    bubbles.push({ key: q.id, queueId: q.id, text: q.text, state: ctx.sessionEnded ? 'undelivered' : 'queued' })
   }
 
   return { confirmed, bubbles }

@@ -45,13 +45,18 @@ function rule(selector: string): string {
 
 describe('chat bubble flags', () => {
   for (const [name, css] of Object.entries(themes)) {
-    it(`flag and action text reads on the user bubble in ${name} (>= 4.5:1)`, () => {
-      const vars = declarations(css)
-      const bubble = resolve(vars, 'var(--accent)')
-      const flag = /color:\s*(var\(--[\w-]+\))/.exec(rule('.chat-optimistic-flag {'))?.[1]
-      expect(flag).toBeTruthy()
-      expect(contrast(resolve(vars, flag as string), bubble)).toBeGreaterThanOrEqual(4.5)
-    })
+    for (const selector of ['.chat-optimistic-flag {', '.chat-optimistic-btn {']) {
+      it(`${selector.slice(0, -2)} text and border read on the user bubble in ${name} (>= 4.5:1)`, () => {
+        const vars = declarations(css)
+        const bubble = resolve(vars, 'var(--accent)')
+        const body = rule(selector)
+        const color = /(?:^|[\s;])color:\s*(var\(--[\w-]+\))/.exec(body)?.[1]
+        expect(color).toBeTruthy()
+        expect(contrast(resolve(vars, color as string), bubble)).toBeGreaterThanOrEqual(4.5)
+        const border = /border(?:-color)?:[^;]*?(var\(--[\w-]+\))/.exec(body)?.[1]
+        if (border) expect(contrast(resolve(vars, border), bubble)).toBeGreaterThanOrEqual(4.5)
+      })
+    }
   }
 
   it('no flagged state is dimmed', () => {

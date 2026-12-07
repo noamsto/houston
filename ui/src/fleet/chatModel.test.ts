@@ -494,6 +494,11 @@ describe('deriveBubbles', () => {
     expect(bubbles[0].state).toBe('undelivered')
   })
 
+  it('session end alone leaves an unmatched bubble pending or unconfirmed', () => {
+    expect(deriveBubbles([opt()], [], ctx({ sessionEnded: true })).bubbles[0].state).toBe('pending')
+    expect(deriveBubbles([opt()], [], ctx({ sessionEnded: true, now: 50_000 })).bubbles[0].state).toBe('unconfirmed')
+  })
+
   it('undelivered when the epoch changed since send', () => {
     expect(deriveBubbles([opt()], [], ctx({ epoch: 'e2' })).bubbles[0].state).toBe('undelivered')
     expect(deriveBubbles([opt({ epoch: '' })], [], ctx({ epoch: 'e2' })).bubbles[0].state).toBe('pending')
@@ -507,6 +512,11 @@ describe('deriveBubbles', () => {
   it('a failed send stays failed with its reason', () => {
     const { bubbles } = deriveBubbles([opt({ status: 'failed', reason: 'HTTP 500' })], [], ctx())
     expect(bubbles).toMatchObject([{ state: 'failed', reason: 'HTTP 500' }])
+  })
+
+  it('a failed send that the transcript shows arrived is confirmed, not flagged', () => {
+    const failed = opt({ status: 'failed', reason: 'timeout' })
+    expect(deriveBubbles([failed], [userChunk('u1', 3, 'hello')], ctx())).toEqual({ confirmed: ['p1'], bubbles: [] })
   })
 
   it('terminal-typed queue entries render as queued, or undelivered after the session ends', () => {

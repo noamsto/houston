@@ -466,7 +466,7 @@ describe('ChatTab', () => {
     const oldId = document.querySelector('.chat-optimistic')?.getAttribute('data-id')
 
     fail = false
-    fireEvent.click(screen.getByRole('button', { name: 'Resend' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Resend/ }))
     await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeNull())
     const bubbles = document.querySelectorAll('.chat-optimistic')
     expect(bubbles).toHaveLength(1)
@@ -481,7 +481,7 @@ describe('ChatTab', () => {
     fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'again' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Dismiss/ }))
     expect(document.querySelector('.chat-optimistic.failed')).toBeNull()
   })
 
@@ -507,7 +507,9 @@ describe('ChatTab', () => {
       expect(document.querySelector('.chat-optimistic.queued .chat-optimistic-flag')?.textContent).toBe(QUEUED)
       r.rerender(<ChatTab run={{ ...r.run, state: 'done' }} now={now} />)
       expect(document.querySelector('.chat-optimistic.undelivered .chat-optimistic-flag')?.textContent).toBe(UNDELIVERED)
-      expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Resend/ })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss: typed there' }))
+      expect(document.querySelector('.chat-optimistic')).toBeNull()
     })
 
     it('undelivered after the session ends, with no Resend (nothing to resend into)', async () => {
@@ -519,7 +521,7 @@ describe('ChatTab', () => {
       expect(document.querySelector('.chat-optimistic.queued')).toBeTruthy()
       r.rerender(<ChatTab run={{ ...r.run, state: 'done' }} now={now} />)
       expect(document.querySelector('.chat-optimistic.undelivered .chat-optimistic-flag')?.textContent).toBe(UNDELIVERED)
-      expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Resend/ })).toBeNull()
     })
 
     it('undelivered when the chat epoch changes while the message is unconfirmed', async () => {
@@ -531,7 +533,7 @@ describe('ChatTab', () => {
       act(() => { fake.instances[0].emit('reset', '') })
       await waitFor(() => expect(document.querySelector('.chat-optimistic.undelivered')).toBeTruthy())
       r.fetchMock.mockClear()
-      fireEvent.click(screen.getByRole('button', { name: 'Resend' }))
+      fireEvent.click(screen.getByRole('button', { name: /^Resend/ }))
       await waitFor(() => expect(document.querySelector('.chat-optimistic.undelivered')).toBeNull())
       const posts = r.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/input'))
       expect(posts).toHaveLength(1)

@@ -267,15 +267,17 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
   const { state } = bubble
   const flag = state === 'failed' ? `Not sent: ${bubble.reason ?? 'unknown error'}` : BUBBLE_FLAGS[state]
   const flagged = flag !== undefined
-  const resend = (state === 'failed' || state === 'undelivered') && canResend
+  const dismissable = state === 'failed' || state === 'undelivered'
+  const resend = dismissable && canResend
+  const label = previewText(bubble.text).preview
   return (
     <div className={`chat-bubble chat-user chat-optimistic ${state}`} data-id={bubble.key}>
       <CollapsibleText text={bubble.text} />
-      {flagged && <span className="chat-optimistic-flag">{flag}</span>}
-      {(resend || state === 'failed') && (
+      {flagged && <span className="chat-optimistic-flag" role="status">{flag}</span>}
+      {dismissable && (
         <span className="chat-optimistic-actions">
-          {resend && <button type="button" className="chat-optimistic-btn" onClick={onResend}>Resend</button>}
-          {state === 'failed' && <button type="button" className="chat-optimistic-btn" onClick={onDismiss}>Dismiss</button>}
+          {resend && <button type="button" className="chat-optimistic-btn" aria-label={`Resend: ${label}`} onClick={onResend}>Resend</button>}
+          <button type="button" className="chat-optimistic-btn" aria-label={`Dismiss: ${label}`} onClick={onDismiss}>Dismiss</button>
         </span>
       )}
     </div>
