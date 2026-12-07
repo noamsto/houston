@@ -402,10 +402,8 @@ func TestTmuxSourceModeIgnoresSuperPane(t *testing.T) {
 		panes: []tmux.PaneOptions{{PaneID: "%9", Target: "s:1", ClaudeStatus: "idle 1 ", CrewRole: tmux.CrewRoleSuper}},
 	}}}
 	src := NewTmuxSource(f, time.Hour, mode.Tmux)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	out := make(chan Delta, 16)
-	go func() { _ = src.Run(ctx, out) }()
+	go func() { _ = src.Run(t.Context(), out) }()
 	select {
 	case d := <-out:
 		if d.Run.Role != "" || d.Run.SuperPane || d.Run.Crew != nil {
