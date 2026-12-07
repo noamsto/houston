@@ -519,6 +519,14 @@ describe('deriveBubbles', () => {
     expect(deriveBubbles([failed], [userChunk('u1', 3, 'hello')], ctx())).toEqual({ confirmed: ['p1'], bubbles: [] })
   })
 
+  it('a failed bubble never takes the chunk of a later live send of the same text', () => {
+    const failed = opt({ localId: 'p1', status: 'failed', reason: 'timeout', sentAt: 1 })
+    const live = opt({ localId: 'p2', sentAt: 2 })
+    const r = deriveBubbles([failed, live], [userChunk('u1', 3, 'hello')], ctx())
+    expect(r.confirmed).toEqual(['p2'])
+    expect(r.bubbles).toMatchObject([{ localId: 'p1', state: 'failed' }])
+  })
+
   it('terminal-typed queue entries render as queued, or undelivered after the session ends', () => {
     const updates = [queueOp('q1', 1, 'enqueue', 'typed there')]
     expect(deriveBubbles([], updates, ctx()).bubbles).toMatchObject([{ key: 'q1', state: 'queued' }])

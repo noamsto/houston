@@ -233,7 +233,7 @@ export interface Optimistic {
   reason?: string
 }
 
-type Anchored = Pick<Optimistic, 'localId' | 'text' | 'sentAt' | 'anchorTs'>
+type Anchored = Pick<Optimistic, 'localId' | 'text' | 'sentAt' | 'anchorTs'> & { status?: Optimistic['status'] }
 
 export interface ReconcileResult<T extends Anchored = Optimistic> {
   confirmed: string[]
@@ -278,7 +278,9 @@ export function reconcileOptimistic<T extends Anchored>(pending: T[], updates: C
   const confirmed: string[] = []
   const remaining: (T & { unconfirmed: boolean })[] = []
 
-  for (const p of [...pending].sort((a, b) => a.sentAt - b.sentAt)) {
+  // Failed sends claim last: a later live send of the same text owns the chunk.
+  const failedLast = (p: Anchored) => (p.status === 'failed' ? 1 : 0)
+  for (const p of [...pending].sort((a, b) => failedLast(a) - failedLast(b) || a.sentAt - b.sentAt)) {
     const text = normalizeText(p.text)
     const idx = chunks.findIndex((c, i) => !claimed.has(i) && c.text === text && c.ts > p.anchorTs)
     if (idx >= 0) {
