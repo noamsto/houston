@@ -23,7 +23,7 @@ const png = (name: string, size = 1) => new File([new Uint8Array(size)], name, {
 const pdf = (name: string) => new File(['x'], name, { type: 'application/pdf' })
 
 function dragEvent(type: string, el: Element, dt: Partial<DataTransfer>) {
-  const ev = createEvent(type, el) as Event & { dataTransfer?: Partial<DataTransfer> }
+  const ev = createEvent[type as 'dragOver' | 'dragEnter' | 'drop'](el) as Event & { dataTransfer?: Partial<DataTransfer> }
   ev.dataTransfer = dt
   fireEvent(el, ev)
   return ev
@@ -64,7 +64,7 @@ describe('composer file drop', () => {
 
   it('ignores a drag that carries no files', () => {
     setup()
-    const ev = dragEvent('dragenter', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
+    const ev = dragEvent('dragEnter', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
     expect(ev.defaultPrevented).toBe(false)
     expect(screen.queryByText('Drop to attach')).toBeNull()
     const drop = dragEvent('drop', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
@@ -77,18 +77,18 @@ describe('composer file drop', () => {
     try {
       setup()
       const drag = fileDrag([png('a.png')])
-      dragEvent('dragover', composer(), drag)
+      dragEvent('dragOver', composer(), drag)
       expect(screen.getByText('Drop to attach')).toBeTruthy()
       act(() => {
         vi.advanceTimersByTime(700)
       })
       expect(screen.queryByText('Drop to attach')).toBeNull()
 
-      dragEvent('dragover', composer(), drag)
+      dragEvent('dragOver', composer(), drag)
       fireEvent.keyDown(window, { key: 'Escape' })
       expect(screen.queryByText('Drop to attach')).toBeNull()
 
-      dragEvent('dragover', composer(), drag)
+      dragEvent('dragOver', composer(), drag)
       dragEvent('drop', composer(), drag)
       expect(screen.queryByText('Drop to attach')).toBeNull()
     } finally {
@@ -168,7 +168,7 @@ describe('composer file drop', () => {
     }
     render(<Harness />)
     const el = screen.getByTestId('h')
-    const over = dragEvent('dragover', el, fileDrag([png('a.png')]))
+    const over = dragEvent('dragOver', el, fileDrag([png('a.png')]))
     const drop = dragEvent('drop', el, fileDrag([png('a.png')]))
     expect(over.defaultPrevented).toBe(true)
     expect(drop.defaultPrevented).toBe(true)
