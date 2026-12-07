@@ -832,8 +832,12 @@ const (
 	crewWatchdogQuietNote     = "No visible progress for a while — the watchdog flagged it; check its terminal."
 	crewWatchdogStalledNote   = "Not progressing since launch — check its terminal."
 	crewWatchdogRunawayNote   = "Its output went off the rails — verify the pane, then kill and re-dispatch."
-	crewWatchdogUnreadNote    = "It has not read a reviewer verdict yet — its dispatcher can nudge it."
 	crewWatchdogBudgetNote    = "Paused on its token budget — see its terminal."
+
+	crewWatchdogUnreadDirectiveNote = "It hasn't read a message from its dispatcher yet — it will at its next step."
+	crewWatchdogUnreadVerdictNote   = "It hasn't read a reviewer verdict yet — its dispatcher can nudge it."
+	crewWatchdogUnreadNudgeNote     = "A message to it was typed into its pane but not accepted — check its terminal."
+	crewWatchdogUnreadNote          = "It has unread messages."
 
 	// crewWatchdogDeadNote is the stuck reason for a watchdog `failed` (dead:).
 	crewWatchdogDeadNote = "Its engine stopped — the watchdog marked it failed."
@@ -841,8 +845,9 @@ const (
 
 // watchdogClass is what a watchdog blocked prefix means for the card.
 type watchdogClass struct {
-	needsYou bool   // a human clears it at the pane: a pane Question
-	note     string // the Question text, or the stuck reason
+	needsYou    bool   // a human clears it at the pane: a pane Question
+	leadWorking bool   // the lead is still working: the note, not a stuck reason
+	note        string // the Question text, or the stuck reason
 }
 
 // watchdogPrefixes maps the reserved detail prefix of a watchdog blocked
@@ -850,8 +855,8 @@ type watchdogClass struct {
 // worker stopped making progress and may need a look (stuck). A prefix not
 // listed — load: (host load, engine-independent), or anything new — claims
 // nothing: the run reads running. dead: is posted as `failed`, so it never
-// reaches the blocked branch. Requiring the colon keeps a detail that merely
-// begins with the word from misclassifying.
+// reaches the blocked branch. unread: is worded by unreadClass. Requiring the
+// colon keeps a detail that merely begins with the word from misclassifying.
 var watchdogPrefixes = map[string]watchdogClass{
 	"prompt":     {needsYou: true, note: crewWatchdogPromptNote},
 	"quota":      {note: crewWatchdogQuotaNote},
@@ -859,14 +864,33 @@ var watchdogPrefixes = map[string]watchdogClass{
 	"quiet":      {note: crewWatchdogQuietNote},
 	"stalled":    {note: crewWatchdogStalledNote},
 	"runaway":    {note: crewWatchdogRunawayNote},
-	"unread":     {note: crewWatchdogUnreadNote},
 	"budget":     {note: crewWatchdogBudgetNote},
+}
+
+// unreadClass names what the lead has not read, from an `unread:` detail. A
+// lead the watchdog reports as working is behind on its messages, not stuck.
+// The match strings are the watchdog's own emitter text: a failed auto-nudge
+// is checked first, since it also names a dispatcher directive.
+func unreadClass(detail string) watchdogClass {
+	c := watchdogClass{note: crewWatchdogUnreadNote, leadWorking: strings.Contains(detail, "lead is working")}
+	switch {
+	case strings.Contains(detail, "auto-nudge typed but not accepted"):
+		c.note = crewWatchdogUnreadNudgeNote
+	case strings.Contains(detail, "dispatcher directive"):
+		c.note = crewWatchdogUnreadDirectiveNote
+	case strings.Contains(detail, "role verdict"):
+		c.note = crewWatchdogUnreadVerdictNote
+	}
+	return c
 }
 
 func watchdogClassOf(detail string) (watchdogClass, bool) {
 	prefix, _, ok := strings.Cut(detail, ":")
 	if !ok {
 		return watchdogClass{}, false
+	}
+	if prefix == "unread" {
+		return unreadClass(detail), true
 	}
 	c, listed := watchdogPrefixes[prefix]
 	return c, listed

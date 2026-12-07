@@ -345,7 +345,7 @@ func applyItemKinds(r *Run, items []crewview.Item, detail string) {
 	}
 	if it, ok := find("stall", "watchdog"); ok {
 		r.State = StateRunning
-		if c, ok := watchdogClassOf(it.Message); ok && !c.needsYou {
+		if c, ok := watchdogClassOf(it.Message); ok && !c.needsYou && !c.leadWorking {
 			r.Attention, r.AttentionNote = AttentionStuck, c.note
 		}
 		return
