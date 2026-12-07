@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { MobileInputBar } from './MobileInputBar'
 import { MAX_STAGED_BYTES } from './useStagedImage'
 
@@ -70,21 +70,36 @@ describe('composer file drop', () => {
     expect(names()).toHaveLength(0)
   })
 
-  it('shows the overlay while files are dragged over and hides it on leave, drop and Esc', () => {
+  it('shows the overlay while files are dragged over and hides it when dragover stops, on drop and on Esc', () => {
+    vi.useFakeTimers()
+    try {
+      setup()
+      const drag = fileDrag([png('a.png')])
+      dragEvent('dragover', composer(), drag)
+      expect(screen.getByText('Drop to attach')).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(screen.queryByText('Drop to attach')).toBeNull()
+
+      dragEvent('dragover', composer(), drag)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByText('Drop to attach')).toBeNull()
+
+      dragEvent('dragover', composer(), drag)
+      dragEvent('drop', composer(), drag)
+      expect(screen.queryByText('Drop to attach')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reports both the cap and the non-image counts', () => {
     setup()
-    const drag = fileDrag([png('a.png')])
-    dragEvent('dragenter', composer(), drag)
-    expect(screen.getByText('Drop to attach')).toBeTruthy()
-    dragEvent('dragleave', composer(), drag)
-    expect(screen.queryByText('Drop to attach')).toBeNull()
-
-    dragEvent('dragenter', composer(), drag)
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(screen.queryByText('Drop to attach')).toBeNull()
-
-    dragEvent('dragenter', composer(), drag)
-    dragEvent('drop', composer(), drag)
-    expect(screen.queryByText('Drop to attach')).toBeNull()
+    dragEvent('drop', composer(), fileDrag([png('big.png', MAX_STAGED_BYTES), png('over.png', 10), pdf('d.pdf')]))
+    const msg = screen.getByTestId('send-error').textContent ?? ''
+    expect(msg).toContain('36 MiB')
+    expect(msg).toContain('only images')
   })
 
   it('accepts a drop anywhere in the surrounding drop zone', () => {
@@ -103,7 +118,9 @@ describe('composer file drop', () => {
     const item = (file: File) => ({ kind: 'file', type: file.type, getAsFile: () => file })
     const paste = (items: unknown[]) => {
       const ev = createEvent.paste(field)
-      Object.defineProperty(ev, 'clipboardData', { value: { items } })
+      Object.defineProperty(ev, 'clipboardData', {
+        value: { items, types: (items as { kind: string; type: string }[]).map((i) => (i.kind === 'file' ? 'Files' : i.type)) },
+      })
       fireEvent(field, ev)
       return ev
     }
@@ -113,5 +130,18 @@ describe('composer file drop', () => {
     const img = paste([item(png('shot.png'))])
     expect(img.defaultPrevented).toBe(true)
     expect(names()).toHaveLength(1)
+  })
+
+  it('lets a paste that also carries text through', () => {
+    setup()
+    const field = screen.getByPlaceholderText('Send a message...')
+    const ev = createEvent.paste(field)
+    const file = png('word.png')
+    Object.defineProperty(ev, 'clipboardData', {
+      value: { types: ['text/plain', 'Files'], items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] },
+    })
+    fireEvent(field, ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(names()).toHaveLength(0)
   })
 })

@@ -12,68 +12,71 @@ export function stageDropped(files: File[], stage: (images: File[]) => number): 
   const images = files.filter((f) => f.type.startsWith('image/'))
   const notImages = files.length - images.length
   const overCap = images.length > 0 ? stage(images) : 0
-  if (overCap > 0) return skippedMessage(overCap)
-  if (notImages > 0) return `${notImages} file${notImages === 1 ? '' : 's'} skipped — only images can be attached`
-  return null
+  const parts = [
+    overCap > 0 ? skippedMessage(overCap) : '',
+    notImages > 0 ? `${notImages} file${notImages === 1 ? '' : 's'} skipped — only images can be attached` : '',
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join('; ') : null
 }
 
-/** Files on the clipboard (a pasted screenshot), empty for a plain-text paste. */
+/** Images on the clipboard (a pasted screenshot). Empty for a plain-text paste, and when text rides
+ *  along (a Word or Excel copy carries a picture of itself) so the text still pastes. */
 export function pastedFiles(e: { clipboardData: DataTransfer | null }): File[] {
-  return Array.from(e.clipboardData?.items ?? [])
-    .filter((i) => i.kind === 'file')
+  const data = e.clipboardData
+  if (!data || Array.from(data.types ?? []).some((t) => t === 'text/plain' || t === 'text/html')) return []
+  return Array.from(data.items ?? [])
+    .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))
     .flatMap((i) => i.getAsFile() ?? [])
 }
 
 /** Accepts file drags on the tab body around `anchor` (or the anchor itself when no `data-drop-zone`
- *  ancestor exists). Drags without files are left alone. Returns whether a file drag is over the zone. */
+ *  ancestor exists). Drags without files are left alone. */
 export function useFileDrop(anchor: RefObject<HTMLElement | null>, enabled: boolean, onFiles: (files: File[]) => void) {
   const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
     const zone = anchor.current?.closest<HTMLElement>(`[${DROP_ZONE_ATTR}]`) ?? anchor.current
-    if (!zone || !enabled) return
-    let depth = 0
+    if (!zone) return
+    // dragover repeats while a drag is over the zone; the timer ends the overlay once it stops,
+    // which also covers a drag cancelled or leaving the window, where no leave event is reliable.
+    let timer: ReturnType<typeof setTimeout> | undefined
     const end = () => {
-      depth = 0
+      clearTimeout(timer)
       setDragging(false)
-    }
-    const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      e.preventDefault()
-      depth++
-      setDragging(true)
     }
     const over = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
+      if (!enabled) {
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+        return
+      }
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-    }
-    const leave = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      depth = Math.max(0, depth - 1)
-      if (depth === 0) setDragging(false)
+      setDragging(true)
+      clearTimeout(timer)
+      timer = setTimeout(end, 200)
     }
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
       end()
       const files = Array.from(e.dataTransfer?.files ?? [])
-      if (files.length > 0) onFiles(files)
+      if (enabled && files.length > 0) onFiles(files)
     }
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') end()
     }
-    zone.addEventListener('dragenter', enter)
     zone.addEventListener('dragover', over)
-    zone.addEventListener('dragleave', leave)
     zone.addEventListener('drop', drop)
     window.addEventListener('keydown', esc)
+    window.addEventListener('drop', end)
+    window.addEventListener('dragend', end)
     return () => {
-      zone.removeEventListener('dragenter', enter)
       zone.removeEventListener('dragover', over)
-      zone.removeEventListener('dragleave', leave)
       zone.removeEventListener('drop', drop)
       window.removeEventListener('keydown', esc)
+      window.removeEventListener('drop', end)
+      window.removeEventListener('dragend', end)
       end()
     }
   }, [anchor, enabled, onFiles])
