@@ -23,7 +23,7 @@ export function stageDropped(files: File[], stage: (images: File[]) => number): 
  *  along (a Word or Excel copy carries a picture of itself) so the text still pastes. */
 export function pastedFiles(e: { clipboardData: DataTransfer | null }): File[] {
   const data = e.clipboardData
-  if (!data || Array.from(data.types ?? []).some((t) => t === 'text/plain' || t === 'text/html')) return []
+  if (!data || Array.from(data.types ?? []).includes('text/plain')) return []
   return Array.from(data.items ?? [])
     .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))
     .flatMap((i) => i.getAsFile() ?? [])
@@ -54,7 +54,7 @@ export function useFileDrop(anchor: RefObject<HTMLElement | null>, enabled: bool
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
       setDragging(true)
       clearTimeout(timer)
-      timer = setTimeout(end, 200)
+      timer = setTimeout(end, 600)
     }
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { useRef } from 'react'
 import { MobileInputBar } from './MobileInputBar'
+import { useFileDrop } from './useFileDrop'
 import { MAX_STAGED_BYTES } from './useStagedImage'
 
 vi.mock('../api/transcribe', () => ({
@@ -78,7 +80,7 @@ describe('composer file drop', () => {
       dragEvent('dragover', composer(), drag)
       expect(screen.getByText('Drop to attach')).toBeTruthy()
       act(() => {
-        vi.advanceTimersByTime(300)
+        vi.advanceTimersByTime(700)
       })
       expect(screen.queryByText('Drop to attach')).toBeNull()
 
@@ -143,5 +145,34 @@ describe('composer file drop', () => {
     fireEvent(field, ev)
     expect(ev.defaultPrevented).toBe(false)
     expect(names()).toHaveLength(0)
+  })
+
+  it('stages an image copied from a web page, which carries html but no plain text', () => {
+    setup()
+    const field = screen.getByPlaceholderText('Send a message...')
+    const ev = createEvent.paste(field)
+    const file = png('web.png')
+    Object.defineProperty(ev, 'clipboardData', {
+      value: { types: ['text/html', 'Files'], items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] },
+    })
+    fireEvent(field, ev)
+    expect(names()).toHaveLength(1)
+  })
+
+  it('swallows a file drop while disabled: no overlay, nothing staged, browser navigation prevented', () => {
+    const onFiles = vi.fn()
+    function Harness() {
+      const ref = useRef<HTMLDivElement>(null)
+      const dropping = useFileDrop(ref, false, onFiles)
+      return <div ref={ref} data-testid="h">{dropping ? 'Drop to attach' : 'idle'}</div>
+    }
+    render(<Harness />)
+    const el = screen.getByTestId('h')
+    const over = dragEvent('dragover', el, fileDrag([png('a.png')]))
+    const drop = dragEvent('drop', el, fileDrag([png('a.png')]))
+    expect(over.defaultPrevented).toBe(true)
+    expect(drop.defaultPrevented).toBe(true)
+    expect(screen.queryByText('Drop to attach')).toBeNull()
+    expect(onFiles).not.toHaveBeenCalled()
   })
 })
