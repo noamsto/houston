@@ -203,6 +203,10 @@ type Server struct {
 
 	debug bool
 
+	// transcribe forwards dictation clips to the configured endpoint; nil
+	// when none is configured.
+	transcribe *transcriber
+
 	// Background goroutines started by New run on ctx; Close cancels it and
 	// waits for them.
 	cancel    context.CancelFunc
@@ -285,11 +289,26 @@ type Config struct {
 
 	// Peers are the houstons whose local runs are mirrored read-only.
 	Peers []peer.Config
+
+	// TranscribeURL is the OpenAI-compatible transcription endpoint dictation
+	// forwards clips to; empty disables the route and the browser falls back
+	// to Web Speech. TranscribeModel is sent as the multipart model field and
+	// TranscribeKey, when set, as the bearer token.
+	TranscribeURL   string
+	TranscribeModel string
+	TranscribeKey   string
 }
 
 func New(cfg Config) (*Server, error) {
 	if cfg.Mode != mode.Dispatcher && cfg.Mode != mode.Tmux {
 		return nil, fmt.Errorf("server: mode must be resolved, got %q", cfg.Mode)
+	}
+	var transcribe *transcriber
+	if cfg.TranscribeURL != "" {
+		if err := validateTranscribeURL(cfg.TranscribeURL); err != nil {
+			return nil, err
+		}
+		transcribe = newTranscriber(cfg.TranscribeURL, cfg.TranscribeModel, cfg.TranscribeKey)
 	}
 
 	var instance [16]byte
@@ -378,6 +397,7 @@ func New(cfg Config) (*Server, error) {
 		pidAlive:        processAlive,
 		restartSlack:    5 * time.Second,
 		debug:           cfg.Debug,
+		transcribe:      transcribe,
 
 		claudeModStore: modStore,
 		claudeMod:      modSrv,
@@ -571,6 +591,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/workspace", s.handleWorkspace)
 	apiMux.HandleFunc("GET /api/mode", s.handleMode)
 	apiMux.HandleFunc("GET /api/hosts", s.handleHosts)
+	apiMux.HandleFunc("GET /api/transcribe", s.handleTranscribeInfo)
+	apiMux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
 	// Tmux mode leaves the command-executing routes (crew reply, dispatch,
 	// launch, repo registry) unregistered, so they 404.
 	if s.mode != mode.Tmux {

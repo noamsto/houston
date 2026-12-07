@@ -1,0 +1,21 @@
+direction: down
+ui: "composer (MobileInputBar / ChatTab)" {
+  hook: "composerHooks.ts useVoiceInput\n(NEW: MediaRecorder path)"
+  cap: "useTranscribeEnabled\n(NEW)" 
+  api: "api/transcribe.ts (NEW)"
+}
+srv: "houston server" {
+  h: "transcribe.go\nPOST /api/transcribe (NEW)"
+  v: "transcribe_vocab.go (NEW)\ncodenames, repos, branches,\nissue titles, glossary"
+  reg: "runs registry"
+}
+ep: "configured /v1/audio/transcriptions\n(e.g. voxtype Gemini adapter, loopback)"
+ui.hook -> ui.cap: enabled?
+ui.hook -> ui.api: clip blob
+ui.api -> srv.h: audio/*
+srv.h -> srv.v: build prompt
+srv.v -> srv.reg: Snapshot()
+srv.h -> ep: multipart file + model + prompt
+ep -> ui.hook: "{text} -> composer (never auto-sent)"
+fallback: "Web Speech fallback\nwhen no endpoint configured" {style.stroke-dash: 3}
+ui.hook -> fallback

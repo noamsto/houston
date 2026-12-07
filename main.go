@@ -206,7 +206,19 @@ func runServer() {
 	var repoRoots stringList
 	flag.Var(&repoRoots, "repo-root", "directory the repo registry and picker are confined to (repeatable; default $HOME/git)")
 
+	transcribeURL := flag.String("transcribe-url", "", "OpenAI-compatible transcription endpoint dictation forwards clips to (https, or http to a loopback host; empty = browser Web Speech)")
+	transcribeModel := flag.String("transcribe-model", "whisper-1", "model name sent to the transcription endpoint")
+	transcribeKeyFile := flag.String("transcribe-key-file", "", "file holding the transcription endpoint's bearer key (wins over $HOUSTON_TRANSCRIBE_KEY)")
+
 	flag.Parse()
+
+	transcribeKey, err := server.LoadTranscribeKey(*transcribeKeyFile, os.Getenv("HOUSTON_TRANSCRIBE_KEY"))
+	if err != nil {
+		log.Fatalf("invalid transcribe key: %v", err)
+	}
+	// Before the mode probe and anything else that spawns tmux, dispatch or
+	// crew, so no child inherits the key.
+	_ = os.Unsetenv("HOUSTON_TRANSCRIBE_KEY")
 
 	// Configure slog
 	logLevel := slog.LevelInfo
@@ -284,6 +296,9 @@ func runServer() {
 		Debug:           *debug,
 		ClaudeModSocket: claudeModSocket,
 		Peers:           peerConfigs,
+		TranscribeURL:   *transcribeURL,
+		TranscribeModel: *transcribeModel,
+		TranscribeKey:   transcribeKey,
 	})
 	if err != nil {
 		log.Fatalf("failed to create server: %v", err)

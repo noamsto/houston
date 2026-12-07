@@ -1,12 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatTab } from './ChatTab'
+import { transcribeClip } from '../api/transcribe'
 import { QuestionCard } from './QuestionCard'
 import type { Run } from '../api/runs'
 import type { Prompt, QuestionState } from '../api/answer'
 import type { ChatPage, ChatToolDetail, ChatUpdate } from '../api/chat'
 import { installFakeEventSource } from '../testing/fakeEventSource'
 import type { FakeEventSourceHandle } from '../testing/fakeEventSource'
+
+// Keeps the composer's capability probe out of the fetch mock these tests assert on.
+const transcribe = vi.hoisted(() => ({ enabled: false }))
+vi.mock('../api/transcribe', () => ({
+  fetchTranscribeEnabled: () => Promise.resolve(transcribe.enabled),
+  transcribeClip: vi.fn(),
+}))
 
 const now = 1_800_000_000_000 // fixed ms
 const REVEAL_TICK_MS = 1000 / 16
@@ -103,6 +111,7 @@ function mockMatchMedia(matches: boolean) {
 let fake: FakeEventSourceHandle
 
 beforeEach(() => {
+  transcribe.enabled = false
   localStorage.clear()
   fake = installFakeEventSource()
   mockMatchMedia(false)
@@ -1333,6 +1342,70 @@ describe('ChatTab', () => {
         expect(message()).toBeTruthy()
         expect(sendBtn()).toBeTruthy()
         expect(screen.getByText(askBanner.text)).toBeTruthy()
+      })
+
+      // A recorder whose stop event fires synchronously, as the browser's does not.
+      function stubRecording() {
+        transcribe.enabled = true
+        const track = { stop: vi.fn() }
+        vi.stubGlobal('navigator', {
+          ...navigator,
+          mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
+        })
+        vi.stubGlobal('MediaRecorder', class {
+          static isTypeSupported = () => true
+          mimeType = 'audio/webm'
+          ondataavailable: ((e: { data: Blob }) => void) | null = null
+          onstop: (() => void) | null = null
+          start() {}
+          stop() {
+            this.ondataavailable?.({ data: new Blob(['audio']) })
+            this.onstop?.()
+          }
+        })
+        localStorage.setItem(draftKey, JSON.stringify({ t: 'half a thought', at: Date.now() }))
+        // The page loads without the question; it arrives live after the recording began.
+        const opts = { ...pendingOpts(), page: page('e1', [userChunk('u1', 1, 'hello there')]) }
+        return { track, opts, stored: localStorage.getItem(draftKey) }
+      }
+
+      it('drops a clip that finishes transcribing after question mode began', async () => {
+        const { opts, stored } = stubRecording()
+        let finish: (r: { ok: true; text: string }) => void = () => {}
+        vi.mocked(transcribeClip).mockReturnValue(new Promise((r) => { finish = r }))
+        await renderReady(blockedAsk, opts)
+
+        fireEvent.click(await screen.findByTitle('Voice input'))
+        fireEvent.click(await screen.findByTitle('Stop recording'))
+        await screen.findByTitle('Transcribing…')
+        expect((message() as HTMLTextAreaElement).readOnly).toBe(true)
+
+        act(() => {
+          fake.instances[0].emit('updates', [askCall({ status: 'in_progress' })])
+        })
+        await waitFor(() => expect(message()).toBeNull())
+        await act(async () => finish({ ok: true, text: 'dictated words' }))
+
+        expect(transcribeClip).toHaveBeenCalledTimes(1)
+        expect(localStorage.getItem(draftKey)).toBe(stored)
+      })
+
+      it('discards a recording still live when question mode begins, without transcribing it', async () => {
+        const { track, opts, stored } = stubRecording()
+        await renderReady(blockedAsk, opts)
+
+        fireEvent.click(await screen.findByTitle('Voice input'))
+        await screen.findByTitle('Stop recording')
+        expect(track.stop).not.toHaveBeenCalled()
+
+        act(() => {
+          fake.instances[0].emit('updates', [askCall({ status: 'in_progress' })])
+        })
+        await waitFor(() => expect(message()).toBeNull())
+
+        expect(track.stop).toHaveBeenCalled()
+        expect(transcribeClip).not.toHaveBeenCalled()
+        expect(localStorage.getItem(draftKey)).toBe(stored)
       })
 
       it('keeps a dialog-kind note as is even in question mode', async () => {

@@ -268,14 +268,14 @@ function Composer({ run, suggestion, questionMode, onSend }: {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const disabled = !run.caps.terminal
   const address: TerminalAddress = { kind: 'run', id: run.id }
-  const voice = useVoiceInput(setText)
+  const voice = useVoiceInput(setText, setError)
   useLayoutEffect(() => {
     if (textareaRef.current) autoGrow(textareaRef.current)
   }, [text, questionMode])
-  const { listening, toggle: toggleVoice } = voice
+  const { listening, transcribing, cancel: cancelVoice } = voice
   useEffect(() => {
-    if (questionMode && listening) toggleVoice()
-  }, [questionMode, listening, toggleVoice])
+    if (questionMode && (listening || transcribing)) cancelVoice()
+  }, [questionMode, listening, transcribing, cancelVoice])
 
   // Esc is the user's stop-the-agent key, so it never takes the in-flight
   // gate; only text/image sends do. A failure is shown until the next action
@@ -381,6 +381,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
               ref={textareaRef}
               value={text}
               disabled={disabled}
+              readOnly={voice.transcribing}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -394,7 +395,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
             <div className="composer-actions">
               <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFile} />
               <AttachButton disabled={disabled || sending} onClick={() => fileInputRef.current?.click()} />
-              {voice.supported && <VoiceButton listening={voice.listening} disabled={disabled} onClick={voice.toggle} />}
+              {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} disabled={disabled} onClick={voice.toggle} />}
               {!disabled && commandsToggle}
               {escButton}
               <div className="composer-spacer" />

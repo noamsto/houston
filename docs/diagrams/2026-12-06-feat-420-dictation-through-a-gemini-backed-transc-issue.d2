@@ -1,0 +1,9 @@
+direction: down
+composer: "MobileInputBar.tsx / ChatTab.tsx\ncomposer" 
+hook: "composerHooks.ts\nuseVoiceInput"
+speech: "browser Web Speech API\n(en-US, mangles tool names)"
+composer -> hook: mic button
+hook -> speech: SpeechRecognition
+speech -> composer: transcript
+miss: "no server transcription,\nno crew vocabulary" {style.stroke-dash: 3}
+hook -> miss

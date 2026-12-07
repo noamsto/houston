@@ -11,16 +11,17 @@ export function AttachButton({ onClick, disabled }: { onClick: () => void; disab
   )
 }
 
-export function VoiceButton({ listening, onClick, disabled }: { listening: boolean; onClick: () => void; disabled?: boolean }) {
+export function VoiceButton({ listening, busy, onClick, disabled }: { listening: boolean; busy?: boolean; onClick: () => void; disabled?: boolean }) {
+  const label = busy ? 'Transcribing…' : listening ? 'Stop recording' : 'Voice input'
   return (
     <button
       type="button"
       className={`composer-btn${listening ? ' composer-btn--recording' : ''}`}
       style={tapSize}
-      title={listening ? 'Stop recording' : 'Voice input'}
-      aria-label={listening ? 'Stop recording' : 'Voice input'}
+      title={label}
+      aria-label={label}
       aria-pressed={listening}
-      disabled={disabled}
+      disabled={disabled || busy}
       onClick={onClick}
     >
       <span aria-hidden="true">🎤</span>
