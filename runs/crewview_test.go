@@ -195,7 +195,7 @@ func TestCrewRunsFromViewWatchdogPrefixes(t *testing.T) {
 		{"quiet: pane unchanged for 1800s", AttentionStuck, crewWatchdogQuietNote},
 		{"stalled: no output for 300s", AttentionStuck, crewWatchdogStalledNote},
 		{"runaway: sentinel tokens leaked", AttentionStuck, crewWatchdogRunawayNote},
-		{"unread: lead has not read the verdict", AttentionStuck, crewWatchdogUnreadNote},
+		{"unread: role verdict undelivered for 700s", AttentionStuck, crewWatchdogUnreadVerdictNote},
 		{"budget: token budget reached", AttentionStuck, crewWatchdogBudgetNote},
 		{"load: 1m load 9 on 8 cores", AttentionNone, ""},
 		{"mystery: x", AttentionNone, ""},
@@ -210,6 +210,51 @@ func TestCrewRunsFromViewWatchdogPrefixes(t *testing.T) {
 			if r.State != StateRunning || r.Question != nil || r.Attention != c.att || r.AttentionNote != c.note ||
 				r.Crew.Detail != "" || r.blockedSince != 0 {
 				t.Errorf("got %+v detail %q blockedSince %d", r.Run, r.Crew.Detail, r.blockedSince)
+			}
+		})
+	}
+}
+
+// A working lead is behind on its messages, not stuck: it gets no run attention,
+// while the Crew tab still names what is unread. The first two and the nudge
+// case follow the watchdog's emitter (crew/internal/stall/probe_detectors.go d6).
+func TestCrewRunsFromViewUnreadAttention(t *testing.T) {
+	cases := []struct {
+		msg string
+		att Attention
+	}{
+		{"unread: dispatcher directive undelivered for 659s — lead is working but has not reached a peek seam (long stage or idle on a background task)", AttentionNone},
+		{"unread: role verdict undelivered for 700s — lead is working but has not read it; nudge it (`crew nudge <lead>`) to run `crew await`", AttentionNone},
+		{"unread: dispatcher directive undelivered for 659s — auto-nudge typed but not accepted (pane busy); verify the pane with crew where", AttentionStuck},
+		{"unread: role verdict undelivered for 700s", AttentionStuck},
+	}
+	for _, c := range cases {
+		t.Run(c.msg, func(t *testing.T) {
+			v := oneWorker("blocked", new(c.msg), 0)
+			v.Attention = []crewview.Item{{ID: "w", Crew: "c1", Branch: "feat/x", Origin: "local", Kind: "watchdog", Message: c.msg}}
+			r := crewRunsFromView(v, nil).local["feat/x"]
+			if r.State != StateRunning || r.Question != nil || r.Attention != c.att {
+				t.Errorf("got state %q attention %q, want running %q", r.State, r.Attention, c.att)
+			}
+		})
+	}
+}
+
+// The Crew tab names what is unread for every unread shape, working or not.
+func TestUnreadItemMessageNames(t *testing.T) {
+	cases := []struct {
+		msg  string
+		want string
+	}{
+		{"unread: dispatcher directive undelivered for 659s — lead is working but has not reached a peek seam (long stage or idle on a background task)", crewWatchdogUnreadDirectiveNote},
+		{"unread: dispatcher directive undelivered for 659s — auto-nudge typed but not accepted (pane busy); verify the pane with crew where", crewWatchdogUnreadNudgeNote},
+		{"unread: role verdict undelivered for 700s — lead is working but has not read it; nudge it (`crew nudge <lead>`) to run `crew await`", crewWatchdogUnreadVerdictNote},
+		{"unread: 2 messages undelivered for 700s", crewWatchdogUnreadNote},
+	}
+	for _, c := range cases {
+		t.Run(c.msg, func(t *testing.T) {
+			if got := itemMessage(crewview.Item{Kind: "watchdog", Message: c.msg}); got != c.want {
+				t.Errorf("itemMessage = %q, want %q", got, c.want)
 			}
 		})
 	}
