@@ -79,21 +79,23 @@ the allowlist that bounds it lives there, not on the socket:
 
 - `POST /api/runs/:id/input` (run address) — same resolution ladder as the WS
   route (503/404/409/409/409/503) before the body is even read. Body is one of:
-  `{"type":"text","text":"..."}` (literal text, then Enter — `tmux.Client.SendKeys` sends it as
-  `send-keys -l -- <chunk>` in ≤ 8 KiB chunks, backslash-escaping a chunk's trailing `;` because tmux
-  drops it as a command separator, and waits `enterSettle` before Enter so a TUI agent doesn't read
-  text+Enter as one paste and turn the Enter into a newline). Text containing a CR or LF is instead
-  delivered as a bracketed paste, since agent TUIs drop LF bytes typed through `send-keys -l`
-  (breaks vanish and lines run together): `tmux load-buffer -b houston-<random> -` takes the text on
-  stdin (never argv), `paste-buffer -p -d -b … -t <pane>` pastes it, and `delete-buffer` removes the
-  buffer if the paste fails; a paste failure is a partial delivery. The same `settle`+Enter follows.
-  `/answer` typed text and image sends go through the same helper. The pane WebSocket stays raw typing,
+  `{"type":"text","text":"..."}` (text, then Enter — `tmux.Client.SendPasted` always delivers the
+  text as one bracketed paste, so an agent TUI inserts it verbatim instead of interpreting each key:
+  a typed leading `I` is a command in a vim-style composer's normal mode and was swallowed, and a
+  trailing `;` or text over 8 KiB needs no chunking or escaping. `tmux load-buffer -b
+  houston-<random> -` takes the text on stdin (never argv), `paste-buffer -p -d -b … -t <pane>`
+  pastes it, and `delete-buffer` removes the buffer if the paste fails; a paste failure is a partial
+  delivery. `enterSettle` then passes before Enter so a TUI agent doesn't read text+Enter as one
+  paste and turn the Enter into a newline). The vim-normal-mode cause is a hypothesis: the
+  real-tmux test uses a raw-mode stand-in, not Claude Code. `tmux.Client.SendKeys` is unchanged
+  (`send-keys -l -- <chunk>` in ≤ 8 KiB chunks with a trailing `;` escaped; text with a CR or LF
+  pastes) and still serves `/answer`'s Other-field typing. The pane WebSocket stays raw typing,
   `{"type":"key","key":"<terminalKeys>"}` (one key, no Enter — 400 if `key`
   isn't in the `terminalKeys` allowlist in `server/runs_terminal.go`: Escape,
   C-c, Enter, Tab, BTab, Up, Down, M-p, C-o, C-z, y, n, 1–9), or
   `{"type":"image","text":"...","images":[...]}` (temp-file paths + text,
-  then Enter). Text and image `text` longer than 256 KiB is 413 `text too long`
-  before any `send-keys`. `SendKeys` uses the request context, so a client
+  then Enter, pasted the same way). Text and image `text` longer than 256 KiB is 413 `text too long`
+  before any `send-keys`. `SendPasted` uses the request context, so a client
   disconnect stops later chunks and never sends Enter after cancel. Max body 50 MiB; an
   oversized body is 413. A send that already delivered a chunk and then fails
   or is cancelled is 502 with body `{"partial":true}`. Success is 204 with no body. Because the allowlist

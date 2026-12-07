@@ -161,6 +161,9 @@ func (p *restartFakePanes) captureCalls() int {
 func (*restartFakePanes) SendKeys(context.Context, tmux.Pane, string, bool) error {
 	return errors.New("unused")
 }
+func (*restartFakePanes) SendPasted(context.Context, tmux.Pane, string, bool) error {
+	return errors.New("unused")
+}
 func (*restartFakePanes) SendSpecialKey(tmux.Pane, string) error { return errors.New("unused") }
 func (*restartFakePanes) PaneInMode(tmux.Pane) (bool, error)     { return false, errors.New("unused") }
 

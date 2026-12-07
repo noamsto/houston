@@ -55,6 +55,8 @@ type claudeRecord struct {
 	Origin           *claudeOrigin   `json:"origin"`
 	Attachment       *claudeAttach   `json:"attachment"`
 	ToolUseResult    json.RawMessage `json:"toolUseResult"`
+	Operation        string          `json:"operation"`
+	Content          json.RawMessage `json:"content"` // queue-operation: string, else ignored
 }
 
 type claudeOrigin struct {
@@ -125,6 +127,8 @@ func (c *claude) decodeLine(line []byte, lineOffset int64, dir, sid string) []Up
 		return decodeAssistant(rec, ts, nextID)
 	case "attachment":
 		return decodeAttachment(rec, ts, nextID)
+	case "queue-operation":
+		return decodeQueueOperation(rec, ts, nextID)
 	default:
 		return nil
 	}
@@ -266,6 +270,32 @@ func decodeAttachment(rec claudeRecord, ts int64, nextID func() string) []Update
 		return nil
 	}
 	return []Update{userChunk(nextID(), ts, a.Prompt, nil)}
+}
+
+// decodeQueueOperation maps Claude's input-queue log rows so Chat can tell a
+// message waiting in the engine from a lost one. Text rides only enqueue and
+// remove; background-task notifications already render via their attachment.
+func decodeQueueOperation(rec claudeRecord, ts int64, nextID func() string) []Update {
+	switch rec.Operation {
+	case "enqueue", "dequeue", "remove", "popAll":
+	default:
+		return nil
+	}
+	up := Update{
+		ID:            nextID(),
+		TS:            ts,
+		SessionUpdate: SessionUpdateQueueOperation,
+		Meta:          map[string]any{"operation": rec.Operation},
+	}
+	if rec.Operation != "enqueue" && rec.Operation != "remove" {
+		return []Update{up}
+	}
+	var text string
+	if json.Unmarshal(rec.Content, &text) != nil {
+		return []Update{up}
+	}
+	up.Content = []Content{textContent(text)}
+	return []Update{up}
 }
 
 func (c *claude) logOnce(kind string) {

@@ -436,7 +436,7 @@ describe('ChatTab', () => {
     }
   })
 
-  it('a failed Send keeps the text, shows the error, and leaves no optimistic bubble', async () => {
+  it('a failed Send keeps the text and shows the error in the composer and on a failed bubble', async () => {
     const { fetchMock } = await renderReady({}, { page: page('e1', []) })
     fetchMock.mockImplementation((url: string) => {
       if (url.includes('/input')) return Promise.resolve({ status: 500, ok: false, json: async () => ({}), text: async () => 'boom' } as Response)
@@ -449,7 +449,97 @@ describe('ChatTab', () => {
 
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('HTTP 500'))
     expect(textarea.value).toBe('ping the server')
-    expect(document.querySelector('.chat-optimistic')).toBeNull()
+    const bubble = document.querySelector('.chat-optimistic.failed') as HTMLElement
+    expect(bubble.querySelector('.chat-optimistic-flag')?.textContent).toBe('Not sent: HTTP 500')
+  })
+
+  it('a failed bubble offers Resend (fresh pending bubble, old one gone) and Dismiss', async () => {
+    const { fetchMock } = await renderReady({}, { page: page('e1', []) })
+    let fail = true
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes('/input')) return Promise.resolve(fail ? ({ status: 500, ok: false, json: async () => ({}), text: async () => 'boom' } as Response) : okResponse())
+      return Promise.resolve(jsonResponse(page('e1', [])))
+    })
+    fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'ping' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeTruthy())
+    const oldId = document.querySelector('.chat-optimistic')?.getAttribute('data-id')
+
+    fail = false
+    fireEvent.click(screen.getByRole('button', { name: /^Resend/ }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeNull())
+    const bubbles = document.querySelectorAll('.chat-optimistic')
+    expect(bubbles).toHaveLength(1)
+    expect(bubbles[0].getAttribute('data-id')).not.toBe(oldId)
+    expect(bubbles[0].classList.contains('pending')).toBe(true)
+    const posts = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/input'))
+    expect(posts).toHaveLength(2)
+    expect(JSON.parse(String((posts[1] as [string, RequestInit])[1].body))).toEqual({ type: 'text', text: 'ping' })
+
+    fail = true
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'again' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /^Dismiss/ }))
+    expect(document.querySelector('.chat-optimistic.failed')).toBeNull()
+  })
+
+  describe('queued and undelivered messages', () => {
+    const enqueue = (id: string, seq: number, text: string): ChatUpdate => ({
+      id, seq, ts: seq * 1000, sessionUpdate: 'queue_operation', _meta: { operation: 'enqueue' },
+      content: [{ type: 'content', content: { type: 'text', text } }],
+    })
+    const QUEUED = "Queued \u2014 sends when the agent's turn ends"
+    const UNDELIVERED = 'Not delivered \u2014 the session ended first'
+
+    it('a sent message matching an enqueue row shows the queued flag', async () => {
+      await renderReady({}, { page: page('e1', [enqueue('q1', 1, 'later')]) })
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'later' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      // anchorTs is the enqueue row's ts, so only a later enqueue matches.
+      act(() => { fake.instances[0].emit('updates', [enqueue('q2', 2, 'later')]) })
+      await waitFor(() => expect(document.querySelector('.chat-optimistic.queued .chat-optimistic-flag')?.textContent).toBe(QUEUED))
+    })
+
+    it('a terminal-typed queue entry renders without a bubble of ours, undelivered once the session ends', async () => {
+      const r = await renderReady({}, { page: page('e1', [enqueue('q1', 1, 'typed there')]) })
+      expect(document.querySelector('.chat-optimistic.queued .chat-optimistic-flag')?.textContent).toBe(QUEUED)
+      r.rerender(<ChatTab run={{ ...r.run, state: 'done' }} now={now} />)
+      expect(document.querySelector('.chat-optimistic.undelivered .chat-optimistic-flag')?.textContent).toBe(UNDELIVERED)
+      expect(screen.queryByRole('button', { name: /^Resend/ })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss: typed there' }))
+      expect(document.querySelector('.chat-optimistic')).toBeNull()
+    })
+
+    it('undelivered after the session ends, with no Resend (nothing to resend into)', async () => {
+      const r = await renderReady({}, { page: page('e1', []) })
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'later' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(document.querySelector('.chat-optimistic.pending')).toBeTruthy())
+      act(() => { fake.instances[0].emit('updates', [enqueue('q2', 2, 'later')]) })
+      expect(document.querySelector('.chat-optimistic.queued')).toBeTruthy()
+      r.rerender(<ChatTab run={{ ...r.run, state: 'done' }} now={now} />)
+      expect(document.querySelector('.chat-optimistic.undelivered .chat-optimistic-flag')?.textContent).toBe(UNDELIVERED)
+      expect(screen.queryByRole('button', { name: /^Resend/ })).toBeNull()
+    })
+
+    it('undelivered when the chat epoch changes while the message is unconfirmed', async () => {
+      const r = await renderReady({}, { page: page('e1', []) })
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'later' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(document.querySelector('.chat-optimistic.pending')).toBeTruthy())
+      r.fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(page('e2', []))))
+      act(() => { fake.instances[0].emit('reset', '') })
+      await waitFor(() => expect(document.querySelector('.chat-optimistic.undelivered')).toBeTruthy())
+      r.fetchMock.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: /^Resend/ }))
+      await waitFor(() => expect(document.querySelector('.chat-optimistic.undelivered')).toBeNull())
+      const posts = r.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/input'))
+      expect(posts).toHaveLength(1)
+      expect(JSON.parse(String((posts[0] as [string, RequestInit])[1].body))).toEqual({ type: 'text', text: 'later' })
+      expect(document.querySelectorAll('.chat-optimistic.pending')).toHaveLength(1)
+    })
   })
 
   describe('durable drafts and staged attachments', () => {
@@ -510,7 +600,7 @@ describe('ChatTab', () => {
       expect(storedDraft()).toBeNull()
     })
 
-    it('a timed-out send keeps the full multi-line text, stored draft and no optimistic bubble', async () => {
+    it('a timed-out send keeps the full multi-line text, stored draft and a failed bubble', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
       fetchMock.mockImplementation((url: string) => {
         if (url.includes('/input')) return Promise.reject(new DOMException('x', 'TimeoutError'))
@@ -526,7 +616,7 @@ describe('ChatTab', () => {
         ),
       )
       expect(textarea().value).toBe(body)
-      expect(document.querySelector('.chat-optimistic')).toBeNull()
+      expect(document.querySelector('.chat-optimistic.failed')).toBeTruthy()
       expect(storedDraft()).toBe(body)
     })
 

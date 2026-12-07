@@ -99,6 +99,7 @@
               air # hot reload
               just
               tmux
+              python3 # tmux paste integration test composer
               nodejs
             ] ++ config.pre-commit.settings.enabledPackages;
 

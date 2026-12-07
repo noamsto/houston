@@ -23,6 +23,7 @@ const maxInputText = 256 << 10
 type runPaneOps interface {
 	ResolvePane(paneID string) (tmux.Pane, error)
 	SendKeys(ctx context.Context, p tmux.Pane, keys string, enter bool) error
+	SendPasted(ctx context.Context, p tmux.Pane, text string, enter bool) error
 	SendSpecialKey(p tmux.Pane, key string) error
 	CapturePaneWidth(p tmux.Pane, lines int) (string, int, error)
 	PaneInMode(p tmux.Pane) (bool, error)
@@ -156,7 +157,7 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 			inputOutcome(w, id, pane, in, http.StatusBadRequest, "empty text")
 			return
 		}
-		err = s.runPanes.SendKeys(r.Context(), pane, in.Text, true)
+		err = s.runPanes.SendPasted(r.Context(), pane, in.Text, true)
 	case "key":
 		if !terminalKeys[in.Key] {
 			inputOutcome(w, id, pane, in, http.StatusBadRequest, "key not allowed")
@@ -181,7 +182,7 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 		if in.Text != "" {
 			message += " " + in.Text
 		}
-		err = s.runPanes.SendKeys(r.Context(), pane, message, true)
+		err = s.runPanes.SendPasted(r.Context(), pane, message, true)
 	default:
 		inputOutcome(w, id, pane, in, http.StatusBadRequest, "unknown input type")
 		return

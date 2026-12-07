@@ -1,0 +1,16 @@
+direction: down
+send: ChatTab handleSend\nkeeps failed bubble + Resend {style.stroke: green}
+input: handleRunInput -> SendPasted {style.stroke: green}
+tmux: tmux/client.go SendPasted\nbracketed paste {style.stroke: green}
+tui: Claude Code composer
+tx: transcript JSONL
+reader: chat/claude.go\nemits queue_operation {style.stroke: green}
+model: chatModel deriveBubbles\npending | queued | unconfirmed |\nundelivered | failed {style.stroke: green}
+send -> input
+input -> tmux: text intact
+tmux -> tui
+tui -> tx
+tx -> reader
+reader -> model: FIFO queue fold
+send -> model
+model -> send: Resend

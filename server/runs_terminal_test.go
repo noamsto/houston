@@ -27,6 +27,7 @@ type sentInput struct {
 	keys    string
 	enter   bool
 	special bool
+	pasted  bool
 }
 
 // fakeRunPanes stands in for tmux. Its call log is the only way to prove a
@@ -83,6 +84,13 @@ func (f *fakeRunPanes) SendKeys(ctx context.Context, p tmux.Pane, keys string, e
 	defer f.mu.Unlock()
 	f.lastCtx = ctx
 	return f.send(sentInput{pane: p, keys: keys, enter: enter}, "text:"+keys)
+}
+
+func (f *fakeRunPanes) SendPasted(ctx context.Context, p tmux.Pane, text string, enter bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastCtx = ctx
+	return f.send(sentInput{pane: p, keys: text, enter: enter, pasted: true}, "text:"+text)
 }
 
 func (f *fakeRunPanes) SendSpecialKey(p tmux.Pane, key string) error {
@@ -341,7 +349,7 @@ func TestRunInputText(t *testing.T) {
 	}
 
 	_, sent := panes.calls()
-	want := sentInput{pane: tmux.Pane{ID: "%42", Session: "s"}, keys: "echo hi", enter: true}
+	want := sentInput{pane: tmux.Pane{ID: "%42", Session: "s"}, keys: "echo hi", enter: true, pasted: true}
 	if len(sent) != 1 || sent[0] != want {
 		t.Fatalf("sent %+v, want [%+v]", sent, want)
 	}
@@ -439,8 +447,8 @@ func TestRunInputImage(t *testing.T) {
 	path, _, _ := strings.Cut(msg.keys, " ")
 	t.Cleanup(func() { _ = os.Remove(path) })
 
-	if !msg.enter || msg.special {
-		t.Errorf("sent %+v, want literal text followed by Enter", msg)
+	if !msg.enter || msg.special || !msg.pasted {
+		t.Errorf("sent %+v, want pasted text followed by Enter", msg)
 	}
 	if !strings.HasSuffix(msg.keys, " caption") {
 		t.Errorf("message %q does not end with the caption", msg.keys)

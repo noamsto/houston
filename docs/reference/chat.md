@@ -111,6 +111,42 @@ A user bubble (transcript or optimistic) with more than 8 lines or 600 character
 - **Unconfirmed**: `sentAt` (browser clock) only drives the flag; a bubble with no
   match 30s after send shows "not confirmed" but is kept.
 - Image sends create no bubble, so nothing reconciles for them.
+- **Bubble states** (`deriveBubbles`, `chatModel.ts`): every unconfirmed bubble is one of
+  `pending` (dimmed, the only dimmed state), `queued`, `unconfirmed`, `undelivered` or
+  `failed`. `Optimistic` records the chat `epoch` at send (`useRunChat` exposes it) plus an
+  optional `status: 'failed'` and `reason`.
+  - `failed`: the send request errored. The bubble stays with "Not sent: <reason>", Resend
+    and Dismiss (the composer keeps the draft and shows the error too). Failed bubbles are
+    reconciled like any other: a matching user chunk after the anchor (the send really
+    arrived) confirms and removes the bubble.
+  - `queued`: matches a still-enqueued `queue_operation` entry (`queuedMessages`: FIFO fold
+    in seq order; `remove` deletes the first entry with the same normalized text, no match is
+    a no-op; `popAll` empties). Matching uses normalized text and `entry.ts > anchorTs`,
+    oldest bubble first, each entry once. Flag: "Queued — sends when the agent's turn ends".
+  - `undelivered`: the chat epoch differs from the bubble's, or the session ended (run state
+    `done`/`failed`) while the bubble is matched to a queue entry; an unmatched bubble stays
+    `pending`/`unconfirmed` on a session end alone. Flag: "Not delivered — the session ended
+    first" with Dismiss (also hides a terminal-typed queue entry) and Resend, shown only
+    while the run can take input (`canAnswer`).
+  - Flags are `role="status"`; Resend and Dismiss carry `aria-label`s naming their message.
+  - Resend goes through `handleSend`: a fresh pending bubble replaces the old one, and the
+    old queue entry is hidden so it cannot reappear as a terminal-typed one.
+  - Queue entries no bubble claimed (typed in the terminal) render as their own `queued`
+    bubbles, `undelivered` once the session ends. After an epoch change the old session's
+    rows leave the stream, so these can no longer show as undelivered.
+  - Flagged states use `opacity: 1` and `color: var(--bg)` on the accent bubble (flag and
+    action buttons); `src/theme/chatFlagContrast.test.ts` computes the WCAG ratio from the theme tokens.
+- **Queue rows** (`chat/claude.go` `decodeQueueOperation`): Claude Code's `queue-operation`
+  transcript rows become `sessionUpdate: "queue_operation"` with `_meta.operation` of
+  `enqueue`, `dequeue`, `remove` or `popAll` (other operations are dropped). `enqueue` and
+  `remove` carry the message text as a text `content` block when the row's `content` is a
+  string; a non-string (array) `content` yields an update with no text. An `enqueue` or
+  `remove` whose text contains `<task-notification>` is still emitted so the FIFO stays
+  aligned with its `dequeue`; the UI hides such entries (the attachment already renders). A
+  `remove` with no matching text is a no-op. Rows from a session that has ended leave the stream
+  on an epoch change, so a message queued from the terminal cannot later show as undelivered.
+  The kind is not a message: `buildItems` ignores it, and the ring and `/chat/tool` treat it
+  like any other update.
 
 ### Answering from Chat
 

@@ -1,0 +1,17 @@
+direction: down
+send: ChatTab handleSend {
+  shape: rectangle
+}
+input: server/runs_terminal.go\nhandleRunInput -> SendKeys
+tmux: tmux/client.go SendKeys\nsend-keys -l (typed keys)
+tui: Claude Code composer\n(vim NORMAL: leading I = command)
+tx: transcript JSONL\nqueue-operation rows
+reader: chat/claude.go decodeLine\nDROPS queue-operation
+bubble: chatModel reconcileOptimistic\nunmatched after 30s = "not confirmed"
+send -> input
+input -> tmux
+tmux -> tui: first char swallowed
+tui -> tx
+tx -> reader
+reader -> bubble: queued and lost look the same
+send -> bubble: failed send removes bubble

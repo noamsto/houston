@@ -7,6 +7,7 @@ export type SessionUpdateKind =
   | 'tool_call'
   | 'tool_call_update'
   | 'plan'
+  | 'queue_operation'
 
 export interface ChatContentBlock {
   type: 'text'
