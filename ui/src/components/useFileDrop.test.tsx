@@ -64,7 +64,7 @@ describe('composer file drop', () => {
 
   it('ignores a drag that carries no files', () => {
     setup()
-    const ev = dragEvent('dragEnter', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
+    const ev = dragEvent('dragOver', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
     expect(ev.defaultPrevented).toBe(false)
     expect(screen.queryByText('Drop to attach')).toBeNull()
     const drop = dragEvent('drop', composer(), { types: ['text/plain'], files: [] as unknown as FileList })
