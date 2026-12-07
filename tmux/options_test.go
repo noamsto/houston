@@ -205,3 +205,14 @@ func TestPaneOptionsFromRowCwd(t *testing.T) {
 		t.Errorf("Cwd = %q, want /x", got)
 	}
 }
+
+func TestWithoutSuper(t *testing.T) {
+	in := []PaneOptions{{PaneID: "%1", CrewRole: CrewRoleSuper}, {PaneID: "%2", CrewRole: "critic"}}
+	got := WithoutSuper(in)
+	if got[0].CrewRole != "" || got[1].CrewRole != "critic" {
+		t.Errorf("roles = %q/%q, want the super marker cleared and others kept", got[0].CrewRole, got[1].CrewRole)
+	}
+	if in[0].CrewRole != CrewRoleSuper {
+		t.Errorf("input mutated: %+v", in[0])
+	}
+}

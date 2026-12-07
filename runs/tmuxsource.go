@@ -59,6 +59,7 @@ func (s *TmuxSource) Run(ctx context.Context, out chan<- Delta) error {
 		if winErr == nil && paneErr == nil {
 			if !s.crew {
 				wins = tmux.WithoutCrew(wins)
+				panes = tmux.WithoutSuper(panes)
 			}
 			now := map[string]bool{}
 			for _, d := range deltasFromTmux(wins, panes, s.projects.project) {
@@ -136,13 +137,16 @@ func deltasFromTmux(wins []tmux.WindowOptions, panes []tmux.PaneOptions, project
 				CheckState: unsentinel(w.PRCheckState), Mergeable: unsentinel(w.PRMergeable),
 			}
 		}
-		if w.CrewName != "" {
+		if isDispatcherPane(p, w) {
+			r.Crew = &CrewRef{Codename: dispatcherCrewName}
+			if w.CrewName == dispatcherCrewName {
+				r.Crew.Color = tmuxColorToHex(w.CrewColor)
+			}
+			r.Role = RoleDispatcher
+			r.SuperPane = p.IsSuper()
+		} else if w.CrewName != "" {
 			r.Crew = &CrewRef{Codename: w.CrewName, Color: tmuxColorToHex(w.CrewColor)}
 			r.Role = RoleWorker
-			if w.CrewName == dispatcherCrewName {
-				r.Role = RoleDispatcher
-				r.SuperPane = p.IsSuper()
-			}
 		}
 		out = append(out, Delta{Source: "tmux", Key: p.PaneID, Run: r})
 	}
@@ -171,4 +175,11 @@ func unsentinel(v string) string {
 		return ""
 	}
 	return v
+}
+
+// isDispatcherPane reports whether p hosts a dispatcher. A plain dispatcher is
+// known only by its window's @crew_name; the super pane also carries a pane
+// option that moves with it, so it stays a dispatcher in any window.
+func isDispatcherPane(p tmux.PaneOptions, w tmux.WindowOptions) bool {
+	return w.CrewName == dispatcherCrewName || p.IsSuper()
 }

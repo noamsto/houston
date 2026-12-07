@@ -102,6 +102,20 @@ func TestJoinDispatchers(t *testing.T) {
 		{"no dispatcher reported", func(f *joinFixture) { f.ov.Workers[0].Dispatcher = nil }, none},
 		{"no engine status", func(f *joinFixture) { f.panes[0].ClaudeStatus = "" }, none},
 		{"window is not a dispatcher", func(f *joinFixture) { f.wins[0].CrewName = "bronze" }, none},
+		{"super pane in a worker-named window", func(f *joinFixture) {
+			f.wins[0].CrewName = "bronze"
+			f.panes[0].CrewRole = tmux.CrewRoleSuper
+		}, joined},
+		{"super pane in an unnamed window", func(f *joinFixture) {
+			f.wins[0].CrewName = ""
+			f.panes[0].CrewRole = tmux.CrewRoleSuper
+		}, joined},
+		{"plain pane in an unnamed window", func(f *joinFixture) { f.wins[0].CrewName = "" }, none},
+		{"super pane whose pid is not in its tree", func(f *joinFixture) {
+			f.wins[0].CrewName = ""
+			f.panes[0].CrewRole = tmux.CrewRoleSuper
+			f.probe.parents = map[int]int{dispPID: 150, 150: 1}
+		}, none},
 		{"window not listed", func(f *joinFixture) { f.wins = nil }, none},
 		{"role-grid pane", func(f *joinFixture) { f.panes[0].CrewRole = "critic" }, none},
 		{"grid lead pane", func(f *joinFixture) { f.panes[0].CrewRole = tmux.CrewRoleLead }, joined},

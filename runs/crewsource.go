@@ -364,7 +364,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 	// still joins, and a dispatcher record in the view naming another pane
 	// never does.
 	superCrews := map[string]string{} // super bus -> crew id
-	supers := s.discoverSupers(wins, panes, hookPanes, now)
+	supers := s.discoverSupers(panes, hookPanes, now)
 	for _, paneID := range slices.Sorted(maps.Keys(supers)) {
 		sc := supers[paneID]
 		bus := superBus(sc.crew)

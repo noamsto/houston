@@ -112,7 +112,7 @@ func TestDeltasFromTmuxSuperPane(t *testing.T) {
 		t.Errorf("delta = %+v, want the super pane as a SuperPane dispatcher without Crew.Super (the pin comes from the crew layer)", got[0])
 	}
 
-	got = deltasFromTmux(tmux.WithoutCrew(wins), panes, fakeProject)
+	got = deltasFromTmux(tmux.WithoutCrew(wins), tmux.WithoutSuper(panes), fakeProject)
 	if len(got) != 1 || got[0].Key != "%9" || got[0].Run.Crew != nil {
 		t.Errorf("tmux mode: %+v, want the super pane listed plain with no Crew", got)
 	}
@@ -363,5 +363,52 @@ func TestDeltasFromTmuxProjectAndRole(t *testing.T) {
 				t.Errorf("Role = %q, want %q", r.Role, tt.wantRole)
 			}
 		})
+	}
+}
+
+func TestDeltasFromTmuxSuperPaneInAnyWindow(t *testing.T) {
+	for name, crewName := range map[string]string{"no crew name": "", "worker codename": "bronze"} {
+		t.Run(name, func(t *testing.T) {
+			wins := []tmux.WindowOptions{{Session: "s", Window: 1, CrewName: crewName}}
+			panes := []tmux.PaneOptions{{PaneID: "%9", Target: "s:1", ClaudeStatus: "idle", CrewRole: tmux.CrewRoleSuper}}
+			got := deltasFromTmux(wins, panes, fakeProject)
+			if len(got) != 1 {
+				t.Fatalf("%d deltas, want 1", len(got))
+			}
+			if r := got[0].Run; r.Role != RoleDispatcher || !r.SuperPane {
+				t.Errorf("run = role %q SuperPane %v, want a SuperPane dispatcher", r.Role, r.SuperPane)
+			}
+		})
+	}
+
+	t.Run("plain pane in an unnamed window is no dispatcher", func(t *testing.T) {
+		wins := []tmux.WindowOptions{{Session: "s", Window: 1}}
+		panes := []tmux.PaneOptions{{PaneID: "%9", Target: "s:1", ClaudeStatus: "idle"}}
+		for _, d := range deltasFromTmux(wins, panes, fakeProject) {
+			if d.Run.Role == RoleDispatcher || d.Run.SuperPane {
+				t.Errorf("run = %+v, want no dispatcher", d.Run)
+			}
+		}
+	})
+}
+
+// Tmux mode has no dispatcher: a super pane must come out as a plain run.
+func TestTmuxSourceModeIgnoresSuperPane(t *testing.T) {
+	f := &fakeLister{steps: []fakeStep{{
+		wins:  []tmux.WindowOptions{{Session: "s", Window: 1}},
+		panes: []tmux.PaneOptions{{PaneID: "%9", Target: "s:1", ClaudeStatus: "idle 1 ", CrewRole: tmux.CrewRoleSuper}},
+	}}}
+	src := NewTmuxSource(f, time.Hour, mode.Tmux)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan Delta, 16)
+	go func() { _ = src.Run(ctx, out) }()
+	select {
+	case d := <-out:
+		if d.Run.Role != "" || d.Run.SuperPane || d.Run.Crew != nil {
+			t.Errorf("run = %+v, want a plain run in tmux mode", d.Run)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for a delta")
 	}
 }

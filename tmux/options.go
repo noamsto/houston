@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -113,6 +114,18 @@ func WithoutCrew(wins []WindowOptions) []WindowOptions {
 	for i, w := range wins {
 		w.CrewName, w.CrewColor = "", ""
 		out[i] = w
+	}
+	return out
+}
+
+// WithoutSuper returns a copy of panes with the super marker cleared: tmux
+// mode has no dispatcher, so the super pane is an ordinary pane there.
+func WithoutSuper(panes []PaneOptions) []PaneOptions {
+	out := slices.Clone(panes)
+	for i := range out {
+		if out[i].IsSuper() {
+			out[i].CrewRole = ""
+		}
 	}
 	return out
 }
