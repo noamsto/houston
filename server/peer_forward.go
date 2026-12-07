@@ -62,6 +62,7 @@ var (
 	fwdInput          = peerRoute{suffix: "input", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxInputBody}
 	fwdAnswer         = peerRoute{suffix: "answer", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxAnswerBody}
 	fwdPrompt         = peerRoute{suffix: "prompt", method: http.MethodGet}
+	fwdPendingInput   = peerRoute{suffix: "pending-input", method: http.MethodGet}
 	fwdChat           = peerRoute{suffix: "chat", method: http.MethodGet, query: []string{"before", "limit"}}
 	fwdChatStream     = peerRoute{suffix: "chat/stream", method: http.MethodGet, query: []string{"after"}, headers: []string{"Last-Event-ID"}, kind: forwardSSE}
 	fwdChatTool       = peerRoute{suffix: "chat/tool", method: http.MethodGet, toolCall: true}

@@ -35,7 +35,8 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; forward a recorded clip to the configured transcription endpoint (both modes; never forwarded to peers) |
 | `GET /api/runs*` | Run list + SSE stream (`/api/runs/stream`; `?scope=local`) |
 | `WS /api/runs/:id/terminal` | Run terminal I/O |
-| `POST /api/runs/:id/input` | Send text / key / image |
+| `POST /api/runs/:id/input` | Send text / key / image (text and image take `clear_first`) |
+| `GET /api/runs/:id/pending-input` | Unsent text in a Claude/pi terminal prompt, `{"text":""}` when none |
 | `POST /api/runs/:id/answer`, `GET /api/runs/:id/prompt` | Answer a question/permission dialog; read the dialog |
 | `GET /api/runs/:id/chat*` | Chat page, SSE stream, tool detail |
 | `POST /api/runs/:id/reply` (D) | Reply to a crew worker's question |

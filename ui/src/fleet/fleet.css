@@ -1248,3 +1248,8 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   padding: 0 12px;
   cursor: pointer;
 }
+.chat-pending-input { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border, currentColor); border-radius: 8px; }
+.chat-pending-input-label { font-size: 12px; opacity: 0.7; }
+.chat-pending-input-text { margin: 0; max-height: 96px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; font-family: inherit; }
+.chat-pending-input-choice { display: flex; gap: 6px; }
+.chat-pending-input-choice .composer-btn { flex: 1; }

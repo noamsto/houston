@@ -397,7 +397,7 @@ const unknownOutcome = "peer did not answer in time — it may still be running;
 // from the request may answer "may still be running".
 func TestForwardRouteModes(t *testing.T) {
 	routes := map[string]peerRoute{
-		"terminal": fwdTerminal, "input": fwdInput, "answer": fwdAnswer, "prompt": fwdPrompt,
+		"terminal": fwdTerminal, "input": fwdInput, "answer": fwdAnswer, "prompt": fwdPrompt, "pending-input": fwdPendingInput,
 		"chat": fwdChat, "chat/stream": fwdChatStream, "chat/tool": fwdChatTool, "reply": fwdReply,
 		"crew/feed": fwdCrewFeed, "crew/feed/stream": fwdCrewFeedStream, "restart": fwdRestart, "close": fwdClose,
 		"host options": fwdHostOptions, "host dispatch": fwdHostDispatch, "host dispatcher": fwdHostDispatcher,
@@ -405,7 +405,7 @@ func TestForwardRouteModes(t *testing.T) {
 		"host candidates": fwdHostCandidates,
 	}
 	detached := []string{"host dispatch", "host dispatcher", "restart", "close"}
-	slice2 := []string{"terminal", "input", "answer", "prompt", "chat", "chat/stream", "chat/tool", "reply", "crew/feed", "crew/feed/stream"}
+	slice2 := []string{"terminal", "input", "answer", "prompt", "pending-input", "chat", "chat/stream", "chat/tool", "reply", "crew/feed", "crew/feed/stream"}
 	for name, rt := range routes {
 		if got, want := rt.mode == peer.Detached, slices.Contains(detached, name); got != want {
 			t.Errorf("%s detached = %v, want %v", name, got, want)

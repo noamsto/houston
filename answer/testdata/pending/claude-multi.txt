@@ -1,0 +1,10 @@
+earlier output
+
+────────────────────────────────────────────────────────────
+❯ first line
+  second line
+
+  fourth line
+────────────────────────────────────────────────────────────
+  ? for shortcuts
+  ~/git/proj  main

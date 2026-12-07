@@ -67,11 +67,18 @@ interface FetchOpts {
   // null: the pane shows no dialog for the call (404).
   questionState?: QuestionState | null
   prompt?: Prompt
+  // Text on the agent's terminal prompt; a number is an HTTP error status.
+  pendingInput?: string | number
+  // Each pending-input read takes the next entry (the last repeats); overrides pendingInput.
+  pendingInputReads?: (string | Promise<string>)[]
+  // Reply to POST /input; default 204.
+  inputReply?: AnswerReply
 }
 
 interface AnswerReply { status: number; body?: string }
 
 function installFetch(opts: FetchOpts): ReturnType<typeof vi.fn> {
+  let pendingReads = 0
   const mock = vi.fn((url: string, init?: RequestInit) => {
     if (url.includes('/chat/tool/')) {
       if (opts.toolStatus) return Promise.resolve({ status: opts.toolStatus, ok: false, text: async () => 'boom' } as Response)
@@ -79,7 +86,20 @@ function installFetch(opts: FetchOpts): ReturnType<typeof vi.fn> {
     }
     if (url.includes('before=')) return Promise.resolve(jsonResponse(opts.earlier ?? opts.page))
     if (url.includes('/chat')) return Promise.resolve(jsonResponse(opts.page))
-    if (url.includes('/input')) return Promise.resolve(okResponse())
+    if (url.endsWith('/pending-input')) {
+      if (opts.pendingInputReads) {
+        const reads = opts.pendingInputReads
+        const next = reads[Math.min(pendingReads++, reads.length - 1)]
+        return Promise.resolve(next).then((text) => jsonResponse({ text }))
+      }
+      if (typeof opts.pendingInput === 'number') return Promise.resolve({ status: opts.pendingInput, ok: false, json: async () => ({}) } as Response)
+      return Promise.resolve(jsonResponse({ text: opts.pendingInput ?? '' }))
+    }
+    if (url.includes('/input')) {
+      if (!opts.inputReply) return Promise.resolve(okResponse())
+      const { status, body = '' } = opts.inputReply
+      return Promise.resolve({ status, ok: status < 300, text: async () => body, json: async () => ({}) } as Response)
+    }
     if (url.includes('/prompt')) {
       return Promise.resolve(opts.prompt ? jsonResponse(opts.prompt) : ({ status: 404, ok: false, text: async () => '' } as Response))
     }
@@ -396,7 +416,7 @@ describe('ChatTab', () => {
 
     expect(document.querySelector('.chat-optimistic')?.textContent).toBe('ping the server')
     await waitFor(() => expect(textarea.value).toBe(''))
-    const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string, RequestInit?]
+    const [url, init] = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')).at(-1) as [string, RequestInit?]
     expect(url).toBe('/api/runs/r1/input')
     expect(JSON.parse(String(init?.body))).toEqual({ type: 'text', text: 'ping the server' })
 
@@ -539,6 +559,99 @@ describe('ChatTab', () => {
       expect(posts).toHaveLength(1)
       expect(JSON.parse(String((posts[0] as [string, RequestInit])[1].body))).toEqual({ type: 'text', text: 'later' })
       expect(document.querySelectorAll('.chat-optimistic.pending')).toHaveLength(1)
+    })
+  })
+
+  describe('text already typed in the terminal', () => {
+    const textarea = () => screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
+    const posts = (m: ReturnType<typeof vi.fn>) =>
+      (m.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]).map((c) => JSON.parse(String(c[1].body)) as Record<string, unknown>)
+
+    it('shows the pending text with its label; Keep posts without clear_first', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []), pendingInput: 'half a thought' })
+      await screen.findByText('Already typed in the terminal')
+      expect(screen.getByText('half a thought')).toBeTruthy()
+      fireEvent.change(textarea(), { target: { value: 'more' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
+      expect(posts(fetchMock)[0]).toEqual({ type: 'text', text: 'more' })
+    })
+
+    it('Clear first posts clear_first: true', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []), pendingInput: 'stale' })
+      await screen.findByText('stale')
+      fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
+      fireEvent.change(textarea(), { target: { value: 'fresh' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
+      expect(posts(fetchMock)[0]).toEqual({ type: 'text', text: 'fresh', clear_first: true })
+    })
+
+    it('a staged image with Clear first carries clear_first in the image body', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []), pendingInput: 'stale' })
+      await screen.findByText('stale')
+      fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
+      fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
+      expect(posts(fetchMock)[0]).toMatchObject({ type: 'image', clear_first: true })
+    })
+
+    it('shows no block when nothing is typed', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []) })
+      await waitFor(() => expect(fetchMock.mock.calls.some((c: unknown[]) => String(c[0]).endsWith('/pending-input'))).toBe(true))
+      await act(async () => {})
+      expect(document.querySelector('.chat-pending-input')).toBeNull()
+      expect(screen.queryByText('Already typed in the terminal')).toBeNull()
+    })
+
+    it('shows no block when the read fails', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []), pendingInput: 404 })
+      await waitFor(() => expect(fetchMock.mock.calls.some((c: unknown[]) => String(c[0]).endsWith('/pending-input'))).toBe(true))
+      await act(async () => {})
+      expect(screen.queryByText('Already typed in the terminal')).toBeNull()
+    })
+
+    it('Clear first with an empty block sends no clear_first', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []), pendingInputReads: ['stale', ''] })
+      await screen.findByText('stale')
+      fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
+      fireEvent.change(textarea(), { target: { value: 'x' } })
+      fireEvent.focus(textarea())
+      await waitFor(() => expect(screen.queryByText('Already typed in the terminal')).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
+      expect(posts(fetchMock)[0]).toEqual({ type: 'text', text: 'x' })
+    })
+
+    it('after a send the choice resets to Keep and the block refreshes away', async () => {
+      await renderReady({}, { page: page('e1', []), pendingInputReads: ['stale', ''] })
+      await screen.findByText('stale')
+      fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
+      expect(screen.getByRole('button', { name: 'Clear first' }).getAttribute('aria-pressed')).toBe('true')
+      fireEvent.change(textarea(), { target: { value: 'go' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(screen.queryByText('Already typed in the terminal')).toBeNull())
+    })
+
+    it('a 409 shows the server text', async () => {
+      await renderReady({}, { page: page('e1', []), pendingInput: 'stale', inputReply: { status: 409, body: 'run is working' } })
+      await screen.findByText('stale')
+      fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
+      fireEvent.change(textarea(), { target: { value: 'go' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await screen.findByText("can't send: run is working")
+    })
+
+    it('drops a stale out-of-order pending-input result', async () => {
+      let release: (t: string) => void = () => {}
+      const slow = new Promise<string>((r) => { release = r })
+      await renderReady({}, { page: page('e1', []), pendingInputReads: [slow, ''] })
+      fireEvent.focus(textarea())
+      await act(async () => {})
+      release('stale')
+      await act(async () => {})
+      expect(screen.queryByText('Already typed in the terminal')).toBeNull()
     })
   })
 
@@ -920,7 +1033,7 @@ describe('ChatTab', () => {
     const { fetchMock } = await renderReady({}, { page: page('e1', []) })
     fireEvent.click(screen.getByRole('button', { name: 'Esc' }))
 
-    const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string, RequestInit?]
+    const [url, init] = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')).at(-1) as [string, RequestInit?]
     expect(url).toBe('/api/runs/r1/input')
     expect(JSON.parse(String(init?.body))).toEqual({ type: 'key', key: 'Escape' })
   })

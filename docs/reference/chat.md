@@ -148,6 +148,10 @@ A user bubble (transcript or optimistic) with more than 8 lines or 600 character
   The kind is not a message: `buildItems` ignores it, and the ring and `/chat/tool` treat it
   like any other update.
 
+### Unsent terminal prompt
+
+`GET /api/runs/{id}/pending-input` → 200 `{"text":"..."}`: what was typed into the run's terminal prompt but not sent, `""` when none, for an engine other than Claude or pi, or while a dialog is open (both modes; forwarded to peers; the text is never logged). One `capture-pane` per call, so the UI fetches on composer mount/focus and after a send, never on a timer. `answer.PendingInput` reads the box between the last two full-width `─` rules (a named session's top rule counts): Claude draws `❯ text` with continuation lines indented two spaces, pi draws lines flush left. Claude's dim `Try "..."` placeholder looks like typed text in a plain capture, so text starting `Try "` reads as none. The Composer offers keep (append) or clear first, which sends `clear_first` on `/input` (see `terminal-and-mobile.md`).
+
 ### Answering from Chat
 
 Claude runs only (`run.agent` `claude`/`claude-code`; `isClaudeAgent` on both sides). On another engine's live run the card stays read-only with "answer in the Terminal tab". Code: `answer/` (pure text in, keys out), `server/runs_answer.go`, `ui/src/api/answer.ts`, `QuestionCard.tsx` (wraps `QuestionWizard.tsx`) + `questionStage.ts`, `PermissionBar.tsx`. Design, evidence and frame names: `docs/superpowers/specs/2026-11-01-chat-question-wizard.md`.

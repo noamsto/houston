@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Run } from '../api/runs'
 import { fetchTool } from '../api/chat'
 import type { ChatToolDetail } from '../api/chat'
-import { sendImages, sendKey, sendText } from '../api/terminal'
+import { fetchPendingInput, sendImages, sendKey, sendText, type SendOpts } from '../api/terminal'
 import type { TerminalAddress } from '../api/terminal'
 import { AttachButton, DropOverlay, SendButton, VoiceButton } from '../components/ComposerControls'
 import { COMPOSER_TAP_PX, autoGrow, useVoiceInput } from '../components/composerHooks'
@@ -291,7 +291,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
   run: Run
   suggestion: string | null
   questionMode: boolean
-  onSend: (text: string) => Promise<string | null>
+  onSend: (text: string, opts?: SendOpts) => Promise<string | null>
 }) {
   const [text, setText, clearIf] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
   const { staged, stage, remove, clear } = useStagedImage()
@@ -302,6 +302,22 @@ function Composer({ run, suggestion, questionMode, onSend }: {
   const disabled = !run.caps.terminal
   const address: TerminalAddress = { kind: 'run', id: run.id }
   const voice = useVoiceInput(setText, setError)
+  const [typedInTerminal, setTypedInTerminal] = useState('')
+  const [clearFirst, setClearFirst] = useState(false)
+  const pendingSeq = useRef(0)
+  const refreshPending = useCallback(() => {
+    if (disabled || questionMode) return
+    const seq = ++pendingSeq.current
+    void fetchPendingInput({ kind: 'run', id: run.id }).then((t) => {
+      if (seq === pendingSeq.current) setTypedInTerminal(t)
+    })
+  }, [disabled, questionMode, run.id])
+  useEffect(() => {
+    refreshPending()
+    return () => {
+      pendingSeq.current++
+    }
+  }, [refreshPending])
   useLayoutEffect(() => {
     if (textareaRef.current) autoGrow(textareaRef.current)
   }, [text, questionMode])
@@ -346,11 +362,14 @@ function Composer({ run, suggestion, questionMode, onSend }: {
     if (isSend) {
       clearIf(sent)
       clear()
+      setClearFirst(false)
+      refreshPending()
     }
   }
 
   const handleSend = () => {
     const trimmed = text.trim()
+    const opts = clearFirst && typedInTerminal ? { clearFirst: true } : undefined
     if (staged.length > 0) {
       const files = staged.map((s) => s.file)
       void attempt(async () => {
@@ -360,12 +379,12 @@ function Composer({ run, suggestion, questionMode, onSend }: {
         } catch {
           return 'could not read file'
         }
-        return sendImages(address, trimmed, images)
+        return sendImages(address, trimmed, images, opts)
       }, text)
       return
     }
     if (!trimmed) return
-    void attempt(() => onSend(trimmed), text)
+    void attempt(() => onSend(trimmed, opts), text)
   }
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -421,6 +440,20 @@ function Composer({ run, suggestion, questionMode, onSend }: {
                 ))}
               </div>
             )}
+            {typedInTerminal && (
+              <div className="chat-pending-input">
+                <div className="chat-pending-input-label">Already typed in the terminal</div>
+                <pre className="chat-pending-input-text">{typedInTerminal}</pre>
+                <div className="chat-pending-input-choice">
+                  <button type="button" aria-pressed={!clearFirst} className="composer-btn" style={{ minHeight: COMPOSER_TAP_PX }} onClick={() => setClearFirst(false)}>
+                    Keep (append)
+                  </button>
+                  <button type="button" aria-pressed={clearFirst} className="composer-btn" style={{ minHeight: COMPOSER_TAP_PX }} onClick={() => setClearFirst(true)}>
+                    Clear first
+                  </button>
+                </div>
+              </div>
+            )}
             <textarea
               className="composer-field chat-composer-textarea"
               ref={textareaRef}
@@ -428,6 +461,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
               disabled={disabled}
               readOnly={voice.transcribing}
               onChange={(e) => setText(e.target.value)}
+              onFocus={refreshPending}
               onPaste={(e) => {
                 const files = pastedFiles(e)
                 if (files.length === 0) return
@@ -515,10 +549,10 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     void loadEarlier()
   }
 
-  const handleSend = async (text: string) => {
+  const handleSend = async (text: string, opts?: SendOpts) => {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
     setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates), epoch: epoch ?? '' }])
-    const err = await sendText({ kind: 'run', id: run.id }, text)
+    const err = await sendText({ kind: 'run', id: run.id }, text, opts)
     if (err) setPending((p) => p.map((x) => (x.localId === localId ? { ...x, status: 'failed', reason: err } : x)))
     return err
   }

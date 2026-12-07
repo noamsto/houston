@@ -254,6 +254,7 @@ func TestRunTerminalResolution(t *testing.T) {
 			return replyRequest("POST", "/api/runs/"+id+"/answer", choiceBody(1, strings.Repeat("0", 64)))
 		}},
 		{"prompt", func(id string) *http.Request { return replyRequest("GET", "/api/runs/"+id+"/prompt", "") }},
+		{"pending-input", func(id string) *http.Request { return replyRequest("GET", "/api/runs/"+id+"/pending-input", "") }},
 	}
 
 	for _, route := range routes {

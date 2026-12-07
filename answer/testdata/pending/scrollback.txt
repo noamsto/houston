@@ -1,0 +1,5 @@
+just some output
+more output
+────────────────────────────────────────────────────────────
+a rule above only
+text after
