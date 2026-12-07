@@ -585,6 +585,7 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/runs/{id}/input", s.peerOr(fwdInput, s.handleRunInput))
 	apiMux.HandleFunc("POST /api/runs/{id}/answer", s.peerOr(fwdAnswer, s.handleRunAnswer))
 	apiMux.HandleFunc("GET /api/runs/{id}/prompt", s.peerOr(fwdPrompt, s.handleRunPrompt))
+	apiMux.HandleFunc("GET /api/runs/{id}/pending-input", s.peerOr(fwdPendingInput, s.handleRunPendingInput))
 	apiMux.HandleFunc("GET /api/runs/{id}/chat", s.peerOr(fwdChat, s.handleRunChat))
 	apiMux.HandleFunc("GET /api/runs/{id}/chat/stream", s.peerOr(fwdChatStream, s.handleRunChatStream))
 	apiMux.HandleFunc("GET /api/runs/{id}/chat/tool/{callId}", s.peerOr(fwdChatTool, s.handleRunChatTool))

@@ -45,6 +45,8 @@ type runInput struct {
 	Text   string        `json:"text"`
 	Key    string        `json:"key"`
 	Images []imageUpload `json:"images"`
+	// ClearFirst empties the terminal prompt before a text or image send.
+	ClearFirst bool `json:"clear_first"`
 }
 
 // runPane resolves a run to the live tmux pane it runs in, writing the refusal
@@ -126,9 +128,11 @@ func (s *Server) handleRunTerminal(w http.ResponseWriter, r *http.Request) {
 //	  {"type":"text","text":"..."}                     literal text, then Enter
 //	  {"type":"key","key":"<terminalKeys>"}            one key, no Enter
 //	  {"type":"image","text":"...","images":[{...}]}   temp-file paths + text, then Enter
+//	  text and image take "clear_first":true: C-c the prompt's unsent text first
+//	  (409 while the run works, in copy mode, or not Claude/pi)
 //	→ 204
 func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
-	_, pane, ok := s.runPane(w, r)
+	run, pane, ok := s.runPane(w, r)
 	if !ok {
 		return
 	}
@@ -157,6 +161,9 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 			inputOutcome(w, id, pane, in, http.StatusBadRequest, "empty text")
 			return
 		}
+		if !s.clearFirst(w, id, run, pane, in) {
+			return
+		}
 		err = s.runPanes.SendPasted(r.Context(), pane, in.Text, true)
 	case "key":
 		if !terminalKeys[in.Key] {
@@ -171,6 +178,9 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(in.Images) == 0 {
 			inputOutcome(w, id, pane, in, http.StatusBadRequest, "no images provided")
+			return
+		}
+		if !s.clearFirst(w, id, run, pane, in) {
 			return
 		}
 		paths, status, saveErr := saveImages(in.Images)
@@ -203,6 +213,19 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inputOutcome(w, id, pane, in, http.StatusNoContent, "delivered")
+}
+
+// clearFirst honours in.ClearFirst, writing the refusal itself; false means
+// nothing was sent.
+func (s *Server) clearFirst(w http.ResponseWriter, id string, run runs.Run, pane tmux.Pane, in runInput) bool {
+	if !in.ClearFirst {
+		return true
+	}
+	if code, detail := s.clearPendingInput(run, pane); code != 0 {
+		inputOutcome(w, id, pane, in, code, detail)
+		return false
+	}
+	return true
 }
 
 // inputOutcome logs the attempt and writes its result. It never logs a client

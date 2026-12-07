@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { sendImages, sendKey, sendText, terminalKey, terminalSocketPath, type TerminalAddress } from './terminal'
+import { fetchPendingInput, sendImages, sendKey, sendText, terminalKey, terminalSocketPath, type TerminalAddress } from './terminal'
 
 const runAddr: TerminalAddress = { kind: 'run', id: 'run-1' }
 
@@ -78,6 +78,16 @@ describe('error mapping', () => {
     expect(await sendText(runAddr, 'x')).toBe('HTTP 409')
   })
 
+  it('409 surfaces the server text', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 409, text: async () => 'run is working\n' } as Response)
+    expect(await sendText(runAddr, 'x')).toBe("can't send: run is working")
+  })
+
+  it('409 with an empty body reads as HTTP 409', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 409, text: async () => '' } as Response)
+    expect(await sendText(runAddr, 'x')).toBe('HTTP 409')
+  })
+
   it('a rejected fetch reads as offline', async () => {
     vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
     expect(await sendKey(runAddr, 'Escape')).toBe('offline')
@@ -120,5 +130,32 @@ describe('error mapping', () => {
       },
     } as unknown as Response)
     expect(await sendText(runAddr, 'x')).toBe('HTTP 502')
+  })
+})
+
+describe('pending input and clear_first', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('fetchPendingInput returns the text, and "" on any failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ text: 'abc' }) })))
+    expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('abc')
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
+    expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('')
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('x') }))
+    expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('')
+  })
+
+  it('adds clear_first only when requested', async () => {
+    const m = vi.fn(async () => ({ ok: true }))
+    vi.stubGlobal('fetch', m)
+    await sendText({ kind: 'run', id: 'r1' }, 'a')
+    await sendText({ kind: 'run', id: 'r1' }, 'a', { clearFirst: true })
+    await sendImages({ kind: 'run', id: 'r1' }, 'a', [], { clearFirst: true })
+    const bodies = m.mock.calls.map((c) => JSON.parse(String((c as unknown as [string, RequestInit])[1].body)) as unknown)
+    expect(bodies).toEqual([
+      { type: 'text', text: 'a' },
+      { type: 'text', text: 'a', clear_first: true },
+      { type: 'image', text: 'a', images: [], clear_first: true },
+    ])
   })
 })

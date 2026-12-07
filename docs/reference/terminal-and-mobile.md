@@ -102,6 +102,7 @@ the allowlist that bounds it lives there, not on the socket:
   tops out at `9`, a choice past the 9th ordinal has no key to send.
   `MobileInputBar.tsx` sends through `ui/src/api/terminal.ts`'s run-address
   helpers.
+  `clear_first: true` (text and image types) empties the terminal prompt before the send: the server re-captures the pane, and only when `answer.PendingInput` finds unsent text sends `C-c` (on an empty Claude prompt `C-c` arms its exit, so it is skipped). 409 when the run is working (hook state `thinking`/`running`/`compacting`, or the capture shows the `esc to interrupt` footer: `C-c` would interrupt the turn), blocked on a dialog, in copy mode, showing no recognisable input box (`prompt changed`), or the engine is not Claude or pi. After `C-c` the pane is re-captured for up to about a second until the box is empty; otherwise 409 `prompt did not clear` and the text is not sent. If `C-c` fails nothing is sent.
   `/input` is unchecked: it types whatever it is given. Answering a question or permission dialog goes through `POST /api/runs/:id/answer` instead, which verifies the pane first (see "Answering from Chat").
 
 ## Stream liveness

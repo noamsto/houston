@@ -1,0 +1,11 @@
+the log said: esc to interrupt
+more output one
+more output two
+more output three
+more output four
+more output five
+
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ? for shortcuts

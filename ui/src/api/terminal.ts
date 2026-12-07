@@ -34,6 +34,14 @@ async function request(url: string, init: RequestInit, onTimeout = 'timed out', 
         // A missing or unreadable body is still a plain 502.
       }
     }
+    if (res.status === 409) {
+      try {
+        const body = (await res.text()).trim()
+        if (body) return `can't send: ${body}`
+      } catch {
+        // An unreadable body is still a plain 409.
+      }
+    }
     return `HTTP ${res.status}`
   } catch (e) {
     return e instanceof DOMException && e.name === 'TimeoutError' ? onTimeout : 'offline'
@@ -57,8 +65,25 @@ export interface TerminalImage {
   data: string
 }
 
-export function sendText(a: TerminalAddress, text: string): Promise<string | null> {
-  return runInput(a.id, { type: 'text', text }, longSendTimeout)
+export interface SendOpts {
+  clearFirst?: boolean
+}
+
+// Text already typed at the agent's prompt in the terminal; '' when none or
+// when it cannot be read (older peer, offline).
+export async function fetchPendingInput(a: TerminalAddress): Promise<string> {
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(a.id)}/pending-input`, { signal: AbortSignal.timeout(5000) })
+    if (!res.ok) return ''
+    const body: unknown = await res.json()
+    return body !== null && typeof body === 'object' && 'text' in body && typeof body.text === 'string' ? body.text : ''
+  } catch {
+    return ''
+  }
+}
+
+export function sendText(a: TerminalAddress, text: string, opts?: SendOpts): Promise<string | null> {
+  return runInput(a.id, { type: 'text', text, ...(opts?.clearFirst ? { clear_first: true } : {}) }, longSendTimeout)
 }
 
 export function sendKey(a: TerminalAddress, key: string): Promise<string | null> {
@@ -68,6 +93,6 @@ export function sendKey(a: TerminalAddress, key: string): Promise<string | null>
 // Tens of MiB over a phone connection outlast the default timeout.
 const imageSendTimeoutMs = 60000
 
-export function sendImages(a: TerminalAddress, text: string, images: TerminalImage[]): Promise<string | null> {
-  return runInput(a.id, { type: 'image', text, images }, longSendTimeout, imageSendTimeoutMs)
+export function sendImages(a: TerminalAddress, text: string, images: TerminalImage[], opts?: SendOpts): Promise<string | null> {
+  return runInput(a.id, { type: 'image', text, images, ...(opts?.clearFirst ? { clear_first: true } : {}) }, longSendTimeout, imageSendTimeoutMs)
 }
