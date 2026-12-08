@@ -1,0 +1,24 @@
+
+  [38;5;246mListed [1m1[0m[38;5;246m directory (ctrl+o to expand)[39m                     
+
+[38;5;114m●[39m Monitor "Keeps this dispatcher session's crew bus stream  
+  running past the Monitor tool's 30 minute deadline." ended
+  without producing output (exit 0)                         
+[38;5;246m  ⎿  [1m25[0m[38;5;246m skills available[39m                                    
+
+[38;5;231m●[39m [38;5;153minternal/ansi[39m contains two files:                         
+                                                            
+  - [38;5;153mansi.go[39m (1629 bytes)                                    
+  - [38;5;153mansi_test.go[39m (2236 bytes)                               
+
+  I didn't edit anything.                                   
+
+[38;5;246m✻[39m [38;5;246mChurned for 5s · done 12:06 PM[39m                            
+                                                            
+[38;5;244m────────────────────────────────────────────────────────────
+[39m❯ fix the flaky test                                        
+[38;5;244m────────────────────────────────────────────────────────────
+[39m  [1m[34m🤖[0m [1m[34mHaiku[0m [1m[34m5.5[0m[38;5;246m [2m🧠[0m [2m[38;5;246mmed[0m[38;5;246m |[39m [1m[32m📊[0m [1m[32m82k/390k[0m[38;5;246m |[39m [38;5;246m⚡[39m [1m[32m7d[0m [1m[32m45%[0m [1m[32m(4d22h)[0m     
+  [38;5;246m--[39m [38;5;246mINSERT[39m [38;5;246m--[39m [38;5;220m⏵⏵[39m [38;5;220mauto[39m [38;5;220mmode[39m [38;5;220mon[38;5;246m (shift+tab[39m [38;5;246mto[39m [38;5;246mcycle)[39m         
+  [38;5;246mtmux focus-events off · add 'set -g focus-events[39m [38;5;246mon' to…[39m  
+
