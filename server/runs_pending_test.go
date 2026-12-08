@@ -27,6 +27,8 @@ func TestRunPendingInput(t *testing.T) {
 		{"claude text", "pending/claude-multi", "claude", `{"text":"first line\nsecond line\n\nfourth line"}`},
 		{"pi text", "pending/pi-single", "pi", `{"text":"fix the flaky test"}`},
 		{"empty", "pending/claude-empty", "claude", `{"text":""}`},
+		{"claude suggestion", "pending/claude-suggestion", "claude", `{"text":""}`},
+		{"claude typed styled", "pending/claude-typed-styled", "claude", `{"text":"fix the flaky test"}`},
 		{"other engine", "pending/claude-single", "codex", `{"text":""}`},
 	}
 	for _, tt := range tests {
@@ -81,6 +83,15 @@ func TestRunInputClearFirst(t *testing.T) {
 	t.Run("skips C-c on an empty prompt", func(t *testing.T) {
 		panes := &fakeRunPanes{}
 		screen(t, panes, "pending/claude-empty")
+		s := newPendingServer(t, panes, "claude", "")
+		if res := post(s, body); res.Code != http.StatusNoContent {
+			t.Fatalf("status %d", res.Code)
+		}
+		wantKeys(t, panes, "text+enter:new")
+	})
+	t.Run("suggestion skips C-c", func(t *testing.T) {
+		panes := &fakeRunPanes{}
+		screen(t, panes, "pending/claude-suggestion")
 		s := newPendingServer(t, panes, "claude", "")
 		if res := post(s, body); res.Code != http.StatusNoContent {
 			t.Fatalf("status %d", res.Code)

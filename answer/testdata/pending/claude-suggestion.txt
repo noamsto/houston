@@ -1,0 +1,24 @@
+  in this session yet. Tell me what you'd like to work on   
+  next.        
+
+[38;5;246m✻[39m [38;5;246mCogitated for 2s · done 12:08 PM[39m                          
+
+[38;5;246m[48;5;237m❯ [38;5;231mRead internal/ansi/ansi.go and explain what Strip does in[39m 
+  [38;5;231mone line.[39m                                                 
+
+[49m  [38;5;246mRead [1m1[0m[38;5;246m file (ctrl+o to expand)[39m                            
+
+[38;5;231m●[39m [38;5;153mStrip[39m removes every ANSI escape sequence from a string    
+  (CSI codes like colors and cursor moves, matched by       
+  [38;5;153mPattern[39m, which also accepts tmux's [38;5;153m␛[39m symbol) and returns  
+  the remaining text.                                       
+
+[38;5;246m✻[39m [38;5;246mCrunched for 3s · done 12:08 PM[39m                           
+
+[38;5;244m────────────────────────────────────────────────────────────
+[39m❯ [2mexplain StripOrphaned the same way[0m                        
+[38;5;244m────────────────────────────────────────────────────────────
+[39m  [1m[34m🤖 Haiku 5.5[0m[38;5;246m [2m🧠 med[0m[38;5;246m | [1m[32m📊 82k/390k[0m[38;5;246m | ⚡ [1m[32m7d 45% (4d22h)[0m     
+  [38;5;246m--[39m [38;5;246mINSERT[39m [38;5;246m--[39m [38;5;220m⏵⏵[39m [38;5;220mauto[39m [38;5;220mmode[39m [38;5;220mon[38;5;246m (shift+tab[39m [38;5;246mto[39m [38;5;246mcycle)[39m [38;5;246m·[39m [38;5;246m←[39m [38;5;246m1…[39m  
+                                        [38;5;246m◐[39m [38;5;246mmedium[39m [38;5;246m·[39m [38;5;246m/effort[39m  
+
