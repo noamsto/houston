@@ -1,0 +1,28 @@
+direction: down
+
+capture: "tmux.Client.CapturePaneWidth\ntmux/client.go\ncapture-pane -p -e -N\n(keeps ANSI SGR)"
+pending: "answer.PendingInput\nanswer/pending.go\n(CHANGED)" {
+  style.stroke: "#228833"
+}
+split: "Split OSC8-stripped rawLines\n+ ansi.Strip() plain lines\n(1-to-1 alignment)" {
+  style.stroke: "#228833"
+}
+prefix: "Claude box prefix\n'❯ ' or '❯\\u00a0' (NBSP)\nstrip single separator" {
+  style.stroke: "#228833"
+}
+sgr: "isDimClaudeBox()\napplySGRDim() tracks SGR 2\nskips 38/48/58 color params" {
+  style.stroke: "#228833"
+}
+decision: "All visible text dim?"
+empty: "Return \"\", true\n(suggestion ignored)" {
+  style.stroke: "#228833"
+}
+typed: "Return typed text, true\n(pi & Try \" unchanged)"
+
+capture -> pending: "styled capture + width"
+pending -> split
+split -> prefix
+prefix -> sgr: "Claude box"
+sgr -> decision
+decision -> empty: "yes (SGR 2 dim)"
+decision -> typed: "no (non-dim)"

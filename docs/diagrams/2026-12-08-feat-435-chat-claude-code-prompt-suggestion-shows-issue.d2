@@ -1,0 +1,20 @@
+direction: down
+
+capture: "tmux.Client.CapturePaneWidth\ntmux/client.go\ncapture-pane -p -e -N\n(keeps ANSI SGR)"
+pending: "answer.PendingInput\nanswer/pending.go"
+strip: "captureLines()\nanswer/frame.go\nansi.Strip() drops all SGR" {
+  style.stroke: "#cc3333"
+}
+check: "Prefix check\nonly matches '❯ ' and 'Try \"'\nmisses SGR 2 dim & '❯\\u00a0'" {
+  style.stroke: "#cc3333"
+}
+api: "server.handleRunPendingInput\nGET /api/runs/{id}/pending-input\nreturns suggestion as typed text" {
+  style.stroke: "#cc3333"
+}
+ui: "ChatTab.tsx\nshows 'Already typed in the terminal'"
+
+capture -> pending: "styled capture + width"
+pending -> strip: "calls first"
+strip -> check: "plain lines (SGR lost)"
+check -> api: "returns suggestion text, true"
+api -> ui: "{\"text\": \"...\"}"
