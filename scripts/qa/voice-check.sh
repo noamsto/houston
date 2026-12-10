@@ -7,12 +7,12 @@
 #
 # S is an empty directory you made with mktemp -d (mode 700). Start marks it
 # with .voicecheck; stop refuses a dir without that marker or with .houstonqa.
-# Everything the
-# processes write lives under it: houston's state in $S/fx/state, its HOME in
-# $S/fx/home, a private empty tmux socket dir in $S/tmux (houston is started
-# without $TMUX, so it can reach no tmux server) and an empty repo root in
-# $S/repos. Houston listens on 127.0.0.1:<port from 17470-17499>, never 9090,
-# and talks to fakegemini only. Removing S is left to the caller.
+# Everything the processes write lives under it: houston's state in
+# $S/fx/state, its HOME in $S/fx/home, a private empty tmux socket dir in
+# $S/tmux (houston is started without $TMUX, so it can reach no tmux server)
+# and an empty repo root in $S/repos. Houston listens on
+# 127.0.0.1:<port from 17470-17499>, never 9090, and talks to fakegemini only.
+# Removing S is left to the caller.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

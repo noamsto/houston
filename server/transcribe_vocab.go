@@ -30,9 +30,8 @@ var glossary = []string{
 // does not fit ends the list, so a cap never drops a term ahead of a kept one.
 // The super agent's name leads: it is the word most often dictated.
 //
-// titles adds the free-text task titles. A title is text an outsider can
-// influence (an issue title), so only a backend that treats the prompt as a
-// spelling hint takes them; an instruction-following model must not.
+// titles adds the free-text task titles, which an outsider can influence (an
+// issue title): see transcribeBackend.vocabTitles.
 func buildVocabulary(rs []runs.Run, name string, titles bool) string {
 	var codenames, projects, branches, taskTitles []string
 	for _, r := range rs {
