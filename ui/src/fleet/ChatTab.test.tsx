@@ -2113,6 +2113,39 @@ describe('narration', () => {
       expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull()
     })
 
+    it('offers Talk without Listen on the super run when speech is disabled, and sends the recording', async () => {
+      transcribe.enabled = true
+      const track = { stop: vi.fn() }
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
+      })
+      vi.stubGlobal('MediaRecorder', class {
+        static isTypeSupported = () => true
+        mimeType = 'audio/webm'
+        ondataavailable: ((e: { data: Blob }) => void) | null = null
+        onstop: (() => void) | null = null
+        start() {}
+        stop() {
+          this.ondataavailable?.({ data: new Blob(['audio']) })
+          this.onstop?.()
+        }
+      })
+      vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'status please' })
+      const view = await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
+      expect(screen.queryByRole('button', { name: /^Listen/ })).toBeNull()
+      fireEvent.click(await screen.findByRole('button', { name: /^Talk/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+
+      vi.useFakeTimers()
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      const posts = view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
+      expect(posts).toHaveLength(1)
+      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: 'status please' })
+    })
+
     it('narrates a reply that arrived during the turn once, after the run goes idle and the delay passes', async () => {
       speech.enabled = true
       speech.part.mockResolvedValue(clip())

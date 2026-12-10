@@ -30,12 +30,15 @@ type SpeechRecognitionLike = {
   start: () => void
   stop: () => void
   onresult: ((e: SpeechRecognitionEvent) => void) | null
+  onerror: ((e: { error?: string }) => void) | null
   onend: (() => void) | null
 }
 
-const SpeechRecognitionCtor = (window as unknown as Record<string, unknown>).SpeechRecognition as
-  | (new () => SpeechRecognitionLike)
-  | undefined
+// Safari (iOS included) only ships the prefixed constructor.
+function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | undefined {
+  const w = window as unknown as Record<string, (new () => SpeechRecognitionLike) | undefined>
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition
+}
 
 /** Minimum hit area of a composer control (px). */
 export const COMPOSER_TAP_PX = 44
@@ -64,7 +67,18 @@ function stopTracks(stream: MediaStream) {
  *  and is never sent. `cancel` discards an in-flight recording or result. */
 export function useVoiceInput(onTranscript: (text: string) => void, onError: (message: string) => void) {
   const transcribeEnabled = useTranscribeEnabled()
-  const recorded = transcribeEnabled && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
+  // Browsers hide the microphone outside a secure context; undefined (test DOMs) is not a verdict.
+  const secure = window.isSecureContext !== false
+  const SpeechRecognitionCtor = speechRecognitionCtor()
+  const recorded = secure && transcribeEnabled === true && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
+  const supported = secure && (recorded || !!SpeechRecognitionCtor)
+  let unavailable: string | null = null
+  if (!supported && transcribeEnabled !== null) {
+    if (!secure) unavailable = 'needs https for the microphone'
+    else if (transcribeEnabled && typeof MediaRecorder === 'undefined') unavailable = "this browser can't record audio"
+    else if (transcribeEnabled) unavailable = 'microphone unavailable in this browser'
+    else unavailable = 'voice input is not set up'
+  }
   const [listening, setListening] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
@@ -160,6 +174,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
       // stop() still delivers a final result, which a cancel must discard.
       recognitionRef.current.onresult = null
       recognitionRef.current.onend = null
+      recognitionRef.current.onerror = null
       recognitionRef.current.stop()
       recognitionRef.current = null
     }
@@ -184,6 +199,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
       }
       return
     }
+    const SpeechRecognitionCtor = speechRecognitionCtor()
     if (!SpeechRecognitionCtor) return
     if (listening) {
       // The final result arrives after stop(); stay busy until onend so a cancel can still discard it.
@@ -198,6 +214,14 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
     rec.continuous = false
     rec.interimResults = false
     rec.onresult = (e: SpeechRecognitionEvent) => onTranscript(e.results[0]?.[0]?.transcript ?? '')
+    rec.onerror = (e) => {
+      setListening(false)
+      setTranscribing(false)
+      const code = e.error
+      if (code !== 'no-speech' && code !== 'aborted') {
+        handlers.current.onError(code === 'not-allowed' || code === 'service-not-allowed' ? 'microphone permission denied' : 'speech recognition failed')
+      }
+    }
     rec.onend = () => {
       setListening(false)
       setTranscribing(false)
@@ -207,5 +231,5 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
     rec.start()
   }, [recorded, listening, transcribing, onTranscript, startRecording])
 
-  return { supported: recorded || !!SpeechRecognitionCtor, listening, transcribing, toggle, cancel }
+  return { supported, unavailable, listening, transcribing, toggle, cancel }
 }

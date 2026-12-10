@@ -9,6 +9,7 @@ import type { useNarration } from '../hooks/useNarration'
 
 const voice = vi.hoisted(() => ({
   supported: true,
+  unavailable: null as string | null,
   listening: false,
   transcribing: false,
   toggle: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock('../components/composerHooks', async (importActual) => ({
   useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void) => {
     voice.onTranscript = onTranscript
     voice.onError = onError
-    return { supported: voice.supported, listening: voice.listening, transcribing: voice.transcribing, toggle: voice.toggle, cancel: voice.cancel }
+    return { supported: voice.supported, unavailable: voice.unavailable, listening: voice.listening, transcribing: voice.transcribing, toggle: voice.toggle, cancel: voice.cancel }
   },
 }))
 vi.mock('../api/terminal', () => ({ readPendingInput: vi.fn() }))
@@ -29,6 +30,7 @@ vi.mock('../components/useComposerDraft', () => ({ appendDraft: vi.fn() }))
 
 beforeEach(() => {
   voice.supported = true
+  voice.unavailable = null
   voice.listening = false
   voice.transcribing = false
   voice.toggle = vi.fn()
@@ -62,6 +64,7 @@ function run(p: Partial<Run> = {}): Run {
 interface BarOpts {
   run?: Run
   narration?: ReturnType<typeof useNarration>
+  narrationEnabled?: boolean
   onHold?: (h: boolean) => void
   onSend?: (text: string) => Promise<string | null>
   questionMode?: boolean
@@ -72,6 +75,7 @@ function bar(o: BarOpts) {
     <VoiceBar
       run={o.run ?? run()}
       narration={o.narration ?? narration()}
+      narrationEnabled={o.narrationEnabled ?? true}
       questionMode={o.questionMode ?? false}
       onSend={o.onSend ?? (() => Promise.resolve(null))}
       onHold={o.onHold ?? (() => {})}
@@ -129,13 +133,39 @@ describe('VoiceBar', () => {
 
     beforeEach(() => vi.useFakeTimers())
 
-    it('is not rendered while Listen is off or voice input is unsupported', () => {
+    it('is rendered with Listen off, and with no Listen toggle when narration is off', () => {
       renderBar()
-      expect(screen.queryByRole('button', { name: /talk/i })).toBeNull()
+      expect(talk().disabled).toBe(false)
       cleanup()
+      renderBar({ narrationEnabled: false })
+      expect(talk().disabled).toBe(false)
+      expect(screen.queryByRole('button', { name: /^Listen/ })).toBeNull()
+    })
+
+    it('sends a transcript spoken with Listen off through onSend, once', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ onSend })
+      fireEvent.click(talk())
+      await say()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledWith('merge the thing')
+    })
+
+    it('is disabled with the reason when voice input is unavailable', () => {
       voice.supported = false
-      renderBar({ narration: on() })
-      expect(screen.queryByRole('button', { name: /talk/i })).toBeNull()
+      voice.unavailable = 'needs https for the microphone'
+      renderBar()
+      expect(talk().disabled).toBe(true)
+      const reason = screen.getByText('needs https for the microphone')
+      expect(talk().getAttribute('aria-describedby')).toBe(reason.id)
+    })
+
+    it('is disabled without a reason while support is still being checked', () => {
+      voice.supported = false
+      renderBar()
+      expect(talk().disabled).toBe(true)
+      expect(document.querySelector('.chat-voice-reason')).toBeNull()
     })
 
     it('is disabled without a live terminal and in question mode', () => {
@@ -357,24 +387,17 @@ describe('VoiceBar', () => {
       expect(onHold).toHaveBeenLastCalledWith(false)
     })
 
-    it('never sends after Listen is turned off during the countdown, and cancels the recorder', async () => {
+    it('still sends when Listen is turned off during the countdown', async () => {
       const onSend = vi.fn(() => Promise.resolve(null))
-      const onHold = vi.fn()
-      const r = renderBar({ narration: on(), onSend, onHold })
+      const r = renderBar({ narration: on(), onSend })
       fireEvent.click(talk())
       await say()
       await tick(1000)
       r.update({ narration: narration({ listening: false }) })
-      expect(voice.cancel).toHaveBeenCalled()
-      expect(onHold).toHaveBeenLastCalledWith(false)
-      expect(screen.queryByText('merge the thing')).toBeNull()
-      await tick(10_000)
-      expect(onSend).not.toHaveBeenCalled()
-      // Turning Listen back on does not resurrect the old transcript.
-      r.update({ narration: on() })
-      expect(screen.queryByText('merge the thing')).toBeNull()
-      await tick(10_000)
-      expect(onSend).not.toHaveBeenCalled()
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(screen.getByText('merge the thing')).toBeTruthy()
+      await tick(2000)
+      expect(onSend).toHaveBeenCalledTimes(1)
     })
 
     it('never sends after question mode begins during the countdown, and cancels the recorder', async () => {
@@ -416,7 +439,7 @@ describe('VoiceBar', () => {
       expect(onSend).not.toHaveBeenCalled()
     })
 
-    it('ignores a pending-input read that finishes after Listen is turned off', async () => {
+    it('keeps a pending-input read that finishes after Listen is turned off', async () => {
       let read: (v: { ok: true; text: string }) => void = () => {}
       vi.mocked(readPendingInput).mockReturnValue(new Promise((r) => { read = r }))
       const onSend = vi.fn(() => Promise.resolve(null))
@@ -424,9 +447,8 @@ describe('VoiceBar', () => {
       await say()
       r.update({ narration: narration({ listening: false }) })
       await act(async () => read({ ok: true, text: '' }))
-      await tick(10_000)
-      expect(onSend).not.toHaveBeenCalled()
-      expect(screen.queryByText(/Sending in/)).toBeNull()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
     })
 
     it('sends only the newest transcript when a second arrives during the first grace panel', async () => {

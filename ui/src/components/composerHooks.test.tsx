@@ -80,6 +80,17 @@ describe('useVoiceInput recorded path', () => {
     await ready(view)
   })
 
+  it('records and posts audio/mp4 when the recorder supports only mp4, as on iOS Safari', async () => {
+    FakeRecorder.supported = ['audio/mp4']
+    const view = setup()
+    await ready(view)
+    await toggle(view)
+    expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/mp4' })
+    await toggle(view)
+    await waitFor(() => expect(view.onTranscript).toHaveBeenCalledWith('hello world'))
+    expect(vi.mocked(transcribeClip).mock.calls[0][0].type).toBe('audio/mp4')
+  })
+
   it('records on the first toggle and delivers the transcript on the second', async () => {
     const view = setup()
     await ready(view)
@@ -324,11 +335,11 @@ describe('useVoiceInput without a transcription endpoint', () => {
   })
 
   // The Web Speech constructor is captured when composerHooks loads.
-  async function load(withSpeech: boolean) {
+  async function load(withSpeech: boolean, ctorName = 'SpeechRecognition') {
     vi.resetModules()
     vi.mocked(fetchTranscribeEnabled).mockResolvedValue(false)
     if (withSpeech) {
-      vi.stubGlobal('SpeechRecognition', class {
+      vi.stubGlobal(ctorName, class {
         onresult: ((e: unknown) => void) | null = null
         onend: (() => void) | null = null
         start = vi.fn()
@@ -348,6 +359,38 @@ describe('useVoiceInput without a transcription endpoint', () => {
       await fetchTranscribeEnabled()
     })
     expect(result.current.supported).toBe(false)
+  })
+
+  it('uses the webkit-prefixed Web Speech constructor iOS Safari ships', async () => {
+    const { useVoiceInput: hook } = await load(true, 'webkitSpeechRecognition')
+    const { result } = renderHook(() => hook(vi.fn(), vi.fn()))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+    expect(result.current.supported).toBe(true)
+    expect(result.current.unavailable).toBeNull()
+  })
+
+  it('explains why voice input is unavailable', async () => {
+    const { useVoiceInput: hook } = await load(false)
+    const { result } = renderHook(() => hook(vi.fn(), vi.fn()))
+    expect(result.current.unavailable).toBeNull()
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+    expect(result.current.unavailable).toBe('voice input is not set up')
+  })
+
+  it('is unavailable with an https reason outside a secure context, even with a server backend or Web Speech', async () => {
+    vi.stubGlobal('isSecureContext', false)
+    const { useVoiceInput: hook } = await load(true, 'webkitSpeechRecognition')
+    vi.mocked(fetchTranscribeEnabled).mockResolvedValue(true)
+    const { result } = renderHook(() => hook(vi.fn(), vi.fn()))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+    expect(result.current.supported).toBe(false)
+    expect(result.current.unavailable).toBe('needs https for the microphone')
   })
 
   it('keeps using Web Speech and never records', async () => {
