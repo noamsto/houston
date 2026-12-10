@@ -5,6 +5,7 @@ import { agoLabel, nameLabel } from './format'
 import { projectOf } from './fleetList'
 import { TerminalPane } from '../components/TerminalPane'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
+import { useSuperName } from '../hooks/useSuperName'
 import { useRunChat } from '../hooks/useRunChat'
 import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack'
 import { useTerminalLifecycle } from './useTerminalLifecycle'
@@ -49,6 +50,7 @@ function goToFleet(): void {
 export function RunDetail({ runs, hasSnapshot, streamConnected, now, id, tab, mode, onBack = goToFleet, backLabel = 'Fleet', onRoot, rootLabel = 'Fleet', edgeSwipeBack = false, tabsInBar = false }: RunDetailProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   useEdgeSwipeBack(rootRef, onBack, edgeSwipeBack)
+  const superName = useSuperName()
 
   // `hasSnapshot` distinguishes "haven't heard from the stream yet" (loading)
   // from "heard from it, this id isn't in it" (really not found) — without
@@ -56,6 +58,7 @@ export function RunDetail({ runs, hasSnapshot, streamConnected, now, id, tab, mo
   // the initial SSE snapshot lands.
   const run = hasSnapshot ? runs.find((r) => r.id === id) : undefined
   const failedRestart = hasSnapshot && !run ? restartFailure(id, now) : null
+  const isSuper = run?.role === 'dispatcher' && run.crew?.super === true
 
   return (
     <div className="run-detail" ref={rootRef}>
@@ -71,8 +74,8 @@ export function RunDetail({ runs, hasSnapshot, streamConnected, now, id, tab, mo
         {run && (
           <div className="run-detail-heading">
             <span className="run-dot" style={{ background: `var(--state-${run.state}, var(--text-faint))` }} />
-            <span className="run-detail-project">{projectOf(run)}</span>
-            <span className="run-detail-name">{run.branch || nameLabel(run)}</span>
+            <span className="run-detail-project">{isSuper ? superName : projectOf(run)}</span>
+            <span className="run-detail-name">{run.branch || (isSuper ? 'super agent' : nameLabel(run))}</span>
             {run.host && <span className="run-chip host">{run.host}</span>}
             <span className="run-chip">{run.agent}</span>
             {run.stale && <span className="run-chip stale">stale</span>}
