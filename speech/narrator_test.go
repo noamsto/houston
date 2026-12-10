@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,6 +223,63 @@ func TestClipTruncated(t *testing.T) {
 	short, err := n.Clip(context.Background(), "Just this.", 0, "")
 	if err != nil || short.Truncated {
 		t.Fatalf("a short reply: Truncated %v, %v", short.Truncated, err)
+	}
+}
+
+func TestClipLexiconRewritesSpokenText(t *testing.T) {
+	text := "use nix today."
+	parts, _ := Speakable(text)
+
+	up := newSpeechUpstream(t)
+	builtin := newTestNarrator(t, up, "Kore")
+	clip, err := builtin.Clip(context.Background(), text, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clip.Parts != len(parts) {
+		t.Fatalf("Parts = %d, want %d", clip.Parts, len(parts))
+	}
+	if got := spokenText(t, up); got != "use nicks today." {
+		t.Fatalf("spoken = %q, want %q", got, "use nicks today.")
+	}
+	again, err := builtin.Clip(context.Background(), text, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ETag != clip.ETag {
+		t.Fatalf("second ETag %s, want %s", again.ETag, clip.ETag)
+	}
+
+	path := filepath.Join(t.TempDir(), "pronunciations")
+	if err := os.WriteFile(path, []byte("nix = nicks-custom\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lex, err := LoadPronunciations(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upCustom := newSpeechUpstream(t)
+	custom := newTestNarrator(t, upCustom, "Kore")
+	custom.SetLexicon(lex)
+	over, err := custom.Clip(context.Background(), text, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if over.Parts != len(parts) {
+		t.Fatalf("override Parts = %d, want %d", over.Parts, len(parts))
+	}
+	if got := spokenText(t, upCustom); got != "use nicks-custom today." {
+		t.Fatalf("spoken = %q, want %q", got, "use nicks-custom today.")
+	}
+	if over.ETag == clip.ETag {
+		t.Fatalf("ETag %s did not change with the lexicon", over.ETag)
+	}
+	overAgain, err := custom.Clip(context.Background(), text, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overAgain.ETag != over.ETag {
+		t.Fatalf("second override ETag %s, want %s", overAgain.ETag, over.ETag)
 	}
 }
 

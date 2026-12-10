@@ -86,6 +86,14 @@ func voiceBackends(cfg Config) (transcribeBackend, *speech.Narrator, error) {
 		}
 		backend = newTranscriber(cfg.TranscribeURL, cfg.TranscribeModel, cfg.TranscribeKey)
 	}
+	var lex *speech.Lexicon
+	if cfg.PronunciationsFile != "" || cfg.GeminiKey != "" {
+		var err error
+		lex, err = speech.LoadPronunciations(cfg.PronunciationsFile)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if cfg.GeminiKey == "" {
 		return backend, nil, nil
 	}
@@ -104,5 +112,7 @@ func voiceBackends(cfg Config) (transcribeBackend, *speech.Narrator, error) {
 	if cfg.TranscribeURL == "" && cfg.GeminiTranscribeModel != "" {
 		backend = &geminiTranscriber{g: g, model: cfg.GeminiTranscribeModel}
 	}
-	return backend, speech.NewNarrator(g, cache, cfg.GeminiTTSModel, cfg.GeminiTTSVoice), nil
+	narrator := speech.NewNarrator(g, cache, cfg.GeminiTTSModel, cfg.GeminiTTSVoice)
+	narrator.SetLexicon(lex)
+	return backend, narrator, nil
 }

@@ -315,7 +315,10 @@ type Config struct {
 	GeminiTTSModel        string
 	GeminiTTSVoice        string
 	GeminiTranscribeModel string
-	SuperName             string
+	// PronunciationsFile is an optional path of a `term = spoken` file;
+	// entries override the built-in lexicon. Empty means built-ins only.
+	PronunciationsFile string
+	SuperName          string
 }
 
 func New(cfg Config) (*Server, error) {

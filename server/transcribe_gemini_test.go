@@ -333,6 +333,33 @@ func TestVoiceBackends(t *testing.T) {
 	}
 }
 
+func TestVoiceBackendsBadPronunciationsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pronunciations")
+	if err := os.WriteFile(path, []byte("\nnot a pair\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{geminiTestKey, ""} {
+		backend, narrator, err := voiceBackends(Config{
+			PronunciationsFile: path,
+			GeminiKey:          key,
+			GeminiURL:          "https://gemini.example/v1beta/interactions",
+			StatusDir:          t.TempDir(),
+		})
+		if narrator != nil {
+			t.Cleanup(narrator.Close)
+		}
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if !strings.Contains(err.Error(), ":2:") {
+			t.Fatalf("error %q, want line :2:", err)
+		}
+		if backend != nil || narrator != nil {
+			t.Fatalf("error returned results: %v, %v", backend, narrator)
+		}
+	}
+}
+
 func TestVoiceBackendsEmptyStatusDirKeepsNoFiles(t *testing.T) {
 	wd := t.TempDir()
 	t.Chdir(wd)

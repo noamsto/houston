@@ -216,6 +216,7 @@ func runServer() {
 	geminiTTSModel := flag.String("gemini-tts-model", "gemini-3.8-flash-lite-tts", "Gemini model that speaks replies")
 	geminiTTSVoice := flag.String("gemini-tts-voice", "Sulafat", "Gemini prebuilt voice that speaks replies")
 	geminiTranscribeModel := flag.String("gemini-transcribe-model", "gemini-4-hydrogen", "Gemini model that transcribes dictation when -transcribe-url is unset (empty = no Gemini dictation)")
+	pronunciationsFile := flag.String("pronunciations-file", "", "file of `term = spoken` lines that override narration pronunciations (empty = built-in lexicon only; a malformed line fails startup)")
 	superName := flag.String("super-name", "Garage", "the super agent's display name (1-32 characters)")
 
 	flag.Parse()
@@ -322,6 +323,7 @@ func runServer() {
 		GeminiTTSModel:        *geminiTTSModel,
 		GeminiTTSVoice:        *geminiTTSVoice,
 		GeminiTranscribeModel: *geminiTranscribeModel,
+		PronunciationsFile:    *pronunciationsFile,
 		SuperName:             name,
 	})
 	if err != nil {

@@ -30,11 +30,17 @@ type Narrator struct {
 	cache *Cache
 	model string
 	voice string
+	lex   *Lexicon
 }
 
 // NewNarrator returns a narrator that synthesises with g and keeps clips in c.
 func NewNarrator(g *Gemini, c *Cache, model, voice string) *Narrator {
 	return &Narrator{g: g, cache: c, model: model, voice: voice}
+}
+
+// SetLexicon replaces the lexicon. Nil keeps the built-in table.
+func (n *Narrator) SetLexicon(l *Lexicon) {
+	n.lex = l
 }
 
 // Clip returns part of text as speech. The ETag covers the part's audio and
@@ -50,7 +56,7 @@ func (n *Narrator) Clip(ctx context.Context, text string, part int, ifNoneMatch 
 	if part < 0 || part >= len(parts) {
 		return Clip{}, ErrNoSuchPart
 	}
-	spoken := parts[part]
+	spoken := n.lex.Apply(parts[part])
 	key := Key(n.model, n.voice, Style, spoken)
 	clip := Clip{
 		Parts:     len(parts),
