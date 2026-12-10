@@ -215,7 +215,11 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
     rec.continuous = false
     rec.interimResults = false
     rec.onresult = (e: SpeechRecognitionEvent) => onTranscript(e.results[0]?.[0]?.transcript ?? '')
+    const release = () => {
+      if (recognitionRef.current === rec) recognitionRef.current = null
+    }
     rec.onerror = (e) => {
+      release()
       setListening(false)
       setTranscribing(false)
       const code = e.error
@@ -224,6 +228,7 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
       }
     }
     rec.onend = () => {
+      release()
       setListening(false)
       setTranscribing(false)
     }

@@ -426,6 +426,26 @@ describe('useVoiceInput without a transcription endpoint', () => {
     expect(result.current.listening).toBe(false)
   })
 
+  it('stops a live Web Speech session before recording, then records once it has ended', async () => {
+    const { useVoiceInput: hook } = await load(true)
+    let answer: (on: boolean) => void = () => {}
+    vi.mocked(fetchTranscribeEnabled).mockReturnValue(new Promise((r) => { answer = r }))
+    const { result } = renderHook(() => hook(vi.fn(), vi.fn()))
+    act(() => result.current.toggle())
+    expect(speech.instances).toHaveLength(1)
+    await act(async () => answer(true))
+    expect(result.current.supported).toBe(true)
+
+    act(() => result.current.toggle())
+    expect(speech.instances[0].stop).toHaveBeenCalled()
+    expect(getUserMedia).not.toHaveBeenCalled()
+
+    act(() => speech.instances[0].onend?.())
+    await act(async () => result.current.toggle())
+    expect(getUserMedia).toHaveBeenCalled()
+    expect(speech.instances).toHaveLength(1)
+  })
+
   it('keeps using Web Speech and never records', async () => {
     const { useVoiceInput: hook } = await load(true)
     const onTranscript = vi.fn()
