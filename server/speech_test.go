@@ -285,6 +285,9 @@ func TestSpeechRefusesContinuationChunk(t *testing.T) {
 	s, f := speechFixture(t, up)
 	addChunk(f, chat.SessionUpdatePlan, "", "")
 	cont := addChunk(f, chat.SessionUpdateAgentMessageChunk, "m1", "More of the same message.")
+	for range speechWindow + 1 {
+		addChunk(f, chat.SessionUpdateUserMessageChunk, "", "Later.")
+	}
 
 	wantRefusal(t, doSpeech(t, s, "epoch="+chatEpoch+"&seq="+strconv.FormatUint(cont, 10)), http.StatusNotFound, "no such message")
 	if up.count() != 0 {
@@ -303,6 +306,22 @@ func TestSpeechEpochDrift(t *testing.T) {
 	s, _ := speechFixture(t, up)
 	rec := doSpeech(t, s, "epoch=other&seq=3")
 	wantRefusal(t, rec, http.StatusConflict, "chat restarted")
+	if up.count() != 0 {
+		t.Errorf("upstream called %d times, want 0", up.count())
+	}
+}
+
+func TestSpeechEpochChangesBetweenPages(t *testing.T) {
+	up := &speechUpstream{}
+	s, f := speechFixture(t, up)
+	calls := 0
+	f.onPage = func() {
+		calls++
+		if calls == 2 {
+			f.setEpoch("other")
+		}
+	}
+	wantRefusal(t, doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"), http.StatusConflict, "chat restarted")
 	if up.count() != 0 {
 		t.Errorf("upstream called %d times, want 0", up.count())
 	}

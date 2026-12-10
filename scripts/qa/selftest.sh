@@ -96,6 +96,7 @@ mkdir -m 755 "$root/vc-open"
 vc_refuses "mode 755 S" "mode 700" "$root/vc-open" stop
 ln -s "$root/vc-full" "$root/vc-link"
 vc_refuses "symlinked S" "mode 700" "$root/vc-link" stop
+vc_refuses "symlinked S with a trailing slash" "mode 700" "$root/vc-link/" stop
 mkdir -m 700 "$root/vc-bare"
 vc_refuses "stop without .voicecheck" ".voicecheck marker" "$root/vc-bare" stop
 mkdir -m 700 "$root/vc-qa"
