@@ -1,22 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Run } from '../api/runs'
 import { readPendingInput } from '../api/terminal'
-import { useVoiceInput } from '../components/composerHooks'
+import { COMPOSER_TAP_PX, useVoiceInput } from '../components/composerHooks'
 import { appendDraft } from '../components/useComposerDraft'
 import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
 
-export interface VoiceBarProps {
+export interface VoiceTalkProps {
   run: Run
   narration: ReturnType<typeof useNarration>
   /** False when the server cannot narrate: Talk stays, Listen goes. */
   narrationEnabled: boolean
   questionMode: boolean
+  /** False when this run shows no voice controls (peer runs, no narration and not the super run). */
+  enabled: boolean
   onSend: (text: string) => Promise<string | null>
   onHold: (hold: boolean) => void
 }
 
 const GRACE_SECONDS = 3
+const tapSize = { minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }
 
 type Phase = 'none' | 'checking' | 'grace' | 'sending' | 'failed' | 'handed-off'
 
@@ -27,13 +30,23 @@ interface Transcript {
   sending: boolean
 }
 
-/** Listen toggle for narrating replies hands-free, and Talk to speak a message to the agent. */
-export function VoiceBar({ run, narration, narrationEnabled, questionMode, onSend, onHold }: VoiceBarProps) {
+export interface VoiceTalk {
+  /** Icon toggle for narrating replies hands-free; null when the server cannot narrate. */
+  listen: ReactNode
+  /** Microphone button that records a message for the agent. */
+  talk: ReactNode
+  /** Transcript countdown, notes and errors; null when there is nothing to show. */
+  panel: ReactNode
+}
+
+/** Listen toggle for narrating replies hands-free, and Talk to speak a message to the agent; the composer places the parts. */
+export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled, onSend, onHold }: VoiceTalkProps): VoiceTalk | null {
   const superName = useSuperName()
   const [phase, setPhase] = useState<Phase>('none')
   const [text, setText] = useState('')
   const [count, setCount] = useState(GRACE_SECONDS)
   const [error, setError] = useState<string | null>(null)
+  const [reasonShown, setReasonShown] = useState(false)
   const current = useRef<Transcript | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Set once the recorder has reported activity for the current press; starting the microphone is asynchronous.
@@ -120,7 +133,7 @@ export function VoiceBar({ run, narration, narrationEnabled, questionMode, onSen
 
   // Entering question mode drops whatever is recording or waiting to send; the
   // panel is derived hidden meanwhile. Listen has no say: Talk works without it.
-  const active = !questionMode
+  const active = enabled && !questionMode
   useEffect(() => {
     if (!active) return
     return () => {
@@ -145,6 +158,7 @@ export function VoiceBar({ run, narration, narrationEnabled, questionMode, onSen
   }, [voice.listening, voice.transcribing, phase])
 
   const press = () => {
+    if (!voice.supported) return setReasonShown(true)
     narration.interrupt()
     latest.current.onHold(true)
     setError(null)
@@ -159,47 +173,67 @@ export function VoiceBar({ run, narration, narrationEnabled, questionMode, onSen
 
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase
   const panel = stage === 'grace' || stage === 'sending' || stage === 'failed'
-  const canTalk = voice.supported && run.caps.terminal && !questionMode && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
-  const label = run.crew?.super === true ? `Listen to ${superName}` : 'Listen'
+  const busy = stage === 'transcribing' || stage === 'checking'
+  const canTalk = run.caps.terminal && !questionMode && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
   const unavailable = voice.supported ? null : voice.unavailable
   const reasonId = `chat-voice-reason-${run.id}`
-  const talkLabel = stage === 'recording' ? 'Stop' : run.crew?.super === true ? `Talk to ${superName}` : 'Talk'
+  const name = run.crew?.super === true ? ` ${superName}` : ''
+  const talkLabel = busy ? 'Transcribing…' : stage === 'recording' ? 'Stop' : `Talk${name ? ` to${name}` : ''}`
+  const showReason = unavailable && reasonShown
 
-  return (
-    <div className="chat-voice">
-      {narrationEnabled && (
-        <button type="button" className="chat-voice-toggle" aria-pressed={narration.listening} onClick={narration.toggleListen}>
-          {label}
-        </button>
-      )}
+  if (!enabled) return null
+  return {
+    listen: narrationEnabled && (
       <button
         type="button"
-        className="chat-voice-talk"
-        data-recording={stage === 'recording'}
-        disabled={!canTalk}
-        aria-describedby={unavailable ? reasonId : undefined}
+        className="composer-btn"
+        style={tapSize}
+        title={`Listen${name ? ` to${name}` : ''}`}
+        aria-label={`Listen${name ? ` to${name}` : ''}`}
+        aria-pressed={narration.listening}
+        onClick={narration.toggleListen}
+      >
+        <span aria-hidden="true">🔊</span>
+      </button>
+    ),
+    talk: (
+      <button
+        type="button"
+        className={`composer-btn${stage === 'recording' ? ' composer-btn--recording' : ''}`}
+        style={tapSize}
+        title={unavailable ?? talkLabel}
+        aria-label={talkLabel}
+        // aria-disabled keeps the tap alive so it can reveal why voice is off.
+        aria-disabled={!voice.supported || undefined}
+        disabled={!canTalk || busy}
+        aria-describedby={showReason ? reasonId : undefined}
+        data-unavailable={!voice.supported || undefined}
         onClick={press}
       >
-        {stage === 'transcribing' || stage === 'checking' ? 'Transcribing…' : talkLabel}
+        <span aria-hidden="true">🎤</span>
       </button>
-      {unavailable && <p id={reasonId} className="chat-voice-reason">{unavailable}</p>}
-      {active && stage === 'handed-off' && (
-        <p className="chat-voice-note" role="status">The terminal already has typed text — review and send</p>
-      )}
-      {active && error && stage !== 'failed' && <p className="chat-voice-error" role="alert">{error}</p>}
-      {panel && (
-        <div className="chat-voice-grace">
-          <p className="chat-voice-transcript">{text}</p>
-          {stage === 'grace' && <p className="chat-voice-count" aria-live="polite">Sending in {count}</p>}
-          {stage === 'sending' && <p className="chat-voice-count" aria-live="polite">Sending…</p>}
-          {stage === 'failed' && error && <p className="chat-voice-error" role="alert">{error}</p>}
-          <div className="chat-voice-actions">
-            <button type="button" disabled={stage === 'sending'} onClick={() => current.current && send(current.current)}>Send now</button>
-            <button type="button" disabled={stage === 'sending'} onClick={editInDraft}>Edit</button>
-            <button type="button" disabled={stage === 'sending'} onClick={discard}>Cancel</button>
+    ),
+    panel: (
+      <>
+        {showReason && <p id={reasonId} className="chat-voice-reason" role="status">{unavailable}</p>}
+        {active && stage === 'handed-off' && (
+          <p className="chat-voice-note" role="status">The terminal already has typed text — review and send</p>
+        )}
+        {active && error && stage !== 'failed' && <p className="chat-voice-error" role="alert">{error}</p>}
+        {panel && (
+          <div className="chat-voice-grace">
+            <p className="chat-voice-transcript">{text}</p>
+            {stage === 'grace' && <p className="chat-voice-count" aria-live="polite">Sending in {count}</p>}
+            {stage === 'sending' && <p className="chat-voice-count" aria-live="polite">Sending…</p>}
+            {stage === 'failed' && error && <p className="chat-voice-error" role="alert">{error}</p>}
+            <div className="chat-voice-actions">
+              <button type="button" disabled={stage === 'sending'} onClick={() => current.current && send(current.current)}>Send now</button>
+              <button type="button" disabled={stage === 'sending'} onClick={editInDraft}>Edit</button>
+              <button type="button" disabled={stage === 'sending'} onClick={discard}>Cancel</button>
+            </div>
           </div>
-        </div>
-      )}
-    </div>
-  )
+        )}
+      </>
+    ),
+  }
 }

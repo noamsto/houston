@@ -27,7 +27,7 @@ import { LinkifiedText } from './LinkifiedText'
 import { PermissionBar } from './PermissionBar'
 import { QuestionCard } from './QuestionCard'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
-import { VoiceBar } from './VoiceBar'
+import { useVoiceTalk, type VoiceTalkProps } from './useVoiceTalk'
 
 const REVEAL_TICKS = 16
 const REVEAL_MS = 1000
@@ -325,11 +325,12 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
 /** `onSend` resolves to an error reason, or null once the text was sent.
  *  `questionMode`: the question wizard is the way to answer, so only Esc
  *  shows; the component stays mounted so the draft and staged images survive. */
-function Composer({ run, suggestion, questionMode, onSend }: {
+function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   run: Run
   suggestion: string | null
   questionMode: boolean
   onSend: (text: string, opts?: SendOpts) => Promise<string | null>
+  voiceTalk: Pick<VoiceTalkProps, 'narration' | 'narrationEnabled' | 'enabled' | 'onHold'>
 }) {
   const [text, setText, clearIf, appended] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
   const { staged, stage, remove, clear } = useStagedImage()
@@ -340,6 +341,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
   const disabled = !run.caps.terminal
   const address: TerminalAddress = { kind: 'run', id: run.id }
   const voice = useVoiceInput(setText, setError)
+  const talk = useVoiceTalk({ run, questionMode, onSend: (t) => onSend(t), ...voiceTalk })
   const [typedInTerminal, setTypedInTerminal] = useState('')
   const [clearFirst, setClearFirst] = useState(false)
   const pendingSeq = useRef(0)
@@ -476,6 +478,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
           <>
             {disabled && <div className="chat-composer-reason">No live terminal for this run</div>}
             {error && <div className="chat-composer-error" role="alert">{error}</div>}
+            {talk?.panel}
             {staged.length > 0 && (
               <div className="staged-chips">
                 {staged.map((s) => (
@@ -523,10 +526,12 @@ function Composer({ run, suggestion, questionMode, onSend }: {
             <div className="composer-actions">
               <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFile} />
               <AttachButton disabled={disabled || sending} onClick={() => fileInputRef.current?.click()} />
-              {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} disabled={disabled} onClick={voice.toggle} />}
+              {!talk && voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} disabled={disabled} onClick={voice.toggle} />}
               {!disabled && commandsToggle}
               {escButton}
+              {talk?.listen}
               <div className="composer-spacer" />
+              {talk?.talk}
               <SendButton disabled={disabled || sending} onClick={handleSend} />
             </div>
           </>
@@ -541,8 +546,8 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const items = useMemo(() => buildItems(updates), [updates])
   const speechEnabled = useSpeechEnabled()
   const narrationOn = speechEnabled && !run.id.startsWith('peer-')
-  // Talk needs no Gemini key, so the super run keeps its bar when narration is off.
-  const voiceBarOn = narrationOn || (run.crew?.super === true && !run.id.startsWith('peer-'))
+  // Talk needs no Gemini key, so the super run keeps it when narration is off.
+  const voiceOn = narrationOn || (run.crew?.super === true && !run.id.startsWith('peer-'))
   const [hold, setHold] = useState(false)
   const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold })
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
@@ -694,7 +699,6 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   return (
     <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
       {header}
-      {voiceBarOn && <VoiceBar run={run} narration={narration} narrationEnabled={narrationOn} questionMode={questionMode} onSend={(t) => handleSend(t)} onHold={setHold} />}
 
       <div className="chat-timeline-wrap">
         <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
@@ -754,7 +758,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
         )}
       </div>
 
-      <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} />
+      <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
     </div>
   )
 }

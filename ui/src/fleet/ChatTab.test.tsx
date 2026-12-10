@@ -2113,6 +2113,16 @@ describe('narration', () => {
       expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull()
     })
 
+    it('puts the mic next to Send in the composer row and renders no voice bar', async () => {
+      const view = await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
+      const talk = await screen.findByRole('button', { name: /^Talk/ })
+      const row = talk.closest('.composer-actions')
+      expect(row?.contains(screen.getByRole('button', { name: 'Send' }))).toBe(true)
+      expect(talk.nextElementSibling).toBe(screen.getByRole('button', { name: 'Send' }))
+      expect(view.container.querySelector('.chat-voice')).toBeNull()
+      expect(view.container.querySelector('.chat > .chat-voice-toggle, .chat > .chat-voice-talk')).toBeNull()
+    })
+
     it('offers Talk without Listen on the super run when speech is disabled, and sends the recording', async () => {
       transcribe.enabled = true
       const track = { stop: vi.fn() }

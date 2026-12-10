@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { VoiceBar } from './VoiceBar'
+import { useVoiceTalk } from './useVoiceTalk'
 import { setSuperAgentNameForTest } from '../api/mode'
 import { readPendingInput } from '../api/terminal'
 import { appendDraft } from '../components/useComposerDraft'
@@ -70,17 +70,21 @@ interface BarOpts {
   questionMode?: boolean
 }
 
+function Harness({ o }: { o: BarOpts }) {
+  const t = useVoiceTalk({
+    run: o.run ?? run(),
+    narration: o.narration ?? narration(),
+    narrationEnabled: o.narrationEnabled ?? true,
+    questionMode: o.questionMode ?? false,
+    enabled: true,
+    onSend: o.onSend ?? (() => Promise.resolve(null)),
+    onHold: o.onHold ?? (() => {}),
+  })
+  return <>{t?.listen}{t?.talk}{t?.panel}</>
+}
+
 function bar(o: BarOpts) {
-  return (
-    <VoiceBar
-      run={o.run ?? run()}
-      narration={o.narration ?? narration()}
-      narrationEnabled={o.narrationEnabled ?? true}
-      questionMode={o.questionMode ?? false}
-      onSend={o.onSend ?? (() => Promise.resolve(null))}
-      onHold={o.onHold ?? (() => {})}
-    />
-  )
+  return <Harness o={o} />
 }
 
 function renderBar(o: BarOpts = {}) {
@@ -88,7 +92,7 @@ function renderBar(o: BarOpts = {}) {
   return { ...view, update: (next: BarOpts) => view.rerender(bar({ ...o, ...next })) }
 }
 
-describe('VoiceBar', () => {
+describe('useVoiceTalk', () => {
   it('names the toggle Listen on an ordinary run', () => {
     renderBar()
     expect(screen.getByRole('button', { name: 'Listen' })).toBeTruthy()
@@ -152,19 +156,24 @@ describe('VoiceBar', () => {
       expect(onSend).toHaveBeenCalledWith('merge the thing')
     })
 
-    it('is disabled with the reason when voice input is unavailable', () => {
+    it('is dimmed with the reason as a tooltip, shown as a hint only after a tap', () => {
       voice.supported = false
       voice.unavailable = 'needs https for the microphone'
       renderBar()
-      expect(talk().disabled).toBe(true)
+      expect(talk().getAttribute('aria-disabled')).toBe('true')
+      expect(talk().title).toBe('needs https for the microphone')
+      expect(document.querySelector('.chat-voice-reason')).toBeNull()
+      fireEvent.click(talk())
       const reason = screen.getByText('needs https for the microphone')
       expect(talk().getAttribute('aria-describedby')).toBe(reason.id)
+      expect(voice.toggle).not.toHaveBeenCalled()
     })
 
-    it('is disabled without a reason while support is still being checked', () => {
+    it('shows no reason while support is still being checked', () => {
       voice.supported = false
       renderBar()
-      expect(talk().disabled).toBe(true)
+      expect(talk().getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(talk())
       expect(document.querySelector('.chat-voice-reason')).toBeNull()
     })
 
@@ -179,14 +188,14 @@ describe('VoiceBar', () => {
     it('names the button after the super agent only on its run, and Stop while recording', () => {
       setSuperAgentNameForTest('Nova')
       renderBar({ narration: on(), run: run({ crew: { name: 'c', super: true } }) })
-      expect(talk().textContent).toBe('Talk to Nova')
+      expect(talk().getAttribute('aria-label')).toBe('Talk to Nova')
       cleanup()
       renderBar({ narration: on() })
-      expect(talk().textContent).toBe('Talk')
+      expect(talk().getAttribute('aria-label')).toBe('Talk')
       cleanup()
       voice.listening = true
       renderBar({ narration: on() })
-      expect(talk().textContent).toBe('Stop')
+      expect(talk().getAttribute('aria-label')).toBe('Stop')
     })
 
     it('interrupts narration then toggles the recorder in the press, and holds', () => {
