@@ -207,7 +207,7 @@ func runServer() {
 	var repoRoots stringList
 	flag.Var(&repoRoots, "repo-root", "directory the repo registry and picker are confined to (repeatable; default $HOME/git)")
 
-	transcribeURL := flag.String("transcribe-url", "", "OpenAI-compatible transcription endpoint dictation forwards clips to (https, or http to a loopback host; empty = browser Web Speech)")
+	transcribeURL := flag.String("transcribe-url", "", "OpenAI-compatible transcription endpoint dictation forwards clips to (https, or http to a loopback host; empty = Gemini dictation when a Gemini key is set and -gemini-transcribe-model is non-empty, else browser Web Speech)")
 	transcribeModel := flag.String("transcribe-model", "whisper-1", "model name sent to the transcription endpoint")
 	transcribeKeyFile := flag.String("transcribe-key-file", "", "file holding the transcription endpoint's bearer key (wins over $HOUSTON_TRANSCRIBE_KEY)")
 

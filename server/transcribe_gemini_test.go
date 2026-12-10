@@ -109,6 +109,29 @@ func TestGeminiTranscribe(t *testing.T) {
 	}
 }
 
+func TestGeminiTranscribeOmitsTitles(t *testing.T) {
+	up := &geminiUpstream{reply: "ok"}
+	srv := httptest.NewServer(up)
+	defer srv.Close()
+	delta := crewDelta(func(r *runs.Run) {
+		r.Crew.Codename = transcribeCode
+		r.Crew.Title = "Seeded crew title"
+	})
+	s := newGeminiTranscribeServer(t, srv.URL, time.Second, delta)
+
+	if rec := serve(s, transcribeRequest("POST", "audio/webm", "abc")); rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body)
+	}
+	input, _ := up.last(t)["input"].([]any)
+	text, _ := input[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, transcribeCode) {
+		t.Errorf("text part %q lacks the codename", text)
+	}
+	if strings.Contains(text, "Seeded crew title") {
+		t.Errorf("text part %q carries a task title", text)
+	}
+}
+
 func TestGeminiTranscribeMIME(t *testing.T) {
 	up := &geminiUpstream{reply: "ok"}
 	srv := httptest.NewServer(up)
@@ -180,6 +203,17 @@ func TestGeminiTranscribeUpstreamError(t *testing.T) {
 			t.Errorf("body %q does not name the transcription endpoint", body)
 		}
 	})
+	t.Run("interaction did not complete", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"status":"failed","steps":[]}`)
+		}))
+		defer srv.Close()
+		s := newGeminiTranscribeServer(t, srv.URL, time.Second)
+		rec := serve(s, transcribeRequest("POST", "audio/webm", "abc"))
+		if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "transcription endpoint did not complete the request") {
+			t.Fatalf("status %d body %q", rec.Code, rec.Body)
+		}
+	})
 	t.Run("blocked upstream", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
@@ -196,7 +230,7 @@ func TestGeminiTranscribeUpstreamError(t *testing.T) {
 
 func TestGeminiTranscribeEmpty(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"steps":[]}`)
+		_, _ = io.WriteString(w, `{"status":"completed","steps":[]}`)
 	}))
 	defer srv.Close()
 	s := newGeminiTranscribeServer(t, srv.URL, time.Second)

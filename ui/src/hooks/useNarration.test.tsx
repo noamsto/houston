@@ -29,6 +29,7 @@ vi.mock('../fleet/narration', async (importActual) => {
     })
     dispose = vi.fn()
     play = vi.fn((ref: MessageRef) => new Promise<void>((resolve) => {
+      for (const p of this.plays.splice(0)) p.resolve()
       this.plays.push({ ref, resolve })
     }))
     getState = () => this.state
@@ -142,7 +143,7 @@ describe('useNarration controls', () => {
     expect(ids(player())).toEqual(['a'])
   })
 
-  it('play primes, then plays the item and clears queued items', async () => {
+  it('play primes, then plays the item now and keeps the queued replies behind it', async () => {
     const m = mount()
     act(() => m.result.current.toggleListen())
     m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
@@ -154,10 +155,50 @@ describe('useNarration controls', () => {
     expect(player().prime.mock.calls.length).toBe(prime + 1)
     expect(player().prime.mock.invocationCallOrder.at(-1)).toBeLessThan(player().play.mock.invocationCallOrder.at(-1) ?? 0)
     expect(player().play).toHaveBeenLastCalledWith({ id: 'x', epoch: 'e1', seq: 9 })
+    await advance(0)
+    expect(ids(player())).toEqual(['a', 'x'])
+
+    await finishPlay(player())
+    expect(ids(player())).toEqual(['a', 'x', 'b'])
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a', 'x', 'b'])
+  })
+
+  it('play of an item that is itself queued plays it once', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+
+    act(() => m.result.current.play(asst('b', 2)))
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a', 'b'])
+  })
+
+  it('a reply that settles while a manual play is active queues behind it', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    act(() => m.result.current.play(asst('x', 9)))
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']), runState: 'idle' })
+    const stops = player().stop.mock.calls.length
+    await advance(2000)
+    expect(ids(player())).toEqual(['x'])
+    expect(player().stop.mock.calls.length).toBe(stops)
 
     await finishPlay(player())
     await advance(2000)
-    expect(ids(player())).toEqual(['a', 'x'])
+    expect(ids(player())).toEqual(['x', 'a'])
+  })
+
+  it('play works with Listen off', async () => {
+    const m = mount()
+    act(() => m.result.current.play(asst('x', 9)))
+    expect(ids(player())).toEqual(['x'])
+    await finishPlay(player())
+    act(() => m.result.current.play(asst('y', 10)))
+    expect(ids(player())).toEqual(['x', 'y'])
   })
 
   it('interrupt stops playback and empties the queue but keeps listening on', async () => {

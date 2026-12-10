@@ -133,7 +133,8 @@ type transcribeRequest struct {
 }
 
 type interaction struct {
-	Steps []struct {
+	Status string `json:"status"`
+	Steps  []struct {
 		Type    string `json:"type"`
 		Content []struct {
 			Type     string `json:"type"`
@@ -162,24 +163,23 @@ func (g *Gemini) Speak(ctx context.Context, model, voiceName, text string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	var mimeType, data string
-	found := false
+	var parts []audioPart
 	for _, s := range out.Steps {
 		if s.Type != "model_output" {
 			continue
 		}
 		for _, c := range s.Content {
 			if c.Type == "audio" {
-				mimeType, data, found = c.MimeType, c.Data, true
+				parts = append(parts, audioPart{Type: c.Type, Data: c.Data, MimeType: c.MimeType})
 			}
 		}
 	}
-	if !found {
+	if len(parts) == 0 {
 		return nil, &UpstreamError{Message: "speech endpoint returned no audio"}
 	}
-	raw, err := base64.StdEncoding.DecodeString(data)
+	mimeType, raw, err := joinAudio(parts)
 	if err != nil {
-		return nil, &UpstreamError{Message: "speech endpoint returned unreadable audio"}
+		return nil, err
 	}
 	wav, err := asWAV(mimeType, raw)
 	if err != nil {
@@ -188,8 +188,39 @@ func (g *Gemini) Speak(ctx context.Context, model, voiceName, text string) ([]by
 	return wav, nil
 }
 
+// joinAudio decodes parts into one payload. Several parts are joined only
+// when they are raw PCM of one type, which concatenates; a container (WAV)
+// cannot be appended to, and parts of different types do not belong together.
+func joinAudio(parts []audioPart) (string, []byte, error) {
+	if len(parts) > 1 {
+		// asWAV accepts empty data only for raw PCM.
+		if _, err := asWAV(parts[0].MimeType, nil); err != nil {
+			return "", nil, severalParts()
+		}
+		for _, p := range parts[1:] {
+			if p.MimeType != parts[0].MimeType {
+				return "", nil, severalParts()
+			}
+		}
+	}
+	var joined []byte
+	for _, p := range parts {
+		raw, err := base64.StdEncoding.DecodeString(p.Data)
+		if err != nil {
+			return "", nil, &UpstreamError{Message: "speech endpoint returned unreadable audio"}
+		}
+		joined = append(joined, raw...)
+	}
+	return parts[0].MimeType, joined, nil
+}
+
+func severalParts() *UpstreamError {
+	return &UpstreamError{Message: "speech endpoint returned audio in several parts"}
+}
+
 // Transcribe returns the text of clip (of mimeType) as the model hears it
-// under the system instruction and prompt. A reply without text is "".
+// under the system instruction and prompt. A completed reply without text is
+// "": the system instruction asks for no output on silence.
 func (g *Gemini) Transcribe(ctx context.Context, model, mimeType string, clip []byte, system, prompt string) (string, error) {
 	req := transcribeRequest{
 		Model:  model,
@@ -255,6 +286,10 @@ func (g *Gemini) post(ctx context.Context, body any, limit int64) (*interaction,
 	var out interaction
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, &UpstreamError{Message: "speech endpoint returned an unreadable response"}
+	}
+	// Some documented successes omit the status.
+	if out.Status != "" && out.Status != "completed" {
+		return nil, &UpstreamError{Message: "speech endpoint did not complete the request"}
 	}
 	return &out, nil
 }

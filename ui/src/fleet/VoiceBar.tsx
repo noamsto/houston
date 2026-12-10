@@ -49,12 +49,14 @@ export function VoiceBar({ run, narration, questionMode, onSend, onHold }: Voice
     recorderSeen.current = false
     clearTimeout(timer.current)
     setPhase('none')
+    setError(null)
     latest.current.onHold(false)
   }
 
   const send = (t: Transcript) => {
     if (current.current !== t || t.sending) return
     t.sending = true
+    setError(null)
     clearTimeout(timer.current)
     setPhase('sending')
     void latest.current.onSend(t.text).then((err) => {

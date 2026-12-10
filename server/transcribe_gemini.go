@@ -50,6 +50,10 @@ type geminiTranscriber struct {
 
 func (*geminiTranscriber) maxClip() int64 { return maxGeminiClip }
 
+// vocabTitles is false: the model follows instructions in its prompt, and in
+// Talk mode its output is sent to an agent.
+func (*geminiTranscriber) vocabTitles() bool { return false }
+
 func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (string, int, string) {
 	mapped, ok := geminiAudioTypes[mediaType]
 	if !ok {

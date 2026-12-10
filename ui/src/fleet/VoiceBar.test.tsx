@@ -304,6 +304,38 @@ describe('VoiceBar', () => {
       expect(onHold).toHaveBeenLastCalledWith(false)
     })
 
+    it('leaves no alert behind once a failed send is retried, cancelled or edited', async () => {
+      const failOnce = async () => {
+        let release: (v: string | null) => void = () => {}
+        const onSend = vi.fn().mockResolvedValueOnce('terminal gone').mockReturnValueOnce(new Promise((r) => { release = r }))
+        const view = renderBar({ narration: on(), onSend })
+        fireEvent.click(talk())
+        await say()
+        fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+        await settle()
+        expect(screen.getByRole('alert').textContent).toBe('terminal gone')
+        return { release: (v: string | null) => release(v), view }
+      }
+
+      const retry = await failOnce()
+      fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+      await settle()
+      expect(screen.queryByRole('alert')).toBeNull()
+      retry.release(null)
+      await settle()
+      expect(screen.queryByRole('alert')).toBeNull()
+      retry.view.unmount()
+
+      const cancelled = await failOnce()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+      cancelled.view.unmount()
+
+      await failOnce()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
     it('releases the hold when a failed send panel is cancelled', async () => {
       const onHold = vi.fn()
       renderBar({ narration: on(), onSend: () => Promise.resolve('nope'), onHold })

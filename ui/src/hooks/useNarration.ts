@@ -94,11 +94,14 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   const play = (item: AssistantItem) => {
     if (!enabled || epoch === null) return
     player.prime()
-    clearQueue()
+    // Restarting the pump replaces the running clip; the old pump sees the new generation and returns.
+    generation.current++
+    pumping.current = false
+    queue.current = [item, ...queue.current.filter((q) => q.id !== item.id)]
     let seen = narrated.current.get(epoch)
     if (!seen) narrated.current.set(epoch, (seen = new Set()))
     seen.add(item.id)
-    void player.play({ id: item.id, epoch, seq: item.seq })
+    void pump(epoch)
   }
 
   const stop = () => {

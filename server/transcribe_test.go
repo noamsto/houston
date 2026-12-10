@@ -30,7 +30,7 @@ func TestVocabularyHasEverySource(t *testing.T) {
 		Branch:  "feat/420-dictation",
 		Crew:    &runs.CrewRef{Codename: transcribeCode, Title: "Dictation through a gemini endpoint"},
 		Issue:   &runs.IssueRef{ID: "#9", Title: "Issue title seven"},
-	}}, "")
+	}}, "", true)
 	for _, want := range []string{
 		"Vocabulary: ", transcribeCode, "houston-proj", "Claude Code", "tmux",
 		"feat/420-dictation", "Dictation through a gemini endpoint", "Issue title seven",
@@ -44,12 +44,31 @@ func TestVocabularyHasEverySource(t *testing.T) {
 	}
 }
 
+func TestVocabularyWithoutTitles(t *testing.T) {
+	got := buildVocabulary([]runs.Run{{
+		Project: "houston-proj",
+		Branch:  "feat/420-dictation",
+		Crew:    &runs.CrewRef{Codename: transcribeCode, Title: "Dictation through a gemini endpoint"},
+		Issue:   &runs.IssueRef{ID: "#9", Title: "Issue title seven"},
+	}}, "Nova", false)
+	for _, want := range []string{"Vocabulary: Nova, ", transcribeCode, "houston-proj", "Claude Code", "feat/420-dictation"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("vocabulary %q lacks %q", got, want)
+		}
+	}
+	for _, bad := range []string{"Dictation through a gemini endpoint", "Issue title seven"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("vocabulary %q carries the title %q", got, bad)
+		}
+	}
+}
+
 func TestVocabularyPriorityOrder(t *testing.T) {
 	got := buildVocabulary([]runs.Run{{
 		Project: "projname",
 		Branch:  "branchname",
 		Crew:    &runs.CrewRef{Codename: "codename", Title: "titlename"},
-	}}, "")
+	}}, "", true)
 	at := func(s string) int { return strings.Index(got, s) }
 	order := []string{"codename", "projname", "Claude Code", "branchname", "titlename"}
 	for i := 1; i < len(order); i++ {
@@ -63,7 +82,7 @@ func TestVocabularyDedupesCaseInsensitively(t *testing.T) {
 	got := buildVocabulary([]runs.Run{
 		{Project: "Houston", Crew: &runs.CrewRef{Codename: "Falcon"}},
 		{Project: "HOUSTON", Crew: &runs.CrewRef{Codename: "falcon"}},
-	}, "")
+	}, "", true)
 	for _, term := range []string{"falcon", "houston"} {
 		if n := strings.Count(strings.ToLower(got), term); n != 1 {
 			t.Errorf("%q appears %d times in %q, want 1", term, n, got)
@@ -72,14 +91,14 @@ func TestVocabularyDedupesCaseInsensitively(t *testing.T) {
 }
 
 func TestVocabularyLeadsWithName(t *testing.T) {
-	got := buildVocabulary(nil, "Nova")
+	got := buildVocabulary(nil, "Nova", true)
 	if !strings.HasPrefix(got, "Vocabulary: Nova, ") {
 		t.Errorf("vocabulary %q does not start with the name", got)
 	}
 }
 
 func TestVocabularyNameIsNotRepeated(t *testing.T) {
-	got := buildVocabulary([]runs.Run{{Project: "NOVA", Crew: &runs.CrewRef{Codename: "nova"}}}, "Nova")
+	got := buildVocabulary([]runs.Run{{Project: "NOVA", Crew: &runs.CrewRef{Codename: "nova"}}}, "Nova", true)
 	if n := strings.Count(strings.ToLower(got), "nova"); n != 1 {
 		t.Errorf("nova appears %d times in %q, want 1", n, got)
 	}
@@ -96,7 +115,7 @@ func TestVocabularyCapKeepsHigherPriorityTerms(t *testing.T) {
 			Branch: "branch-" + string(rune('a'+i%26)) + string(rune('a'+i/26)),
 		})
 	}
-	got := buildVocabulary(rs, "")
+	got := buildVocabulary(rs, "", true)
 	if len(got) > 800 {
 		t.Fatalf("vocabulary is %d bytes, cap is 800", len(got))
 	}
@@ -113,7 +132,7 @@ func TestVocabularySkipsPeerRunsAndLongBranches(t *testing.T) {
 	got := buildVocabulary([]runs.Run{
 		{Host: "peer-a", Project: "peerproj", Crew: &runs.CrewRef{Codename: "peercode", Title: "peer title"}},
 		{Branch: long, Crew: &runs.CrewRef{Title: "ok title"}},
-	}, "")
+	}, "", true)
 	for _, bad := range []string{"peerproj", "peercode", "peer title", long} {
 		if strings.Contains(got, bad) {
 			t.Errorf("vocabulary %q must not contain %q", got, bad)

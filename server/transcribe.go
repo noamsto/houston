@@ -57,10 +57,17 @@ func newTranscriber(rawURL, model, key string) *transcriber {
 // transcribeBackend turns a clip into text for handleTranscribe.
 type transcribeBackend interface {
 	maxClip() int64
+	// vocabTitles reports whether the backend may be sent free-text task
+	// titles in the vocabulary prompt.
+	vocabTitles() bool
 	transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (text string, status int, msg string)
 }
 
 func (*transcriber) maxClip() int64 { return maxTranscribeClip }
+
+// vocabTitles is true: Whisper-style endpoints take the prompt as a spelling
+// hint and do not follow instructions in it.
+func (*transcriber) vocabTitles() bool { return true }
 
 func (t *transcriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (string, int, string) {
 	return t.forward(ctx, clip, "clip"+audioExt(mediaType), prompt)
@@ -194,7 +201,7 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 
 	var prompt string
 	if s.runs != nil {
-		prompt = buildVocabulary(s.runs.Snapshot(), s.superName)
+		prompt = buildVocabulary(s.runs.Snapshot(), s.superName, t.vocabTitles())
 	}
 	text, status, msg := t.transcribe(r.Context(), clip, mediaType, prompt)
 	if status != http.StatusOK {

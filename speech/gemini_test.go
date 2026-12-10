@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -146,17 +147,6 @@ func TestSpeakReadsAudio(t *testing.T) {
 			t.Fatalf("got %d bytes, want the RIFF clip", len(got))
 		}
 	})
-	t.Run("last audio block wins", func(t *testing.T) {
-		second := append(riffClip(), "second"...)
-		up := newFakeUpstream(t, http.StatusOK, audioResponse(audioBlock("audio/wav", clip), audioBlock("audio/wav", second)))
-		got, err := NewGemini(up.url(), testKey, DefaultTimeout).Speak(context.Background(), "m", "v", "t")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, second) {
-			t.Fatal("first audio block returned, want the last")
-		}
-	})
 }
 
 func TestSpeakWrapsL16(t *testing.T) {
@@ -168,6 +158,73 @@ func TestSpeakWrapsL16(t *testing.T) {
 	}
 	if !bytes.HasPrefix(got, []byte("RIFF")) || len(got) != 44+len(pcm) {
 		t.Fatalf("got %d bytes without a WAV header", len(got))
+	}
+}
+
+func TestSpeakJoinsPCMParts(t *testing.T) {
+	a, b := bytes.Repeat([]byte{1}, 480), bytes.Repeat([]byte{2}, 240)
+	up := newFakeUpstream(t, http.StatusOK, audioResponse(audioBlock("audio/l16;rate=24000", a), audioBlock("audio/l16;rate=24000", b)))
+	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Speak(context.Background(), "m", "v", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(got, []byte("RIFF")) || len(got) != 44+len(a)+len(b) {
+		t.Fatalf("got %d bytes, want one WAV of %d", len(got), 44+len(a)+len(b))
+	}
+	if !bytes.Equal(got[44:], append(append([]byte{}, a...), b...)) {
+		t.Fatal("parts not joined in order")
+	}
+	if n := binary.LittleEndian.Uint32(got[40:]); int(n) != len(a)+len(b) {
+		t.Fatalf("data length = %d, want %d", n, len(a)+len(b))
+	}
+}
+
+func TestSpeakRefusesSeveralParts(t *testing.T) {
+	for name, body := range map[string]string{
+		"two WAV files":   audioResponse(audioBlock("audio/wav", riffClip()), audioBlock("audio/wav", riffClip())),
+		"mixed types":     audioResponse(audioBlock("audio/l16", make([]byte, 4)), audioBlock("audio/wav", riffClip())),
+		"different rates": audioResponse(audioBlock("audio/l16;rate=24000", make([]byte, 4)), audioBlock("audio/l16;rate=16000", make([]byte, 4))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := newFakeUpstream(t, http.StatusOK, body)
+			wav, err := NewGemini(up.url(), testKey, DefaultTimeout).Speak(context.Background(), "m", "v", "t")
+			if wav != nil {
+				t.Fatalf("got %d bytes, want none", len(wav))
+			}
+			if ue := upstreamErr(t, err); ue.Message != "speech endpoint returned audio in several parts" {
+				t.Fatalf("err = %+v", ue)
+			}
+		})
+	}
+}
+
+func TestIncompleteInteraction(t *testing.T) {
+	for _, status := range []string{"failed", "incomplete", "cancelled", "requires_action"} {
+		body := `{"status":"` + status + `","steps":[{"type":"model_output","content":[{"type":"text","text":"partial"},` +
+			audioBlock("audio/wav", riffClip()) + `]}]}`
+		up := newFakeUpstream(t, http.StatusOK, body)
+		g := NewGemini(up.url(), testKey, DefaultTimeout)
+		wav, err := g.Speak(context.Background(), "m", "v", "t")
+		if wav != nil || upstreamErr(t, err).Message != "speech endpoint did not complete the request" {
+			t.Errorf("%s Speak: got %d bytes, err %v", status, len(wav), err)
+		}
+		text, err := g.Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+		if text != "" || upstreamErr(t, err).Message != "speech endpoint did not complete the request" {
+			t.Errorf("%s Transcribe: got %q, err %v", status, text, err)
+		}
+	}
+}
+
+func TestCompletedInteraction(t *testing.T) {
+	up := newFakeUpstream(t, http.StatusOK, `{"status":"completed","steps":[{"type":"model_output","content":[]}]}`)
+	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+	if err != nil || got != "" {
+		t.Fatalf("got (%q, %v), want (\"\", nil)", got, err)
+	}
+	up = newFakeUpstream(t, http.StatusOK, `{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"x"}]}]}`)
+	_, err = NewGemini(up.url(), testKey, DefaultTimeout).Speak(context.Background(), "m", "v", "t")
+	if ue := upstreamErr(t, err); ue.Message != "speech endpoint returned no audio" {
+		t.Fatalf("err = %+v", ue)
 	}
 }
 

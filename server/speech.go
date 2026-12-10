@@ -17,8 +17,10 @@ import (
 const speechWindow = 100
 
 // foldAssistantMessage returns the text of the assistant message whose first
-// chunk has the given seq. It must stay in step with buildItems in
-// ui/src/fleet/chatModel.ts; testdata/chat_fold.json pins both.
+// chunk has the given seq; a later chunk of a message is not a start. updates
+// must reach back far enough to show what precedes seq. It must stay in step
+// with buildItems in ui/src/fleet/chatModel.ts; testdata/chat_fold.json pins
+// both.
 func foldAssistantMessage(updates []chat.Update, seq uint64) (string, bool) {
 	start := -1
 	for i, u := range updates {
@@ -35,6 +37,9 @@ func foldAssistantMessage(updates []chat.Update, seq uint64) (string, bool) {
 	if id == "" {
 		return text, true
 	}
+	if continuesMessage(updates[:start], id) {
+		return "", false
+	}
 	for _, u := range updates[start+1:] {
 		switch u.SessionUpdate {
 		case "user_message_chunk", "tool_call":
@@ -47,6 +52,21 @@ func foldAssistantMessage(updates []chat.Update, seq uint64) (string, bool) {
 		}
 	}
 	return text, true
+}
+
+// continuesMessage reports whether the chunk that follows before, with message
+// id id, extends the assistant message the nearest chunk or boundary before it
+// belongs to.
+func continuesMessage(before []chat.Update, id string) bool {
+	for i := len(before) - 1; i >= 0; i-- {
+		switch before[i].SessionUpdate {
+		case "user_message_chunk", "tool_call":
+			return false
+		case "agent_message_chunk":
+			return messageID(before[i]) == id
+		}
+	}
+	return false
 }
 
 func messageID(u chat.Update) string {
@@ -99,16 +119,30 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	page, err := s.chat.ChatPage(run.Session, seq+speechWindow, speechWindow)
+	// ChatPage serves at most speechWindow updates, so the updates before seq
+	// (which show whether it starts a message) and those from seq on are two pages.
+	older, err := s.chat.ChatPage(run.Session, seq, speechWindow)
 	if err != nil {
 		chatFailed(w, run.ID, err)
 		return
 	}
-	if page.Epoch != q.Get("epoch") {
+	newer, err := s.chat.ChatPage(run.Session, seq+speechWindow, speechWindow)
+	if err != nil {
+		chatFailed(w, run.ID, err)
+		return
+	}
+	if older.Epoch != q.Get("epoch") || newer.Epoch != older.Epoch {
 		chatRefusal(w, run.ID, http.StatusConflict, "chat restarted")
 		return
 	}
-	text, ok := foldAssistantMessage(page.Updates, seq)
+	// A short chat clamps the newer page's start below seq: keep each update once.
+	updates := older.Updates
+	for _, u := range newer.Updates {
+		if u.Seq >= seq {
+			updates = append(updates, u)
+		}
+	}
+	text, ok := foldAssistantMessage(updates, seq)
 	if !ok {
 		chatRefusal(w, run.ID, http.StatusNotFound, "no such message")
 		return

@@ -5,7 +5,9 @@
 #   voice-check.sh S         build, write a fixture, start fakegemini and houston
 #   voice-check.sh S stop    stop both
 #
-# S is an empty directory you made with mktemp -d (mode 700). Everything the
+# S is an empty directory you made with mktemp -d (mode 700). Start marks it
+# with .voicecheck; stop refuses a dir without that marker or with .houstonqa.
+# Everything the
 # processes write lives under it: houston's state in $S/fx/state, its HOME in
 # $S/fx/home, a private empty tmux socket dir in $S/tmux (houston is started
 # without $TMUX, so it can reach no tmux server) and an empty repo root in
@@ -32,9 +34,23 @@ case $action in start | stop) ;; *) usage ;; esac
 	echo "refusing: S must be an absolute path, got: $S" >&2
 	exit 2
 }
+while [[ $S == */ && $S != / ]]; do S=${S%/}; done
+[[ $S != / ]] || {
+	echo "refusing: S must not be /" >&2
+	exit 2
+}
 qa_check_dir
-if [ "$action" = start ] && [ -n "$(ls -A -- "$S")" ]; then
-	echo "refusing: $S must be empty" >&2
+if [ "$action" = start ]; then
+	if [ -n "$(ls -A -- "$S")" ]; then
+		echo "refusing: $S must be empty" >&2
+		exit 2
+	fi
+	: >"$S/.voicecheck"
+elif [ ! -f "$S/.voicecheck" ] || [ -L "$S/.voicecheck" ]; then
+	echo "refusing: $S has no .voicecheck marker, so this script did not start it" >&2
+	exit 2
+elif [ -e "$S/.houstonqa" ] || [ -L "$S/.houstonqa" ]; then
+	echo "refusing: $S is a QA harness dir (.houstonqa), not a voice check dir" >&2
 	exit 2
 fi
 qa_scrub_env

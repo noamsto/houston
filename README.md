@@ -49,7 +49,7 @@ houston listens on `127.0.0.1:9090` by default. On first run it writes a random 
 | `-repo-root` | `$HOME/git` | Directory the repo registry and picker are confined to (repeatable) |
 | `-opencode-url` | none | OpenCode server URL (skips discovery) |
 | `-no-opencode` | off | Disable the OpenCode integration |
-| `-transcribe-url` | none | OpenAI-compatible `/v1/audio/transcriptions` URL for composer dictation (empty keeps browser Web Speech). `http` only for loopback, `https` otherwise |
+| `-transcribe-url` | none | OpenAI-compatible `/v1/audio/transcriptions` URL for composer dictation (empty: Gemini dictation when a Gemini key is set, else browser Web Speech). `http` only for loopback, `https` otherwise |
 | `-transcribe-model` | `whisper-1` | `model` form field sent to that endpoint |
 | `-transcribe-key-file` | none | File holding a bearer key for the endpoint (or env `HOUSTON_TRANSCRIBE_KEY`) |
 | `-gemini-key-file` | none | File holding the Gemini API key (or env `HOUSTON_GEMINI_KEY`; the file wins). No key means no narration and no Gemini dictation |

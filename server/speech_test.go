@@ -142,16 +142,16 @@ func TestFoldMatchesFixture(t *testing.T) {
 	if err := json.Unmarshal(raw, &fx); err != nil {
 		t.Fatal(err)
 	}
+	want := map[uint64]string{}
 	for _, m := range fx.Messages {
-		got, ok := foldAssistantMessage(fx.Updates, m.Seq)
-		if !ok || got != m.Text {
-			t.Errorf("seq %d: got (%q, %v), want (%q, true)", m.Seq, got, ok, m.Text)
-		}
+		want[m.Seq] = m.Text
 	}
-	// 1 is a user message, 6 a tool call, 99 is past the end.
-	for _, seq := range []uint64{1, 6, 99} {
-		if got, ok := foldAssistantMessage(fx.Updates, seq); ok {
-			t.Errorf("seq %d: got (%q, true), want not found", seq, got)
+	// One past the last update must not match either.
+	for seq := uint64(1); seq <= uint64(len(fx.Updates))+1; seq++ {
+		got, ok := foldAssistantMessage(fx.Updates, seq)
+		text, listed := want[seq]
+		if ok != listed || got != text {
+			t.Errorf("seq %d: got (%q, %v), want (%q, %v)", seq, got, ok, text, listed)
 		}
 	}
 }
@@ -277,6 +277,24 @@ func TestSpeechGrowsWithMessage(t *testing.T) {
 	}
 	if want := speechText + " Nothing else needs doing."; up.lastText() != want {
 		t.Errorf("upstream asked to speak %q, want %q", up.lastText(), want)
+	}
+}
+
+func TestSpeechRefusesContinuationChunk(t *testing.T) {
+	up := &speechUpstream{}
+	s, f := speechFixture(t, up)
+	addChunk(f, chat.SessionUpdatePlan, "", "")
+	cont := addChunk(f, chat.SessionUpdateAgentMessageChunk, "m1", "More of the same message.")
+
+	wantRefusal(t, doSpeech(t, s, "epoch="+chatEpoch+"&seq="+strconv.FormatUint(cont, 10)), http.StatusNotFound, "no such message")
+	if up.count() != 0 {
+		t.Errorf("upstream called %d times, want 0", up.count())
+	}
+	if rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"); rec.Code != http.StatusOK {
+		t.Fatalf("message start: got %d, want 200", rec.Code)
+	}
+	if got := up.lastText(); !strings.HasPrefix(got, speechText) || !strings.HasSuffix(got, "More of the same message.") {
+		t.Errorf("upstream asked to speak %q, want both chunks", got)
 	}
 }
 

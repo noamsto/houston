@@ -89,6 +89,24 @@
           "type": "content",
           "content": {
             "type": "text",
+            "text": "After the tool."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m1"
+      }
+    },
+    {
+      "id": "u8",
+      "seq": 8,
+      "ts": 8000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
             "text": "Message two."
           }
         }
@@ -98,9 +116,9 @@
       }
     },
     {
-      "id": "u8",
-      "seq": 8,
-      "ts": 8000,
+      "id": "u9",
+      "seq": 9,
+      "ts": 9000,
       "sessionUpdate": "agent_message_chunk",
       "content": [
         {
@@ -116,9 +134,9 @@
       }
     },
     {
-      "id": "u9",
-      "seq": 9,
-      "ts": 9000,
+      "id": "u10",
+      "seq": 10,
+      "ts": 10000,
       "sessionUpdate": "agent_message_chunk",
       "content": [
         {
@@ -131,9 +149,9 @@
       ]
     },
     {
-      "id": "u10",
-      "seq": 10,
-      "ts": 10000,
+      "id": "u11",
+      "seq": 11,
+      "ts": 11000,
       "sessionUpdate": "agent_message_chunk",
       "content": [
         {
@@ -146,9 +164,9 @@
       ]
     },
     {
-      "id": "u11",
-      "seq": 11,
-      "ts": 11000,
+      "id": "u12",
+      "seq": 12,
+      "ts": 12000,
       "sessionUpdate": "agent_message_chunk",
       "content": [
         {
@@ -164,9 +182,9 @@
       }
     },
     {
-      "id": "u12",
-      "seq": 12,
-      "ts": 12000,
+      "id": "u13",
+      "seq": 13,
+      "ts": 13000,
       "sessionUpdate": "user_message_chunk",
       "content": [
         {
@@ -179,9 +197,9 @@
       ]
     },
     {
-      "id": "u13",
-      "seq": 13,
-      "ts": 13000,
+      "id": "u14",
+      "seq": 14,
+      "ts": 14000,
       "sessionUpdate": "agent_message_chunk",
       "content": [
         {
@@ -204,26 +222,30 @@
     },
     {
       "seq": 7,
-      "text": "Message two."
+      "text": "After the tool."
     },
     {
       "seq": 8,
-      "text": "Message three."
+      "text": "Message two."
     },
     {
       "seq": 9,
-      "text": "Empty id one."
+      "text": "Message three."
     },
     {
       "seq": 10,
-      "text": "Empty id two."
+      "text": "Empty id one."
     },
     {
       "seq": 11,
+      "text": "Empty id two."
+    },
+    {
+      "seq": 12,
       "text": "Fourth, before the question."
     },
     {
-      "seq": 13,
+      "seq": 14,
       "text": "Fourth again, after the question."
     }
   ]
