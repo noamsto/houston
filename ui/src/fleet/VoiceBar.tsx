@@ -9,6 +9,8 @@ import { useSuperName } from '../hooks/useSuperName'
 export interface VoiceBarProps {
   run: Run
   narration: ReturnType<typeof useNarration>
+  /** False when the server cannot narrate: Talk stays, Listen goes. */
+  narrationEnabled: boolean
   questionMode: boolean
   onSend: (text: string) => Promise<string | null>
   onHold: (hold: boolean) => void
@@ -26,7 +28,7 @@ interface Transcript {
 }
 
 /** Listen toggle for narrating replies hands-free, and Talk to speak a message to the agent. */
-export function VoiceBar({ run, narration, questionMode, onSend, onHold }: VoiceBarProps) {
+export function VoiceBar({ run, narration, narrationEnabled, questionMode, onSend, onHold }: VoiceBarProps) {
   const superName = useSuperName()
   const [phase, setPhase] = useState<Phase>('none')
   const [text, setText] = useState('')
@@ -116,9 +118,9 @@ export function VoiceBar({ run, narration, questionMode, onSend, onHold }: Voice
   // A hold must never outlive the bar, or queued narration would wait forever.
   useEffect(() => () => latest.current.onHold(false), [])
 
-  // Turning Listen off or entering question mode drops whatever is recording or
-  // waiting to send; the panel is derived hidden meanwhile.
-  const active = narration.listening && !questionMode
+  // Entering question mode drops whatever is recording or waiting to send; the
+  // panel is derived hidden meanwhile. Listen has no say: Talk works without it.
+  const active = !questionMode
   useEffect(() => {
     if (!active) return
     return () => {
@@ -157,20 +159,30 @@ export function VoiceBar({ run, narration, questionMode, onSend, onHold }: Voice
 
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase
   const panel = stage === 'grace' || stage === 'sending' || stage === 'failed'
-  const canTalk = run.caps.terminal && !questionMode && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
+  const canTalk = voice.supported && run.caps.terminal && !questionMode && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
   const label = run.crew?.super === true ? `Listen to ${superName}` : 'Listen'
+  const unavailable = voice.supported ? null : voice.unavailable
+  const reasonId = `chat-voice-reason-${run.id}`
   const talkLabel = stage === 'recording' ? 'Stop' : run.crew?.super === true ? `Talk to ${superName}` : 'Talk'
 
   return (
     <div className="chat-voice">
-      <button type="button" className="chat-voice-toggle" aria-pressed={narration.listening} onClick={narration.toggleListen}>
-        {label}
-      </button>
-      {narration.listening && voice.supported && (
-        <button type="button" className="chat-voice-talk" data-recording={stage === 'recording'} disabled={!canTalk} onClick={press}>
-          {stage === 'transcribing' || stage === 'checking' ? 'Transcribing…' : talkLabel}
+      {narrationEnabled && (
+        <button type="button" className="chat-voice-toggle" aria-pressed={narration.listening} onClick={narration.toggleListen}>
+          {label}
         </button>
       )}
+      <button
+        type="button"
+        className="chat-voice-talk"
+        data-recording={stage === 'recording'}
+        disabled={!canTalk}
+        aria-describedby={unavailable ? reasonId : undefined}
+        onClick={press}
+      >
+        {stage === 'transcribing' || stage === 'checking' ? 'Transcribing…' : talkLabel}
+      </button>
+      {unavailable && <p id={reasonId} className="chat-voice-reason">{unavailable}</p>}
       {active && stage === 'handed-off' && (
         <p className="chat-voice-note" role="status">The terminal already has typed text — review and send</p>
       )}

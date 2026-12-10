@@ -41,13 +41,33 @@ describe('fetchTranscribeEnabled', () => {
     ['a fetch that throws synchronously', () => { throw new Error('boom') }],
     ['a non-ok status', () => Promise.resolve(response(404, {}))],
     ['a body that is not JSON', () => Promise.resolve({ ok: true } as Response)],
-  ])('caches false on %s', async (_name, impl) => {
+  ])('resolves false on %s and asks again next time', async (_name, impl) => {
     const fetchMock = vi.fn(impl)
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(fetchTranscribeEnabled()).resolves.toBe(false)
     await expect(fetchTranscribeEnabled()).resolves.toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a definitive {enabled:false} for the page', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(response(200, { enabled: false })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchTranscribeEnabled()
+    await fetchTranscribeEnabled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers when a failed first check is followed by an answer', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(response(200, { enabled: true }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchTranscribeEnabled()).resolves.toBe(false)
+    await expect(fetchTranscribeEnabled()).resolves.toBe(true)
   })
 })
 

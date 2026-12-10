@@ -541,6 +541,8 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const items = useMemo(() => buildItems(updates), [updates])
   const speechEnabled = useSpeechEnabled()
   const narrationOn = speechEnabled && !run.id.startsWith('peer-')
+  // Talk needs no Gemini key, so the super run keeps its bar when narration is off.
+  const voiceBarOn = narrationOn || (run.crew?.super === true && !run.id.startsWith('peer-'))
   const [hold, setHold] = useState(false)
   const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold })
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
@@ -692,7 +694,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   return (
     <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
       {header}
-      {narrationOn && <VoiceBar run={run} narration={narration} questionMode={questionMode} onSend={(t) => handleSend(t)} onHold={setHold} />}
+      {voiceBarOn && <VoiceBar run={run} narration={narration} narrationEnabled={narrationOn} questionMode={questionMode} onSend={(t) => handleSend(t)} onHold={setHold} />}
 
       <div className="chat-timeline-wrap">
         <div className="chat-timeline" ref={scroller} onScroll={onScroll}>

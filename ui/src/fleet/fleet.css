@@ -1132,8 +1132,8 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 }
 .chat-voice-actions button:first-child { background: var(--fill); border-color: var(--accent); font-weight: 600; }
 .chat-voice-actions button:disabled { color: var(--text-faint); cursor: default; }
-.chat-voice-note, .chat-voice-error { flex: 1 1 100%; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
-.chat-voice-note { color: var(--text-dim); }
+.chat-voice-note, .chat-voice-reason, .chat-voice-error { flex: 1 1 100%; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.chat-voice-note, .chat-voice-reason { color: var(--text-dim); }
 .chat-voice-error { color: var(--state-blocked); }
 @media (max-width: 479px) {
   .chat-voice-talk { flex: 1 1 100%; }
