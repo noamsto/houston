@@ -31,14 +31,16 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 
 | Route | Purpose |
 |---|---|
-| `GET /api/mode`, `GET /api/hosts` | Mode; local host + peers (both modes) |
-| `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; forward a recorded clip to the configured transcription endpoint (both modes; never forwarded to peers) |
+| `GET /api/mode`, `GET /api/hosts` | Mode and `super_name` (the super agent's display name); local host + peers (both modes) |
+| `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; send a recorded clip to the configured backend (`-transcribe-url`, else Gemini) (both modes; never forwarded to peers) |
+| `GET /api/speech` | Narration capability, `{"enabled":bool}` (both modes) |
 | `GET /api/runs*` | Run list + SSE stream (`/api/runs/stream`; `?scope=local`) |
 | `WS /api/runs/:id/terminal` | Run terminal I/O |
 | `POST /api/runs/:id/input` | Send text / key / image (text and image take `clear_first`) |
 | `GET /api/runs/:id/pending-input` | Unsent text in a Claude/pi terminal prompt, `{"text":""}` when none |
 | `POST /api/runs/:id/answer`, `GET /api/runs/:id/prompt` | Answer a question/permission dialog; read the dialog |
 | `GET /api/runs/:id/chat*` | Chat page, SSE stream, tool detail |
+| `GET /api/runs/:id/chat/speech` | Spoken clip (`audio/wav`) of one assistant message, by `epoch`+`seq`+`part` (both modes; local runs only, never forwarded) |
 | `POST /api/runs/:id/reply` (D) | Reply to a crew worker's question |
 | `POST /api/runs/:id/restart` (D) | Restart a dispatcher |
 | `POST /api/runs/:id/close` (D) | Close a dispatcher for good (workers keep running) |
@@ -61,7 +63,8 @@ Behind the server: tmux CLI (`list-sessions`, `capture-pane`, `send-keys`, ...),
 | Styling | CSS custom properties | Dark theme, no framework dependency |
 | Build | Vite | Fast dev server with HMR, production bundling |
 | Live updates | SSE + WebSocket | SSE for session list, WS for pane I/O |
-| Voice input | MediaRecorder + configured transcription endpoint; Web Speech API fallback | Server transcription with crew vocabulary when `-transcribe-url` is set, browser Web Speech otherwise |
+| Voice input | MediaRecorder + configured transcription backend; Web Speech API fallback | Server transcription with crew vocabulary through `-transcribe-url`, else Gemini when a key is set, browser Web Speech otherwise |
+| Voice output | Gemini text-to-speech, WAV clips in an `<audio>` element | Replies spoken on Play or Listen; needs a Gemini key (`docs/reference/chat.md` "Narration and talk") |
 | Auth | Token gate + Origin/Host allowlists | Local reverse proxy/SSH tunnel as extra layers; see Security essentials |
 
 
@@ -81,6 +84,7 @@ houston/
 ├── chat/                # ACP transcript readers (claude, pi); stdlib only
 ├── crewfeed/            # Crew-bus activity feed fold + store; stdlib only
 ├── crewview/            # crew dash view decode, action allowlist, stream supervisor; stdlib only
+├── speech/              # Speakable text, Gemini TTS/transcribe client, clip cache, narrator; stdlib only
 ├── answer/              # Question/permission dialog parsing + key plans (pane text in, keys out)
 ├── agents/              # Agent type detection and parsing (claude-code, amp)
 ├── mode/                # Dispatcher vs tmux mode resolution; stdlib only
@@ -154,7 +158,7 @@ Full model: `docs/reference/security.md`.
 
 Each of these causes bugs when missed; the owning reference doc has the full rule.
 
-- **`chat/`, `crewfeed/` and `crewview/` import only the standard library** (`boundary_test.go` fails otherwise); `mode/` is stdlib-only by convention.
+- **`chat/`, `crewfeed/`, `crewview/` and `speech/` import only the standard library** (`boundary_test.go` fails otherwise); `mode/` is stdlib-only by convention.
 - **Never commit transcript content.** Fixtures under `chat/testdata/` are hand-written; real-transcript checks log counts only.
 - **needs-you ⟺ `blocked`**: `blocked` is the only state meaning a human must act now; a turn end alone is never `blocked` (`docs/reference/fleet-runs.md`).
 - **A `peer-` run id never reaches a local handler**: `findRun` and `buildWorkspace` see only `Host == ""` runs, and every run-addressed route is `peerOr(forward, local)`, or `localOnlyRun(local)` for one that is never forwarded (`crew/action`) (`docs/reference/federation.md`).

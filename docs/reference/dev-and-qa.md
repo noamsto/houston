@@ -102,6 +102,14 @@ Gotchas:
 
 Not covered: WebKit and iOS Safari (no WebKit browser launches on this host), so anything Safari-specific stays manual.
 
+### Voice check
+
+`cmd/fakegemini` (build tag `tools`: `go run -tags tools ./cmd/fakegemini`) stands in for Gemini's Interactions endpoint on a loopback port: a request asking for audio gets a short tone as WAV, any other request gets a fixed transcript, and each request logs a `speech` or `transcribe` line. No real Gemini call was made in development; this fake is what the voice code was exercised against.
+
+`scripts/qa/voice-check.sh <dir>` builds houston, writes a fixture, and starts houston and `fakegemini` with all state under `<dir>` (an empty `mktemp -d` directory with mode 700): houston on a loopback port in 17470-17499 with its own status dir and `HOME`, an empty private tmux socket dir and an empty repo root, with `-gemini-url` pointing at the fake. `voice-check.sh <dir> stop` stops both; removing `<dir>` is left to the caller. It never touches the live houston or tmux.
+
+`scripts/qa/voice-init.js` is an `agent-browser` init script, registered before the first navigation. It stubs only what fixture data cannot supply: the microphone (a synthetic tone stream the real `MediaRecorder` records), the super flag and terminal capability on one fixture run, and that run's `/input` and `/pending-input` (fixture runs have no pane; sent text lands in `window.__voiceCheckInputs`). Everything else runs against the built houston and the fake Gemini.
+
 
 ### Vite Proxy
 

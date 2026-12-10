@@ -14,6 +14,7 @@ The screenshots use invented data.
 - **Fleet**: every agent run in one list, with state (thinking, running, blocked, done, ...), the current tool, context usage and PR status. A run that needs a human is marked *needs you*; filters narrow the list to Active, Needs you, Stuck, Done or All.
 - **Chat**: the run's transcript as a conversation, live. Permission dialogs and Claude's multi-question prompts (`AskUserQuestion`) can be answered from here, step by step, with Back and a review screen.
 - **Terminal**: the run's tmux pane in the browser (xterm.js), with a composer, quick keys, image attach and voice input for the phone.
+- **Voice**: with a Gemini key, listen to a reply (Play on a message, or Listen to hear new replies as they finish) and talk to the agent (dictate, review the transcript during a 3 second countdown, then it sends). The super agent's name in the UI is `-super-name`. Without a key nothing changes: dictation uses `-transcribe-url` or the browser's Web Speech.
 - **Dispatcher and crew mode**: with the `dispatch` and `crew` CLIs installed, houston can start workers, group a crew under its dispatcher, show the crew bus feed, reply to a worker's question and restart a dispatcher.
 - **Federation**: mirror other houston instances (`-peer`) so one Fleet list covers several machines, and dispatch onto a peer.
 
@@ -51,6 +52,12 @@ houston listens on `127.0.0.1:9090` by default. On first run it writes a random 
 | `-transcribe-url` | none | OpenAI-compatible `/v1/audio/transcriptions` URL for composer dictation (empty keeps browser Web Speech). `http` only for loopback, `https` otherwise |
 | `-transcribe-model` | `whisper-1` | `model` form field sent to that endpoint |
 | `-transcribe-key-file` | none | File holding a bearer key for the endpoint (or env `HOUSTON_TRANSCRIBE_KEY`) |
+| `-gemini-key-file` | none | File holding the Gemini API key (or env `HOUSTON_GEMINI_KEY`; the file wins). No key means no narration and no Gemini dictation |
+| `-gemini-url` | `https://generativelanguage.googleapis.com/v1beta/interactions` | Gemini endpoint. `https`, or `http` to a loopback host |
+| `-gemini-tts-model` | `gemini-3.8-flash-lite-tts` | Model that speaks replies |
+| `-gemini-tts-voice` | `Sulafat` | Prebuilt voice for narration |
+| `-gemini-transcribe-model` | `gemini-4-hydrogen` | Model that transcribes dictation; empty turns Gemini dictation off and keeps narration |
+| `-super-name` | `Garage` | Display name of the super agent in the UI and the dictation vocabulary |
 | `-claude-mod` | on | Listen for the read-only Claude Code mod's records |
 | `-debug` | off | Debug logging |
 | `-no-auth` | off | Disable the token check (not recommended) |
