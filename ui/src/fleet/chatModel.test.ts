@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { ChatUpdate } from '../api/chat'
 import type { Optimistic } from './chatModel'
@@ -11,6 +13,10 @@ import {
   reconcileOptimistic,
   toolRowLabel,
 } from './chatModel'
+
+// A non-literal path keeps Vite from rewriting `new URL(literal, import.meta.url)` into an asset URL.
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+const foldFixture = JSON.parse(read('../../../server/testdata/chat_fold.json')) as { updates: ChatUpdate[]; messages: { seq: number; text: string }[] }
 
 function textUpdate(id: string, seq: number, text: string, extra: Partial<ChatUpdate> = {}): ChatUpdate {
   return {
@@ -532,5 +538,12 @@ describe('deriveBubbles', () => {
     expect(deriveBubbles([], updates, ctx()).bubbles).toMatchObject([{ key: 'q1', state: 'queued' }])
     expect(deriveBubbles([], updates, ctx({ sessionEnded: true })).bubbles[0].state).toBe('undelivered')
     expect(deriveBubbles([], updates, ctx({ hiddenQueueIds: new Set(['q1']) })).bubbles).toEqual([])
+  })
+})
+
+describe('shared fold fixture', () => {
+  it('folds to the messages the server fold expects', () => {
+    const folded = buildItems(foldFixture.updates).flatMap((i) => (i.kind === 'assistant' ? [{ seq: i.seq, text: i.text }] : []))
+    expect(folded).toEqual(foldFixture.messages)
   })
 })

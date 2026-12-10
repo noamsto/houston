@@ -10,6 +10,7 @@ import { CrewAttention } from './CrewAttention'
 import { CrewViewNotice } from './CrewViewNotice'
 import { ReplyComposer } from './ReplyComposer'
 import { openRun } from './nav'
+import { useSuperName } from '../hooks/useSuperName'
 import { isFresh, isHistory, needsYou } from './staleness'
 import { resolveCrewRepo, useCrewRepos } from './useCrewRepos'
 import './fleet.css'
@@ -96,6 +97,7 @@ function rank(run: Run, now: number): number {
 
 export function CrewTab({ run, runs, now }: CrewTabProps) {
   const [closing, setClosing] = useState(false)
+  const superName = useSuperName()
   const crew = run.crew?.name ?? ''
   const registered = !!crew && !run.crew?.inferred
   const isSuper = !!run.crew?.super
@@ -124,7 +126,7 @@ export function CrewTab({ run, runs, now }: CrewTabProps) {
   return (
     <div className="crew-tab">
       <div className="crews-head">
-        <span className="crews-repo">{isSuper ? 'Super' : (repo?.name ?? run.project ?? 'unknown repo')}</span>
+        <span className="crews-repo">{isSuper ? superName : (repo?.name ?? run.project ?? 'unknown repo')}</span>
         <span className="crews-id" title={crew}>
           {crewShortId(crew)}
         </span>

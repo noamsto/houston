@@ -1,0 +1,70 @@
+export type SpeechPart = { ok: true; blob: Blob; parts: number; truncated: boolean } | { ok: false; error: string }
+
+// Above the server's 60 s upstream timeout, so its 504 arrives before this fires.
+const PART_TIMEOUT_MS = 70000
+
+// Longer bodies are not the server's short reason text.
+const MAX_ERROR_CHARS = 200
+
+let enabled: Promise<boolean> | null = null
+
+async function loadEnabled(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/speech')
+    if (!res.ok) return false
+    const body = (await res.json()) as { enabled?: unknown }
+    return body.enabled === true
+  } catch {
+    return false
+  }
+}
+
+/** Whether the server can narrate chat messages. Asked once; any failure means no. */
+export function fetchSpeechEnabled(): Promise<boolean> {
+  enabled ??= loadEnabled()
+  return enabled
+}
+
+export function resetSpeechEnabledForTest(): void {
+  enabled = null
+}
+
+function partCount(header: string | null): number {
+  const n = Number(header)
+  return Number.isInteger(n) && n >= 1 ? n : 1
+}
+
+/** One spoken part of an assistant message; `parts` is the count the server reported for this response. */
+export async function fetchSpeechPart(
+  runId: string,
+  epoch: string,
+  seq: number,
+  part: number,
+  signal?: AbortSignal,
+): Promise<SpeechPart> {
+  const ctl = new AbortController()
+  const abort = () => ctl.abort()
+  const timer = setTimeout(abort, PART_TIMEOUT_MS)
+  if (signal?.aborted) abort()
+  signal?.addEventListener('abort', abort)
+  try {
+    const url = `/api/runs/${encodeURIComponent(runId)}/chat/speech?epoch=${encodeURIComponent(epoch)}&seq=${seq}&part=${part}`
+    const res = await fetch(url, { signal: ctl.signal })
+    if (!res.ok) {
+      const plain = res.headers.get('Content-Type')?.startsWith('text/plain') ?? false
+      const message = plain ? (await res.text()).trim() : ''
+      return { ok: false, error: message && message.length <= MAX_ERROR_CHARS ? message : `narration failed (HTTP ${res.status})` }
+    }
+    return {
+      ok: true,
+      blob: await res.blob(),
+      parts: partCount(res.headers.get('X-Houston-Speech-Parts')),
+      truncated: res.headers.get('X-Houston-Speech-Truncated') === '1',
+    }
+  } catch {
+    return { ok: false, error: 'narration unavailable' }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}

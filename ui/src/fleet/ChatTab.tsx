@@ -12,18 +12,22 @@ import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
 import { useComposerDraft } from '../components/useComposerDraft'
 import { DROP_ZONE_ATTR, pastedFiles, stageDropped, useFileDrop } from '../components/useFileDrop'
 import { readBase64, skippedMessage, useStagedImage } from '../components/useStagedImage'
+import { useNarration } from '../hooks/useNarration'
 import { useRunChat } from '../hooks/useRunChat'
+import { useSpeechEnabled } from '../hooks/useSpeechEnabled'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } from './chatModel'
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
+import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
 import { preloadChatMarkdown } from './chatMarkdownLoader'
 import { LinkifiedText } from './LinkifiedText'
 import { PermissionBar } from './PermissionBar'
 import { QuestionCard } from './QuestionCard'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
+import { VoiceBar } from './VoiceBar'
 
 const REVEAL_TICKS = 16
 const REVEAL_MS = 1000
@@ -91,17 +95,47 @@ function Divider({ item }: { item: DividerItem }) {
   )
 }
 
+interface Speak {
+  state: NarrationState
+  onPlay: () => void
+  onStop: () => void
+}
+
+const IDLE_NARRATION: NarrationState = { id: null, phase: 'idle' }
+
+function SpeakRow({ speak }: { speak: Speak }) {
+  const { state } = speak
+  const active = state.phase === 'loading' || state.phase === 'playing'
+  return (
+    <div className="chat-speak">
+      <button
+        type="button"
+        className={`chat-speak-btn ${state.phase}`}
+        aria-label={active ? 'Stop' : 'Play'}
+        onClick={active ? speak.onStop : speak.onPlay}
+      >
+        <span className={state.phase === 'loading' ? 'chat-speak-spinner' : 'chat-speak-glyph'} aria-hidden="true">
+          {state.phase === 'loading' ? '' : active ? '\u25A0' : '\u25B6'}
+        </span>
+      </button>
+      {state.phase === 'playing' && state.truncated && <span className="chat-speak-note">narration shortened</span>}
+      {state.phase === 'error' && <span className="chat-speak-error" role="alert">{state.error}</span>}
+    </div>
+  )
+}
+
 /** Reveals `item.text` progressively over ~1s when `live`, else complete
  *  immediately. Text folded in mid-reveal continues from what is already
  *  shown and finishes ~1s after the growth. Each id is revealed only once — a
  *  later render of the same id after its reveal is shown complete right away. */
-function AssistantBubble({ item, live, reducedMotion, revealed, onRevealed, onTick }: {
+function AssistantBubble({ item, live, reducedMotion, revealed, onRevealed, onTick, speak }: {
   item: AssistantItem
   live: boolean
   reducedMotion: boolean
   revealed: Set<string>
   onRevealed: (id: string) => void
   onTick: () => void
+  speak?: Speak
 }) {
   const shouldReveal = live && !reducedMotion && !revealed.has(item.id)
   const [display, setDisplay] = useState(shouldReveal ? '' : item.text)
@@ -133,9 +167,12 @@ function AssistantBubble({ item, live, reducedMotion, revealed, onRevealed, onTi
   }, [item.id, item.text, shouldReveal])
 
   return (
-    <div className={`chat-bubble chat-assistant${item.commentary ? ' commentary' : ''}`} data-seq={item.seq} data-id={item.id}>
-      {complete ? <ChatMarkdownLazy text={display} /> : <ChatPlainText text={display} />}
-    </div>
+    <>
+      <div className={`chat-bubble chat-assistant${item.commentary ? ' commentary' : ''}`} data-seq={item.seq} data-id={item.id}>
+        {complete ? <ChatMarkdownLazy text={display} /> : <ChatPlainText text={display} />}
+      </div>
+      {speak && <SpeakRow speak={speak} />}
+    </>
   )
 }
 
@@ -233,7 +270,7 @@ function ToolsRow({ item, runId }: { item: ToolsItem; runId: string }) {
   )
 }
 
-function ChatItemRow({ item, runId, canAnswer, answerable, live, reducedMotion, revealed, onRevealed, onTick, onInteractive }: {
+function ChatItemRow({ item, runId, canAnswer, answerable, live, reducedMotion, revealed, onRevealed, onTick, onInteractive, speak }: {
   item: ChatItem
   runId: string
   canAnswer: boolean
@@ -244,12 +281,13 @@ function ChatItemRow({ item, runId, canAnswer, answerable, live, reducedMotion, 
   onRevealed: (id: string) => void
   onTick: () => void
   onInteractive: (toolCallId: string, interactive: boolean) => void
+  speak?: Speak
 }) {
   if (item.kind === 'user') return <UserBubble item={item} />
   if (item.kind === 'divider') return <Divider item={item} />
   if (item.kind === 'tools') return <ToolsRow item={item} runId={runId} />
   if (item.kind === 'question') return <QuestionCard item={item} runId={runId} canAnswer={canAnswer} answerable={answerable} onLayout={onTick} onInteractive={onInteractive} />
-  return <AssistantBubble item={item} live={live} reducedMotion={reducedMotion} revealed={revealed} onRevealed={onRevealed} onTick={onTick} />
+  return <AssistantBubble item={item} live={live} reducedMotion={reducedMotion} revealed={revealed} onRevealed={onRevealed} onTick={onTick} speak={speak} />
 }
 
 const BUBBLE_FLAGS: Partial<Record<Bubble['state'], string>> = {
@@ -293,7 +331,7 @@ function Composer({ run, suggestion, questionMode, onSend }: {
   questionMode: boolean
   onSend: (text: string, opts?: SendOpts) => Promise<string | null>
 }) {
-  const [text, setText, clearIf] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
+  const [text, setText, clearIf, appended] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
   const { staged, stage, remove, clear } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -318,6 +356,11 @@ function Composer({ run, suggestion, questionMode, onSend }: {
       pendingSeq.current++
     }
   }, [refreshPending])
+  useEffect(() => {
+    if (appended > 0) refreshPending()
+    // Only a new append should re-read; refreshPending's identity changes with run and mode.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appended])
   useLayoutEffect(() => {
     if (textareaRef.current) autoGrow(textareaRef.current)
   }, [text, questionMode])
@@ -496,6 +539,10 @@ function Composer({ run, suggestion, questionMode, onSend }: {
 export function ChatTab({ run, now }: { run: Run; now: number }) {
   const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
+  const speechEnabled = useSpeechEnabled()
+  const narrationOn = speechEnabled && !run.id.startsWith('peer-')
+  const [hold, setHold] = useState(false)
+  const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold })
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
   const answerable = canAnswer && isClaudeAgent(run.agent)
   const [promptShown, setPromptShown] = useState(false)
@@ -606,6 +653,12 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modeQuestionId, revealVersion])
 
+  const speakFor = (item: AssistantItem): Speak => ({
+    state: narration.state.id === item.id ? narration.state : IDLE_NARRATION,
+    onPlay: () => narration.play(item),
+    onStop: narration.stop,
+  })
+
   const header = (
     <>
       <RunStatusStrip run={run} now={now} />
@@ -639,6 +692,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   return (
     <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
       {header}
+      {narrationOn && <VoiceBar run={run} narration={narration} questionMode={questionMode} onSend={(t) => handleSend(t)} onHold={setHold} />}
 
       <div className="chat-timeline-wrap">
         <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
@@ -661,6 +715,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
               onRevealed={markRevealed}
               onTick={bumpReveal}
               onInteractive={setInteractive}
+              speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
             />
           ))}
 

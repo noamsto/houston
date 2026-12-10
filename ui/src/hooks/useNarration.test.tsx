@@ -1,0 +1,334 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { useNarration } from './useNarration'
+import type { AssistantItem, ChatItem } from '../fleet/chatModel'
+import type { MessageRef, NarrationState } from '../fleet/narration'
+
+interface MockPlayer {
+  runId: string
+  plays: { ref: MessageRef; resolve: () => void }[]
+  prime: ReturnType<typeof vi.fn>
+  play: ReturnType<typeof vi.fn>
+  stop: ReturnType<typeof vi.fn>
+  dispose: ReturnType<typeof vi.fn>
+}
+
+const h = vi.hoisted(() => ({ players: [] as MockPlayer[] }))
+
+vi.mock('../fleet/narration', async (importActual) => {
+  const actual = await importActual<typeof import('../fleet/narration')>()
+  class FakePlayer {
+    readonly runId: string
+    plays: { ref: MessageRef; resolve: () => void }[] = []
+    state: NarrationState = { id: null, phase: 'idle' }
+    prime = vi.fn()
+    stop = vi.fn(() => {
+      const open = this.plays.splice(0)
+      for (const p of open) p.resolve()
+    })
+    dispose = vi.fn()
+    play = vi.fn((ref: MessageRef) => new Promise<void>((resolve) => {
+      this.plays.push({ ref, resolve })
+    }))
+    getState = () => this.state
+    subscribe = () => () => {}
+    constructor(runId: string) {
+      this.runId = runId
+      h.players.push(this as unknown as MockPlayer)
+    }
+  }
+  return { ...actual, NarrationPlayer: FakePlayer }
+})
+
+const asst = (id: string, seq: number, commentary = false): AssistantItem => ({ kind: 'assistant', id, text: id, commentary, seq })
+const user = (seq: number): ChatItem => ({ kind: 'user', id: `u${seq}`, text: 'hi', seq })
+
+interface Props {
+  enabled: boolean
+  runId: string
+  epoch: string | null
+  items: ChatItem[]
+  liveIds: ReadonlySet<string>
+  runState: string | undefined
+  hold: boolean
+}
+
+const base: Props = { enabled: true, runId: 'r1', epoch: 'e1', items: [], liveIds: new Set(), runState: 'idle', hold: false }
+
+let lastProps: Props
+function mount(over: Partial<Props> = {}, opts: { strict?: boolean } = {}) {
+  lastProps = { ...base, ...over }
+  const hook = renderHook((p: Props) => useNarration(p), {
+    initialProps: lastProps,
+    ...(opts.strict ? { wrapper: StrictMode } : {}),
+  })
+  return {
+    result: hook.result,
+    unmount: hook.unmount,
+    update: (next: Partial<Props>) => {
+      lastProps = { ...lastProps, ...next }
+      hook.rerender(lastProps)
+    },
+  }
+}
+const player = () => h.players[h.players.length - 1]
+const ids = (p: MockPlayer) => p.play.mock.calls.map((c) => (c[0] as MessageRef).id)
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+async function finishPlay(p: MockPlayer) {
+  await act(async () => {
+    p.plays.shift()?.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+  })
+}
+
+beforeEach(() => {
+  h.players.length = 0
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+describe('useNarration when disabled', () => {
+  it('does nothing', async () => {
+    const { result } = mount({ enabled: false, items: [asst('a', 1)], liveIds: new Set(['a']) })
+    act(() => {
+      result.current.play(asst('a', 1))
+      result.current.toggleListen()
+    })
+    await advance(2000)
+    expect(result.current.listening).toBe(false)
+    expect(player().prime).not.toHaveBeenCalled()
+    expect(player().play).not.toHaveBeenCalled()
+  })
+
+  it('stops playback and turns listening off when enabled goes false', () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    expect(m.result.current.listening).toBe(true)
+    const stops = player().stop.mock.calls.length
+
+    m.update({ enabled: false })
+    expect(m.result.current.listening).toBe(false)
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+  })
+})
+
+describe('useNarration controls', () => {
+  it('toggleListen primes synchronously and flips listening; toggling off stops and clears the queue', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    expect(player().prime).toHaveBeenCalledTimes(1)
+    expect(m.result.current.listening).toBe(true)
+
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+
+    const stops = player().stop.mock.calls.length
+    act(() => m.result.current.toggleListen())
+    expect(m.result.current.listening).toBe(false)
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+  })
+
+  it('play primes, then plays the item and clears queued items', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+    const prime = player().prime.mock.calls.length
+
+    act(() => m.result.current.play(asst('x', 9)))
+    expect(player().prime.mock.calls.length).toBe(prime + 1)
+    expect(player().prime.mock.invocationCallOrder.at(-1)).toBeLessThan(player().play.mock.invocationCallOrder.at(-1) ?? 0)
+    expect(player().play).toHaveBeenLastCalledWith({ id: 'x', epoch: 'e1', seq: 9 })
+
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a', 'x'])
+  })
+
+  it('interrupt stops playback and empties the queue but keeps listening on', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+
+    const stops = player().stop.mock.calls.length
+    await act(async () => {
+      m.result.current.interrupt()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+    expect(m.result.current.listening).toBe(true)
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+  })
+})
+
+describe('useNarration listening', () => {
+  it('waits for the turn to end and the stream to settle, then plays once', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ runState: 'idle' })
+    await advance(699)
+    expect(player().play).not.toHaveBeenCalled()
+    await advance(1)
+    expect(player().play).toHaveBeenCalledTimes(1)
+    expect(player().play).toHaveBeenCalledWith({ id: 'a', epoch: 'e1', seq: 1 })
+
+    m.update({ liveIds: new Set(['a']) })
+    await finishPlay(player())
+    await advance(2000)
+    expect(player().play).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts compacting as working', async () => {
+    const m = mount({ runState: 'compacting' })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ runState: 'idle' })
+    await advance(700)
+    expect(player().play).toHaveBeenCalledTimes(1)
+  })
+
+  it('never plays an item that becomes commentary inside the settle window', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(300)
+    m.update({ items: [asst('a', 1, true)] })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+  })
+
+  it('ignores items at or below the newest seq at toggle time', async () => {
+    const m = mount({ items: [asst('old', 3), user(4)], liveIds: new Set(['old']) })
+    act(() => m.result.current.toggleListen())
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ items: [asst('old', 3), user(4), asst('new', 5)], liveIds: new Set(['old', 'new']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['new'])
+  })
+
+  it('plays two eligible items in seq order, the second after the first finishes', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('b', 2), asst('a', 1)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+
+    await finishPlay(player())
+    expect(ids(player())).toEqual(['a', 'b'])
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a', 'b'])
+  })
+
+  it('starts nothing while held and starts the queue when the hold lifts', async () => {
+    const m = mount({ hold: true })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ hold: false })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+  })
+
+  it('does not start the next queued item when the hold begins during playback', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    m.update({ hold: true })
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+
+    m.update({ hold: false })
+    await advance(700)
+    expect(ids(player())).toEqual(['a', 'b'])
+  })
+
+  it('does nothing without an epoch', async () => {
+    const m = mount({ epoch: null })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+  })
+})
+
+describe('useNarration identity changes', () => {
+  it('a new epoch stops playback, clears the queue and forgets what was narrated', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+
+    const stops = player().stop.mock.calls.length
+    m.update({ epoch: 'e2' })
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+    await advance(700)
+    expect(player().play).toHaveBeenLastCalledWith({ id: 'a', epoch: 'e2', seq: 1 })
+    expect(m.result.current.listening).toBe(true)
+  })
+
+  it('a new runId disposes the old player and uses a fresh one', () => {
+    const m = mount()
+    const first = player()
+    m.update({ runId: 'r2' })
+    expect(first.dispose).toHaveBeenCalled()
+    expect(player().runId).toBe('r2')
+    expect(player()).not.toBe(first)
+  })
+
+  it('unmount disposes the player and nothing plays afterwards', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    const p = player()
+    m.unmount()
+    expect(p.dispose).toHaveBeenCalled()
+    await act(async () => {
+      p.plays.shift()?.resolve()
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(ids(p)).toEqual(['a'])
+  })
+
+  it('keeps working under StrictMode, whose cleanups run on a component that continues', async () => {
+    const m = mount({}, { strict: true })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(700)
+    expect(m.result.current.listening).toBe(true)
+    // StrictMode builds two players in the state initialiser; only the kept one is used
+    expect(h.players.flatMap(ids)).toEqual(['a'])
+  })
+})

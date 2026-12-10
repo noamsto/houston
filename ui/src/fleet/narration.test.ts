@@ -1,0 +1,355 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchSpeechPart } from '../api/speech'
+import type { SpeechPart } from '../api/speech'
+import { listenCandidates, NarrationPlayer, WORKING_STATES } from './narration'
+import type { AssistantItem, ChatItem } from './chatModel'
+
+vi.mock('../api/speech', () => ({ fetchSpeechPart: vi.fn() }))
+
+class FakeAudio {
+  static instances: FakeAudio[] = []
+  srcs: string[] = []
+  playCalls = 0
+  pauseCalls = 0
+  static defaultPlay: () => Promise<void> = () => Promise.resolve()
+  playImpl = FakeAudio.defaultPlay
+  private listeners = new Map<string, Set<() => void>>()
+  constructor() {
+    FakeAudio.instances.push(this)
+  }
+  set src(v: string) {
+    this.srcs.push(v)
+  }
+  get src(): string {
+    return this.srcs[this.srcs.length - 1] ?? ''
+  }
+  removeAttribute(name: string) {
+    if (name === 'src') this.srcs.push('')
+  }
+  play() {
+    this.playCalls++
+    return this.playImpl()
+  }
+  pause() {
+    this.pauseCalls++
+  }
+  addEventListener(type: string, fn: () => void) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+    this.listeners.get(type)?.add(fn)
+  }
+  removeEventListener(type: string, fn: () => void) {
+    this.listeners.get(type)?.delete(fn)
+  }
+  fire(type: string) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn()
+  }
+}
+
+const fetchPart = vi.mocked(fetchSpeechPart)
+const realCreate = URL.createObjectURL
+const realRevoke = URL.revokeObjectURL
+let created: string[]
+let revoked: string[]
+
+const tick = () => new Promise<void>((r) => setTimeout(r, 0))
+
+function ok(parts = 1, truncated = false): SpeechPart {
+  return { ok: true, blob: new Blob(['wav']), parts, truncated }
+}
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+const ref = (id: string, seq = 1) => ({ id, epoch: 'e1', seq })
+const audio = () => FakeAudio.instances[FakeAudio.instances.length - 1]
+
+beforeEach(() => {
+  FakeAudio.instances = []
+  FakeAudio.defaultPlay = () => Promise.resolve()
+  created = []
+  revoked = []
+  vi.stubGlobal('Audio', FakeAudio)
+  URL.createObjectURL = () => {
+    const url = `blob:${created.length + 1}`
+    created.push(url)
+    return url
+  }
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url)
+  }
+  fetchPart.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  URL.createObjectURL = realCreate
+  URL.revokeObjectURL = realRevoke
+})
+
+describe('NarrationPlayer.prime', () => {
+  it('plays the silent clip synchronously on one shared element', () => {
+    const p = new NarrationPlayer('r1')
+    p.prime()
+    expect(FakeAudio.instances).toHaveLength(1)
+    expect(audio().playCalls).toBe(1)
+    expect(audio().src).toMatch(/^data:audio\/wav;base64,/)
+    p.prime()
+    p.prime()
+    expect(FakeAudio.instances).toHaveLength(1)
+  })
+
+  it('swallows a rejected play()', async () => {
+    const p = new NarrationPlayer('r1')
+    FakeAudio.defaultPlay = () => Promise.reject(new Error('NotAllowedError'))
+    p.prime()
+    await tick()
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('unlocks audio again after a play that ended in error', async () => {
+    fetchPart.mockResolvedValueOnce({ ok: false, error: 'upstream down' })
+    const p = new NarrationPlayer('r1')
+    p.prime()
+    await p.play(ref('m1'))
+    expect(p.getState().phase).toBe('error')
+    const before = audio().playCalls
+    p.prime()
+    expect(audio().playCalls).toBe(before + 1)
+  })
+})
+
+describe('NarrationPlayer.play', () => {
+  it('goes loading, playing, idle and resolves when the clip ends', async () => {
+    const part = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part.promise)
+    const p = new NarrationPlayer('r1')
+    const phases: string[] = []
+    p.subscribe(() => phases.push(p.getState().phase))
+
+    let done = false
+    const run = p.play(ref('m1', 4)).then(() => {
+      done = true
+    })
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'loading' })
+    expect(fetchPart.mock.calls[0].slice(0, 4)).toEqual(['r1', 'e1', 4, 0])
+
+    part.resolve(ok())
+    await tick()
+    expect(p.getState()).toMatchObject({ id: 'm1', phase: 'playing' })
+    expect(audio().src).toBe('blob:1')
+    expect(audio().src).not.toContain('/api/')
+
+    audio().fire('ended')
+    await run
+    expect(done).toBe(true)
+    expect(p.getState()).toEqual({ id: null, phase: 'idle' })
+    expect(phases).toEqual(['loading', 'playing', 'idle'])
+    expect(revoked).toContain('blob:1')
+  })
+
+  it('requests the next part while one plays, plays them in order and trusts the latest part count', async () => {
+    fetchPart
+      .mockResolvedValueOnce(ok(2))
+      .mockResolvedValueOnce(ok(3, true))
+      .mockResolvedValueOnce(ok(3, true))
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+
+    expect(audio().srcs).toEqual(['blob:1'])
+    expect(fetchPart.mock.calls.map((c) => c[3])).toEqual([0, 1])
+    expect(p.getState().truncated).toBeUndefined()
+
+    audio().fire('ended')
+    await tick()
+    expect(audio().srcs).toEqual(['blob:1', 'blob:2'])
+    expect(fetchPart.mock.calls.map((c) => c[3])).toEqual([0, 1, 2])
+    expect(p.getState().truncated).toBe(true)
+    expect(revoked).toEqual(['blob:1'])
+
+    audio().fire('ended')
+    await tick()
+    expect(audio().srcs).toEqual(['blob:1', 'blob:2', 'blob:3'])
+
+    audio().fire('ended')
+    await run
+    expect(fetchPart).toHaveBeenCalledTimes(3)
+    expect(p.getState().phase).toBe('idle')
+    expect(revoked).toEqual(['blob:1', 'blob:2', 'blob:3'])
+  })
+
+  it('stop() pauses, aborts the fetch, revokes and resolves the pending promise', async () => {
+    const part = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part.promise)
+    const p = new NarrationPlayer('r1')
+    p.prime()
+    const pauses = audio().pauseCalls
+    const run = p.play(ref('m1'))
+    const signal = fetchPart.mock.calls[0][4]
+    expect(signal?.aborted).toBe(false)
+
+    p.stop()
+    await run
+    expect(signal?.aborted).toBe(true)
+    expect(audio().pauseCalls).toBeGreaterThan(pauses)
+    expect(p.getState()).toEqual({ id: null, phase: 'idle' })
+
+    part.resolve(ok())
+    await tick()
+    expect(created).toEqual([])
+    expect(audio().srcs.filter((s) => s.startsWith('blob:'))).toEqual([])
+  })
+
+  it('stop() during playback revokes the object URL and resolves', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+    expect(p.getState().phase).toBe('playing')
+
+    p.stop()
+    await run
+    expect(revoked).toEqual(['blob:1'])
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('a second play() stops the first', async () => {
+    fetchPart.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const first = p.play(ref('m1', 1))
+    await tick()
+    const second = p.play(ref('m2', 2))
+    await first
+    await tick()
+
+    expect(audio().srcs).toEqual(['blob:1', 'blob:2'])
+    expect(p.getState()).toMatchObject({ id: 'm2', phase: 'playing' })
+    expect(revoked).toEqual(['blob:1'])
+
+    audio().fire('ended')
+    await second
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('reports a failed fetch as an error and resolves', async () => {
+    fetchPart.mockResolvedValueOnce({ ok: false, error: 'upstream down' })
+    const p = new NarrationPlayer('r1')
+    await p.play(ref('m1'))
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'error', error: 'upstream down' })
+  })
+
+  it('asks for a tap when the browser refuses play()', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    p.prime()
+    audio().playImpl = () => Promise.reject(new Error('NotAllowedError'))
+    await p.play(ref('m1'))
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'error', error: 'tap play to allow audio' })
+    expect(revoked).toEqual(['blob:1'])
+  })
+
+  it('reports an element error as an error', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+    audio().fire('error')
+    await run
+    expect(p.getState()).toMatchObject({ id: 'm1', phase: 'error' })
+  })
+
+  it('stop() clears an error', async () => {
+    fetchPart.mockResolvedValueOnce({ ok: false, error: 'x' })
+    const p = new NarrationPlayer('r1')
+    await p.play(ref('m1'))
+    p.stop()
+    expect(p.getState()).toEqual({ id: null, phase: 'idle' })
+  })
+})
+
+describe('NarrationPlayer state and lifecycle', () => {
+  it('returns the same state object until it changes', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const idle = p.getState()
+    expect(p.getState()).toBe(idle)
+    p.stop()
+    expect(p.getState()).toBe(idle)
+
+    const run = p.play(ref('m1'))
+    const loading = p.getState()
+    expect(loading).not.toBe(idle)
+    expect(p.getState()).toBe(loading)
+    p.stop()
+    await run
+  })
+
+  it('subscribe returns an unsubscribe', () => {
+    fetchPart.mockReturnValueOnce(new Promise(() => {}))
+    const p = new NarrationPlayer('r1')
+    const fn = vi.fn()
+    const off = p.subscribe(fn)
+    void p.play(ref('m1'))
+    expect(fn).toHaveBeenCalledTimes(1)
+    off()
+    p.stop()
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('dispose() stops, releases the element, is idempotent and leaves the player usable', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+    const first = audio()
+
+    p.dispose()
+    p.dispose()
+    await run
+    expect(p.getState().phase).toBe('idle')
+    expect(first.src).toBe('')
+    expect(revoked).toEqual(['blob:1'])
+
+    p.prime()
+    expect(FakeAudio.instances).toHaveLength(2)
+    expect(audio()).not.toBe(first)
+    expect(audio().playCalls).toBe(1)
+  })
+})
+
+describe('WORKING_STATES', () => {
+  it('names the states in which a turn is still running', () => {
+    expect([...WORKING_STATES].sort()).toEqual(['compacting', 'running', 'thinking'])
+  })
+})
+
+describe('listenCandidates', () => {
+  const asst = (id: string, seq: number, commentary = false): AssistantItem => ({ kind: 'assistant', id, text: id, commentary, seq })
+  const user: ChatItem = { kind: 'user', id: 'u', text: 'hi', seq: 5 }
+
+  it('keeps live, new, non-commentary, un-narrated assistant items in seq order', () => {
+    const items: ChatItem[] = [
+      asst('late', 9),
+      user,
+      asst('old', 2),
+      asst('replayed', 6),
+      asst('note', 7, true),
+      asst('narrated', 8),
+      asst('first', 4),
+    ]
+    const live = new Set(['late', 'note', 'narrated', 'first', 'u', 'old'])
+    const out = listenCandidates(items, live, new Set(['narrated']), 3)
+    expect(out.map((i) => i.id)).toEqual(['first', 'late'])
+  })
+
+  it('drops items at or below sinceSeq', () => {
+    const out = listenCandidates([asst('a', 3), asst('b', 4)], new Set(['a', 'b']), new Set(), 3)
+    expect(out.map((i) => i.id)).toEqual(['b'])
+  })
+})
+
