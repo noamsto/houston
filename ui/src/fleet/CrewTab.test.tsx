@@ -5,6 +5,7 @@ import type { CrewAttention, Run } from '../api/runs'
 import { fetchDispatchOptions } from '../api/dispatch'
 import { replyRun } from '../api/runs'
 import { resetCrewReposCache } from './useCrewRepos'
+import { setSuperAgentNameForTest } from '../api/mode'
 
 vi.mock('../api/dispatch', () => ({
   fetchDispatchOptions: vi.fn(),
@@ -60,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  setSuperAgentNameForTest(null)
 })
 
 describe('CrewTab roster', () => {
@@ -376,6 +378,12 @@ describe('CrewTab reply surfaces', () => {
 })
 
 describe('CrewTab super agent', () => {
+  it('titles the header with the configured name', () => {
+    setSuperAgentNameForTest('Nova')
+    const { container } = renderTab([], dispatcher({ crew: { name: 'c', super: true } }))
+    expect(container.querySelector('.crews-repo')?.textContent).toBe('Nova')
+  })
+
   it('offers no Restart or Close and shows each member repo chip', () => {
     const d = dispatcher({ crew: { name: 'c', super: true } })
     const { container } = renderTab([run({ id: 'a', project: 'houston', crew: { name: 'c', codename: 'Mine' } })], d)

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ChatTab } from './ChatTab'
 import { transcribeClip } from '../api/transcribe'
+import { appendDraft } from '../components/useComposerDraft'
 import { QuestionCard } from './QuestionCard'
 import type { Run } from '../api/runs'
 import type { Prompt, QuestionState } from '../api/answer'
@@ -14,6 +15,13 @@ const transcribe = vi.hoisted(() => ({ enabled: false }))
 vi.mock('../api/transcribe', () => ({
   fetchTranscribeEnabled: () => Promise.resolve(transcribe.enabled),
   transcribeClip: vi.fn(),
+}))
+
+// Narration capability and clips are scripted per test; off unless a test turns it on.
+const speech = vi.hoisted(() => ({ enabled: false, part: vi.fn() }))
+vi.mock('../api/speech', () => ({
+  fetchSpeechEnabled: () => Promise.resolve(speech.enabled),
+  fetchSpeechPart: speech.part,
 }))
 
 const now = 1_800_000_000_000 // fixed ms
@@ -132,6 +140,8 @@ let fake: FakeEventSourceHandle
 
 beforeEach(() => {
   transcribe.enabled = false
+  speech.enabled = false
+  speech.part.mockReset()
   localStorage.clear()
   fake = installFakeEventSource()
   mockMatchMedia(false)
@@ -595,6 +605,19 @@ describe('ChatTab', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
       expect(posts(fetchMock)[0]).toMatchObject({ type: 'image', clear_first: true })
+    })
+
+    it('re-reads the pending input after a draft append', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []), pendingInputReads: ['', 'typed meanwhile'] })
+      const reads = () => fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/pending-input')).length
+      await waitFor(() => expect(reads()).toBe(1))
+      expect(screen.queryByText('Already typed in the terminal')).toBeNull()
+
+      act(() => appendDraft('chat:r1', 'dictated'))
+
+      await screen.findByText('Already typed in the terminal')
+      expect(reads()).toBe(2)
+      expect(textarea().value).toBe('dictated')
     })
 
     it('shows no block when nothing is typed', async () => {
@@ -1971,3 +1994,196 @@ describe('ChatTab long user messages', () => {
     }
   })
 })
+
+class FakeAudio {
+  static all: FakeAudio[] = []
+  playCalls = 0
+  src = ''
+  private listeners = new Map<string, Set<() => void>>()
+  constructor() {
+    FakeAudio.all.push(this)
+  }
+  play() {
+    this.playCalls++
+    return Promise.resolve()
+  }
+  pause() {}
+  removeAttribute() {}
+  addEventListener(type: string, fn: () => void) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+    this.listeners.get(type)?.add(fn)
+  }
+  removeEventListener(type: string, fn: () => void) {
+    this.listeners.get(type)?.delete(fn)
+  }
+  fire(type: string) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn()
+  }
+}
+
+describe('narration', () => {
+  const realCreate = URL.createObjectURL
+  const realRevoke = URL.revokeObjectURL
+  const reply = [userChunk('u1', 1, 'hi'), textUpdate('a1', 2, 'the answer'), textUpdate('a2', 3, 'about to look', { _meta: { phase: 'commentary' } })]
+  const clip = (extra: { parts?: number; truncated?: boolean } = {}) => ({ ok: true as const, blob: new Blob(['wav']), parts: 1, truncated: false, ...extra })
+
+  beforeEach(() => {
+    FakeAudio.all = []
+    vi.stubGlobal('Audio', FakeAudio)
+    URL.createObjectURL = () => 'blob:clip'
+    URL.revokeObjectURL = () => {}
+  })
+
+  afterEach(() => {
+    URL.createObjectURL = realCreate
+    URL.revokeObjectURL = realRevoke
+  })
+
+  it('shows no play control when speech is disabled', async () => {
+    const { container } = await renderReady({}, { page: page('e1', reply) })
+    await act(async () => {})
+    expect(container.querySelector('.chat-speak')).toBeNull()
+  })
+
+  it('shows no play control on a peer run', async () => {
+    speech.enabled = true
+    const { container } = await renderReady({ id: 'peer-h.r1' }, { page: page('e1', reply) })
+    await act(async () => {})
+    expect(container.querySelector('.chat-speak')).toBeNull()
+  })
+
+  it('puts a Play button on each non-commentary assistant bubble only', async () => {
+    speech.enabled = true
+    const { container } = await renderReady({}, { page: page('e1', reply) })
+    await screen.findByRole('button', { name: 'Play' })
+    expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(1)
+    expect(container.querySelectorAll('.chat-speak')).toHaveLength(1)
+  })
+
+  it('primes audio inside the press, requests part 0 of the bubble, and toggles Stop', async () => {
+    speech.enabled = true
+    let resolve: (v: ReturnType<typeof clip>) => void = () => {}
+    speech.part.mockReturnValue(new Promise((r) => { resolve = r }))
+    await renderReady({}, { page: page('e1', reply) })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+
+    expect(FakeAudio.all).toHaveLength(1)
+    expect(FakeAudio.all[0].playCalls).toBe(1)
+    expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 2, 0, expect.any(AbortSignal))
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+
+    await act(async () => resolve(clip()))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy()
+  })
+
+  it('shows a failed clip as an alert next to the bubble', async () => {
+    speech.enabled = true
+    speech.part.mockResolvedValue({ ok: false, error: 'upstream down' })
+    await renderReady({}, { page: page('e1', reply) })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('upstream down')
+    expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy()
+  })
+
+  it('says so when the narration was shortened', async () => {
+    speech.enabled = true
+    speech.part.mockResolvedValue(clip({ truncated: true }))
+    await renderReady({}, { page: page('e1', reply) })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+
+    expect(await screen.findByText('narration shortened')).toBeTruthy()
+  })
+
+  describe('listen', () => {
+    const turn = [userChunk('u1', 1, 'hi'), textUpdate('a0', 2, 'earlier reply')]
+
+    it('shows no voice bar when speech is disabled or on a peer run', async () => {
+      await renderReady({}, { page: page('e1', turn) })
+      await act(async () => {})
+      expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull()
+      cleanup()
+      speech.enabled = true
+      await renderReady({ id: 'peer-h.r1' }, { page: page('e1', turn) })
+      await act(async () => {})
+      expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull()
+    })
+
+    it('narrates a reply that arrived during the turn once, after the run goes idle and the delay passes', async () => {
+      speech.enabled = true
+      speech.part.mockResolvedValue(clip())
+      const view = await renderReady({ state: 'running' }, { page: page('e1', turn) })
+      fireEvent.click(await screen.findByRole('button', { name: 'Listen' }))
+      expect(FakeAudio.all[0].playCalls).toBe(1)
+
+      vi.useFakeTimers()
+      act(() => { fake.instances[0].emit('updates', [textUpdate('a1', 3, 'fresh reply')]) })
+      act(() => { vi.advanceTimersByTime(2000) })
+      expect(speech.part).not.toHaveBeenCalled()
+
+      view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
+      act(() => { vi.advanceTimersByTime(699) })
+      expect(speech.part).not.toHaveBeenCalled()
+      await act(async () => { vi.advanceTimersByTime(1) })
+      expect(speech.part).toHaveBeenCalledTimes(1)
+      expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+
+      view.rerender(<ChatTab run={{ ...view.run, state: 'idle', updated_at: 1 }} now={now} />)
+      await act(async () => { vi.advanceTimersByTime(5000) })
+      expect(speech.part).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends a spoken message after the grace, and holds narration of a reply until then', async () => {
+      speech.enabled = true
+      speech.part.mockResolvedValue(clip())
+      transcribe.enabled = true
+      const track = { stop: vi.fn() }
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
+      })
+      vi.stubGlobal('MediaRecorder', class {
+        static isTypeSupported = () => true
+        mimeType = 'audio/webm'
+        ondataavailable: ((e: { data: Blob }) => void) | null = null
+        onstop: (() => void) | null = null
+        start() {}
+        stop() {
+          this.ondataavailable?.({ data: new Blob(['audio']) })
+          this.onstop?.()
+        }
+      })
+      vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'merge the pull request' })
+      const view = await renderReady({ state: 'running' }, { page: page('e1', turn) })
+      fireEvent.click(await screen.findByRole('button', { name: 'Listen' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Talk' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+
+      vi.useFakeTimers()
+      act(() => { fake.instances[0].emit('updates', [textUpdate('a1', 3, 'fresh reply')]) })
+      view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      expect(screen.getByText('merge the pull request')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+      expect(speech.part).not.toHaveBeenCalled()
+      const posts = () => view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
+      expect(posts()).toHaveLength(0)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull request')
+      expect(posts()).toHaveLength(1)
+      expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: 'merge the pull request' })
+      expect(speech.part).not.toHaveBeenCalled()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+      expect(speech.part).toHaveBeenCalledTimes(1)
+      expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+    })
+  })
+})
+

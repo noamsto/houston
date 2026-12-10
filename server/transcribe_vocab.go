@@ -28,18 +28,22 @@ var glossary = []string{
 // peer's names are another machine's data. Terms keep priority order (crew
 // codenames, projects, glossary, branches, titles) and the first one that
 // does not fit ends the list, so a cap never drops a term ahead of a kept one.
-func buildVocabulary(rs []runs.Run) string {
-	var codenames, projects, branches, titles []string
+// The super agent's name leads: it is the word most often dictated.
+//
+// titles adds the free-text task titles, which an outsider can influence (an
+// issue title): see transcribeBackend.vocabTitles.
+func buildVocabulary(rs []runs.Run, name string, titles bool) string {
+	var codenames, projects, branches, taskTitles []string
 	for _, r := range rs {
 		if r.Host != "" {
 			continue
 		}
 		if r.Crew != nil {
 			codenames = append(codenames, r.Crew.Codename)
-			titles = append(titles, r.Crew.Title)
+			taskTitles = append(taskTitles, r.Crew.Title)
 		}
 		if r.Issue != nil {
-			titles = append(titles, r.Issue.Title)
+			taskTitles = append(taskTitles, r.Issue.Title)
 		}
 		projects = append(projects, r.Project)
 		if len(r.Branch) <= maxBranchTerm {
@@ -52,7 +56,11 @@ func buildVocabulary(rs []runs.Run) string {
 	size := len(vocabPrefix) + len(".")
 	seen := map[string]bool{}
 	first := true
-	for _, group := range [][]string{codenames, projects, glossary, branches, titles} {
+	groups := [][]string{{name}, codenames, projects, glossary, branches}
+	if titles {
+		groups = append(groups, taskTitles)
+	}
+	for _, group := range groups {
 		for _, term := range group {
 			term = strings.Join(strings.Fields(term), " ")
 			key := strings.ToLower(term)

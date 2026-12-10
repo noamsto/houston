@@ -20,6 +20,7 @@ import (
 	"github.com/noamsto/houston/mode"
 	"github.com/noamsto/houston/peer"
 	"github.com/noamsto/houston/server"
+	"github.com/noamsto/houston/speech"
 	"github.com/noamsto/houston/terminal"
 )
 
@@ -206,9 +207,16 @@ func runServer() {
 	var repoRoots stringList
 	flag.Var(&repoRoots, "repo-root", "directory the repo registry and picker are confined to (repeatable; default $HOME/git)")
 
-	transcribeURL := flag.String("transcribe-url", "", "OpenAI-compatible transcription endpoint dictation forwards clips to (https, or http to a loopback host; empty = browser Web Speech)")
+	transcribeURL := flag.String("transcribe-url", "", "OpenAI-compatible transcription endpoint dictation forwards clips to (https, or http to a loopback host; empty = Gemini dictation when a Gemini key is set and -gemini-transcribe-model is non-empty, else browser Web Speech)")
 	transcribeModel := flag.String("transcribe-model", "whisper-1", "model name sent to the transcription endpoint")
 	transcribeKeyFile := flag.String("transcribe-key-file", "", "file holding the transcription endpoint's bearer key (wins over $HOUSTON_TRANSCRIBE_KEY)")
+
+	geminiKeyFile := flag.String("gemini-key-file", "", "file holding the Gemini API key (wins over $HOUSTON_GEMINI_KEY; no key = no narration)")
+	geminiURL := flag.String("gemini-url", speech.DefaultURL, "Gemini Interactions endpoint (https, or http to a loopback host)")
+	geminiTTSModel := flag.String("gemini-tts-model", "gemini-3.8-flash-lite-tts", "Gemini model that speaks replies")
+	geminiTTSVoice := flag.String("gemini-tts-voice", "Sulafat", "Gemini prebuilt voice that speaks replies")
+	geminiTranscribeModel := flag.String("gemini-transcribe-model", "gemini-4-hydrogen", "Gemini model that transcribes dictation when -transcribe-url is unset (empty = no Gemini dictation)")
+	superName := flag.String("super-name", "Garage", "the super agent's display name (1-32 characters)")
 
 	flag.Parse()
 
@@ -216,9 +224,18 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("invalid transcribe key: %v", err)
 	}
+	geminiKey, err := server.LoadGeminiKey(*geminiKeyFile, os.Getenv("HOUSTON_GEMINI_KEY"))
+	if err != nil {
+		log.Fatalf("invalid gemini key: %v", err)
+	}
 	// Before the mode probe and anything else that spawns tmux, dispatch or
-	// crew, so no child inherits the key.
+	// crew, so no child inherits either key.
 	_ = os.Unsetenv("HOUSTON_TRANSCRIBE_KEY")
+	_ = os.Unsetenv("HOUSTON_GEMINI_KEY")
+	name, err := server.CheckSuperName(*superName)
+	if err != nil {
+		log.Fatalf("invalid -super-name: %v", err)
+	}
 
 	// Configure slog
 	logLevel := slog.LevelInfo
@@ -299,6 +316,13 @@ func runServer() {
 		TranscribeURL:   *transcribeURL,
 		TranscribeModel: *transcribeModel,
 		TranscribeKey:   transcribeKey,
+
+		GeminiURL:             *geminiURL,
+		GeminiKey:             geminiKey,
+		GeminiTTSModel:        *geminiTTSModel,
+		GeminiTTSVoice:        *geminiTTSVoice,
+		GeminiTranscribeModel: *geminiTranscribeModel,
+		SuperName:             name,
 	})
 	if err != nil {
 		log.Fatalf("failed to create server: %v", err)

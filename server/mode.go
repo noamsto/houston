@@ -3,8 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/noamsto/houston/mode"
 )
@@ -25,5 +29,26 @@ func (s *Server) handleMode(w http.ResponseWriter, _ *http.Request) {
 		m = mode.Tmux
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]mode.Mode{"mode": m})
+	_ = json.NewEncoder(w).Encode(struct {
+		Mode      mode.Mode `json:"mode"`
+		SuperName string    `json:"super_name"`
+	}{m, s.superName})
+}
+
+const maxSuperNameRunes = 32
+
+// CheckSuperName trims the super agent's display name and rejects one the UI
+// and the dictation prompt cannot carry safely.
+func CheckSuperName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("super name: empty")
+	}
+	if utf8.RuneCountInString(name) > maxSuperNameRunes {
+		return "", errors.New("super name: longer than 32 characters")
+	}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", errors.New("super name: contains a control character")
+	}
+	return name, nil
 }

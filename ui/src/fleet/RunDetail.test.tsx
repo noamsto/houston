@@ -6,6 +6,7 @@ import { parseDetailRoute } from './routes'
 import { resetCrewReposCache } from './useCrewRepos'
 import { clearPendingRuns, markPendingRun, recordRestartFailure } from './pendingRuns'
 import type { Run } from '../api/runs'
+import { setSuperAgentNameForTest } from '../api/mode'
 import type { Terminal } from '@xterm/xterm'
 import { installFakeEventSource } from '../testing/fakeEventSource'
 import type { FakeEventSourceHandle } from '../testing/fakeEventSource'
@@ -71,6 +72,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup()
+  setSuperAgentNameForTest(null)
   clearPendingRuns()
   mockConnected = true
   mockEnded = null
@@ -83,6 +85,35 @@ afterEach(async () => {
 })
 
 describe('RunDetail', () => {
+  describe('header label', () => {
+    const superRun = () => liveRun({ role: 'dispatcher', project: 'houston', crew: { super: true } as Run['crew'] })
+    const head = () => document.querySelector('.run-detail-heading') as HTMLElement
+    const renderRun = (r: Run) =>
+      render(<RunDetail mode={null} runs={[r]} hasSnapshot streamConnected now={now} id={r.id} tab="chat" />)
+
+    it('shows the configured super agent name instead of the project for a super run', () => {
+      setSuperAgentNameForTest('Nova')
+      renderRun(superRun())
+      expect(head().querySelector('.run-detail-project')?.textContent).toBe('Nova')
+      expect(head().querySelector('.run-detail-name')?.textContent).toBe('super agent')
+      expect(head().textContent).not.toContain('houston')
+    })
+
+    it('falls back to Super when no name is configured', () => {
+      renderRun(superRun())
+      expect(head().querySelector('.run-detail-project')?.textContent).toBe('Super')
+    })
+
+    it('keeps the project for an ordinary dispatcher and for a worker', () => {
+      setSuperAgentNameForTest('Nova')
+      renderRun(liveRun({ role: 'dispatcher', project: 'houston', crew: { super: false } as Run['crew'] }))
+      expect(head().querySelector('.run-detail-project')?.textContent).toBe('houston')
+      cleanup()
+      renderRun(liveRun({ role: 'worker', project: 'houston' }))
+      expect(head().querySelector('.run-detail-project')?.textContent).toBe('houston')
+    })
+  })
+
   it('shows a loading state before the first snapshot arrives, even for an id not yet known', () => {
     render(<RunDetail mode={null} runs={[]} hasSnapshot={false} streamConnected now={now} id="pane-1" tab="chat" />)
     expect(screen.getByText(/loading run/i)).toBeTruthy()

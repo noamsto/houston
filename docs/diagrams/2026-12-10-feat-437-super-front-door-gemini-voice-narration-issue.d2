@@ -1,0 +1,33 @@
+direction: down
+title: "Today: the super chat is read and typed, never heard or spoken" {near: top-center; shape: text; style.font-size: 20}
+
+owner: "owner on a phone" {shape: person}
+
+ui: "Chat tab (ui/src/fleet/ChatTab.tsx)" {
+  direction: down
+  bubble: "AssistantBubble\ntext only, no audio" {style.stroke: "#d33"}
+  mic: "composer mic\nuseVoiceInput()"
+  send: "handleSend()\nPOST /api/runs/:id/input"
+}
+
+webspeech: "browser Web Speech\n(poor on phones)" {style.stroke: "#d33"}
+
+server: "houston server" {
+  direction: down
+  chat: "GET /api/runs/:id/chat*\nhub.ChatPage()"
+  transcribe: "POST /api/transcribe\nserver/transcribe.go"
+  off: "no -transcribe-url on the\nowner's houston: route is 404" {style.stroke: "#d33"}
+}
+
+openai: "OpenAI-compatible endpoint\n(-transcribe-url)" {shape: cloud}
+gemini: "Gemini API\n(owner already has a key)" {shape: cloud; style.stroke: "#d33"; style.stroke-dash: 3}
+
+owner -> ui.bubble: reads long replies
+owner -> ui.mic: dictates
+ui.bubble -> server.chat: transcript
+ui.mic -> server.transcribe: clip
+server.transcribe -> server.off
+server.off -> webspeech: falls back
+server.transcribe -> openai: only when configured
+server -> gemini: no path {style.stroke: "#d33"; style.stroke-dash: 3}
+ui.mic -> ui.send: draft, sent by hand

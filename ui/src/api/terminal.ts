@@ -69,17 +69,27 @@ export interface SendOpts {
   clearFirst?: boolean
 }
 
-// Text already typed at the agent's prompt in the terminal; '' when none or
-// when it cannot be read (older peer, offline).
-export async function fetchPendingInput(a: TerminalAddress): Promise<string> {
+export type PendingInput = { ok: true; text: string } | { ok: false }
+
+// Text already typed at the agent's prompt in the terminal. A failed read
+// (older peer, offline, unreadable body) is told apart from an empty prompt.
+export async function readPendingInput(a: TerminalAddress): Promise<PendingInput> {
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(a.id)}/pending-input`, { signal: AbortSignal.timeout(5000) })
-    if (!res.ok) return ''
+    if (!res.ok) return { ok: false }
     const body: unknown = await res.json()
-    return body !== null && typeof body === 'object' && 'text' in body && typeof body.text === 'string' ? body.text : ''
+    if (body === null || typeof body !== 'object') return { ok: false }
+    if (!('text' in body)) return { ok: true, text: '' }
+    return typeof body.text === 'string' ? { ok: true, text: body.text } : { ok: false }
   } catch {
-    return ''
+    return { ok: false }
   }
+}
+
+// '' when nothing is typed or when it cannot be read.
+export async function fetchPendingInput(a: TerminalAddress): Promise<string> {
+  const read = await readPendingInput(a)
+  return read.ok ? read.text : ''
 }
 
 export function sendText(a: TerminalAddress, text: string, opts?: SendOpts): Promise<string | null> {

@@ -90,10 +90,13 @@ start() {
 			exit 1
 		}
 		if qa_cache_auth; then
-			if [ "$(curl -fsS -H "@$S/auth.hdr" "http://127.0.0.1:$port/api/mode" 2>/dev/null || true)" = "{\"mode\":\"$mode\"}" ]; then
+			body=$(curl -fsS -H "@$S/auth.hdr" "http://127.0.0.1:$port/api/mode" 2>/dev/null || true)
+			case $body in
+			*"\"mode\":\"$mode\""*)
 				echo "houston $mode on 127.0.0.1:$port (pid $pid)"
 				return 0
-			fi
+				;;
+			esac
 		fi
 		sleep 0.1
 	done

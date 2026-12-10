@@ -8,7 +8,8 @@ const DRAFT_TTL_MS = 24 * 60 * 60_000
 
 const storageKey = (key: string) => `${KEY_PREFIX}${key}`
 
-type Listener = (sent: string) => void
+type Message = { kind: 'sent'; text: string } | { kind: 'append'; text: string }
+type Listener = (msg: Message) => void
 const listeners = new Map<string, Set<Listener>>()
 
 /** The stored text, or null when absent, malformed or expired (the item is removed then). */
@@ -52,6 +53,14 @@ function saveDraft(key: string, text: string) {
   }
 }
 
+const joinDraft = (cur: string, text: string) => (cur === '' ? text : `${cur} ${text}`)
+
+/** Appends `text` after a space to the draft of `key`, in storage and in every mounted composer of it. */
+export function appendDraft(key: string, text: string) {
+  saveDraft(key, joinDraft(loadDraft(key), text))
+  listeners.get(key)?.forEach((listener) => listener({ kind: 'append', text }))
+}
+
 let swept = false
 
 function sweepExpiredDrafts() {
@@ -74,12 +83,14 @@ function sweepExpiredDrafts() {
  * once per mount. `clearIf(sent)` drops the draft only if it still equals the
  * text that was sent, in storage and in every mounted composer of that key, so
  * it also works for a send that finishes after the composer remounted.
+ * `appended` counts the `appendDraft` deliveries to this instance.
  */
 export function useComposerDraft(key: string) {
   const [text, setText] = useState(() => {
     sweepExpiredDrafts()
     return loadDraft(key)
   })
+  const [appended, setAppended] = useState(0)
   // Skipping the write for unchanged text keeps a reopened draft's age intact.
   const saved = useRef(text)
 
@@ -90,7 +101,14 @@ export function useComposerDraft(key: string) {
   }, [key, text])
 
   useEffect(() => {
-    const listener: Listener = (sent) => setText((cur) => (cur === sent ? '' : cur))
+    const listener: Listener = (msg) => {
+      if (msg.kind === 'sent') {
+        setText((cur) => (cur === msg.text ? '' : cur))
+        return
+      }
+      setText((cur) => joinDraft(cur, msg.text))
+      setAppended((n) => n + 1)
+    }
     const set = listeners.get(key) ?? new Set<Listener>()
     set.add(listener)
     listeners.set(key, set)
@@ -103,10 +121,10 @@ export function useComposerDraft(key: string) {
   const clearIf = useCallback(
     (sent: string) => {
       if (loadDraft(key) === sent) saveDraft(key, '')
-      listeners.get(key)?.forEach((listener) => listener(sent))
+      listeners.get(key)?.forEach((listener) => listener({ kind: 'sent', text: sent }))
     },
     [key],
   )
 
-  return [text, setText, clearIf] as const
+  return [text, setText, clearIf, appended] as const
 }

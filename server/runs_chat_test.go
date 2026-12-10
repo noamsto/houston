@@ -44,6 +44,8 @@ type fakeChat struct {
 	tools map[string]*chat.Update
 	err   error
 	subs  map[chan struct{}]struct{}
+	// onPage, when set, runs at the start of every ChatPage call.
+	onPage func()
 }
 
 func newFakeChat(n int) *fakeChat {
@@ -122,6 +124,9 @@ func (f *fakeChat) slice(from, to uint64) []chat.Update {
 }
 
 func (f *fakeChat) ChatPage(sid string, before uint64, limit int) (hub.ChatPage, error) {
+	if f.onPage != nil {
+		f.onPage()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.check(sid); err != nil {

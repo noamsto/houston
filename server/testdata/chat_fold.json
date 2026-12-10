@@ -1,0 +1,252 @@
+{
+  "updates": [
+    {
+      "id": "u1",
+      "seq": 1,
+      "ts": 1000,
+      "sessionUpdate": "user_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Please summarise the notes."
+          }
+        }
+      ]
+    },
+    {
+      "id": "u2",
+      "seq": 2,
+      "ts": 2000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "First part of the answer."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m1"
+      }
+    },
+    {
+      "id": "u3",
+      "seq": 3,
+      "ts": 3000,
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "t1",
+      "status": "completed"
+    },
+    {
+      "id": "u4",
+      "seq": 4,
+      "ts": 4000,
+      "sessionUpdate": "plan"
+    },
+    {
+      "id": "u5",
+      "seq": 5,
+      "ts": 5000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Second part of the answer."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m1"
+      }
+    },
+    {
+      "id": "u6",
+      "seq": 6,
+      "ts": 6000,
+      "sessionUpdate": "tool_call",
+      "toolCallId": "t1",
+      "title": "Read notes",
+      "kind": "read",
+      "status": "pending",
+      "_meta": {
+        "messageId": "m1",
+        "tool": "Read"
+      }
+    },
+    {
+      "id": "u7",
+      "seq": 7,
+      "ts": 7000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "After the tool."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m1"
+      }
+    },
+    {
+      "id": "u8",
+      "seq": 8,
+      "ts": 8000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Message two."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m2"
+      }
+    },
+    {
+      "id": "u9",
+      "seq": 9,
+      "ts": 9000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Message three."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m3"
+      }
+    },
+    {
+      "id": "u10",
+      "seq": 10,
+      "ts": 10000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Empty id one."
+          }
+        }
+      ]
+    },
+    {
+      "id": "u11",
+      "seq": 11,
+      "ts": 11000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Empty id two."
+          }
+        }
+      ]
+    },
+    {
+      "id": "u12",
+      "seq": 12,
+      "ts": 12000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Fourth, before the question."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m4"
+      }
+    },
+    {
+      "id": "u13",
+      "seq": 13,
+      "ts": 13000,
+      "sessionUpdate": "user_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Another question."
+          }
+        }
+      ]
+    },
+    {
+      "id": "u14",
+      "seq": 14,
+      "ts": 14000,
+      "sessionUpdate": "agent_message_chunk",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Fourth again, after the question."
+          }
+        }
+      ],
+      "_meta": {
+        "messageId": "m4"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "seq": 2,
+      "text": "First part of the answer.\n\nSecond part of the answer."
+    },
+    {
+      "seq": 7,
+      "text": "After the tool."
+    },
+    {
+      "seq": 8,
+      "text": "Message two."
+    },
+    {
+      "seq": 9,
+      "text": "Message three."
+    },
+    {
+      "seq": 10,
+      "text": "Empty id one."
+    },
+    {
+      "seq": 11,
+      "text": "Empty id two."
+    },
+    {
+      "seq": 12,
+      "text": "Fourth, before the question."
+    },
+    {
+      "seq": 14,
+      "text": "Fourth again, after the question."
+    }
+  ]
+}

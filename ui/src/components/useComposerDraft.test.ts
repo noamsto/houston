@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { useComposerDraft } from './useComposerDraft'
+import { appendDraft, useComposerDraft } from './useComposerDraft'
 
 const storageKey = (key: string) => `houston-draft:${key}`
 const DAY = 24 * 60 * 60_000
@@ -151,6 +151,54 @@ describe('useComposerDraft', () => {
 
     act(() => clearIf('deploy'))
     expect(second.result.current[0]).toBe('')
+    expect(stored('a')).toBeNull()
+  })
+})
+
+describe('appendDraft', () => {
+  it('appends after a space to a mounted composer, to storage, and counts the delivery', () => {
+    const { result } = renderHook(() => useComposerDraft('a'))
+    act(() => result.current[1]('a'))
+    expect(result.current[3]).toBe(0)
+
+    act(() => appendDraft('a', 'b'))
+    expect(result.current[0]).toBe('a b')
+    expect(stored('a')?.t).toBe('a b')
+    expect(result.current[3]).toBe(1)
+
+    act(() => appendDraft('a', 'c'))
+    expect(result.current[0]).toBe('a b c')
+    expect(result.current[3]).toBe(2)
+  })
+
+  it('sets the text when the draft is empty', () => {
+    const { result } = renderHook(() => useComposerDraft('a'))
+    act(() => appendDraft('a', 'b'))
+    expect(result.current[0]).toBe('b')
+    expect(stored('a')?.t).toBe('b')
+  })
+
+  it('updates storage when no composer is mounted, so a later mount reads it', () => {
+    store('a', 'a', NOW)
+    appendDraft('a', 'b')
+    expect(stored('a')?.t).toBe('a b')
+    const { result } = renderHook(() => useComposerDraft('a'))
+    expect(result.current[0]).toBe('a b')
+    expect(result.current[3]).toBe(0)
+  })
+
+  it('leaves composers of other keys alone', () => {
+    const other = renderHook(() => useComposerDraft('other'))
+    act(() => appendDraft('a', 'b'))
+    expect(other.result.current[0]).toBe('')
+    expect(other.result.current[3]).toBe(0)
+  })
+
+  it('does not stop clearIf from clearing the appended text', () => {
+    const { result } = renderHook(() => useComposerDraft('a'))
+    act(() => appendDraft('a', 'b'))
+    act(() => result.current[2]('b'))
+    expect(result.current[0]).toBe('')
     expect(stored('a')).toBeNull()
   })
 })

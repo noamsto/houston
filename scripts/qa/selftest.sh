@@ -78,4 +78,34 @@ echo 'Authorization: Bearer ' >"$root/auth.hdr"
 echo tok123 >"$root/state/token"
 if qa_cache_auth && [ "$(cat "$root/auth.hdr")" = "Authorization: Bearer tok123" ]; then ok "H4 stale header replaced by the real token"; else bad "H4 stale header kept"; fi
 
+# H5: voice-check.sh refuses before it builds or starts anything, and stop
+# only touches a dir it marked.
+vc() { "$here/voice-check.sh" "$@" 2>&1 </dev/null; }
+vc_refuses() { # NAME WANT ARGS...
+	local name=$1 want=$2 out rc
+	shift 2
+	out=$(vc "$@")
+	rc=$?
+	if [ "$rc" = 2 ] && [[ $out == *"refusing: "*"$want"* ]]; then ok "H5 voice-check: $name refused"; else bad "H5 voice-check: $name (exit $rc): $out"; fi
+}
+vc_refuses "relative S" "absolute path" "relative/dir"
+mkdir -m 700 "$root/vc-full"
+touch "$root/vc-full/x"
+vc_refuses "non-empty S at start" "must be empty" "$root/vc-full"
+mkdir -m 755 "$root/vc-open"
+vc_refuses "mode 755 S" "mode 700" "$root/vc-open" stop
+ln -s "$root/vc-full" "$root/vc-link"
+vc_refuses "symlinked S" "mode 700" "$root/vc-link" stop
+vc_refuses "symlinked S with a trailing slash" "mode 700" "$root/vc-link/" stop
+mkdir -m 700 "$root/vc-bare"
+vc_refuses "stop without .voicecheck" ".voicecheck marker" "$root/vc-bare" stop
+mkdir -m 700 "$root/vc-qa"
+touch "$root/vc-qa/.voicecheck" "$root/vc-qa/.houstonqa"
+vc_refuses "stop on a QA harness dir" ".houstonqa" "$root/vc-qa" stop
+mkdir -m 700 "$root/vc-marked"
+touch "$root/vc-marked/.voicecheck"
+out=$(vc "$root/vc-marked/" stop)
+rc=$?
+if [ "$rc" = 0 ]; then ok "H5 voice-check: stop accepts a trailing slash"; else bad "H5 voice-check: stop with trailing slash (exit $rc): $out"; fi
+
 exit $((fails > 0))

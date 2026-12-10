@@ -33,6 +33,7 @@ import (
 	"github.com/noamsto/houston/parser"
 	"github.com/noamsto/houston/peer"
 	"github.com/noamsto/houston/runs"
+	"github.com/noamsto/houston/speech"
 	"github.com/noamsto/houston/tmux"
 )
 
@@ -205,7 +206,13 @@ type Server struct {
 
 	// transcribe forwards dictation clips to the configured endpoint; nil
 	// when none is configured.
-	transcribe *transcriber
+	transcribe transcribeBackend
+
+	// superName is the super agent's display name; empty when none is set.
+	superName string
+
+	// speech narrates assistant messages; nil when none is configured.
+	speech *speech.Narrator
 
 	// Background goroutines started by New run on ctx; Close cancels it and
 	// waits for them.
@@ -297,23 +304,32 @@ type Config struct {
 	TranscribeURL   string
 	TranscribeModel string
 	TranscribeKey   string
+
+	// GeminiKey turns on narration, and dictation through Gemini unless
+	// TranscribeURL is set or GeminiTranscribeModel is empty. GeminiURL is the
+	// Interactions endpoint; GeminiTTSModel and GeminiTTSVoice pick the spoken
+	// voice. Empty GeminiKey disables all of it. SuperName is the super agent's
+	// display name.
+	GeminiURL             string
+	GeminiKey             string
+	GeminiTTSModel        string
+	GeminiTTSVoice        string
+	GeminiTranscribeModel string
+	SuperName             string
 }
 
 func New(cfg Config) (*Server, error) {
 	if cfg.Mode != mode.Dispatcher && cfg.Mode != mode.Tmux {
 		return nil, fmt.Errorf("server: mode must be resolved, got %q", cfg.Mode)
 	}
-	var transcribe *transcriber
-	if cfg.TranscribeURL != "" {
-		if err := validateTranscribeURL(cfg.TranscribeURL); err != nil {
-			return nil, err
-		}
-		transcribe = newTranscriber(cfg.TranscribeURL, cfg.TranscribeModel, cfg.TranscribeKey)
-	}
-
 	var instance [16]byte
 	if _, err := rand.Read(instance[:]); err != nil {
 		return nil, fmt.Errorf("instance id: %w", err)
+	}
+
+	transcribe, narrator, err := voiceBackends(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	registry := agents.NewRegistry(
@@ -398,6 +414,8 @@ func New(cfg Config) (*Server, error) {
 		restartSlack:    5 * time.Second,
 		debug:           cfg.Debug,
 		transcribe:      transcribe,
+		speech:          narrator,
+		superName:       cfg.SuperName,
 
 		claudeModStore: modStore,
 		claudeMod:      modSrv,
@@ -524,6 +542,10 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.cancel()
 
+		if s.speech != nil {
+			s.speech.Close()
+		}
+
 		var modErr error
 		if s.claudeMod != nil {
 			modErr = s.claudeMod.Close()
@@ -594,6 +616,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/hosts", s.handleHosts)
 	apiMux.HandleFunc("GET /api/transcribe", s.handleTranscribeInfo)
 	apiMux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
+	apiMux.HandleFunc("GET /api/speech", s.handleSpeechInfo)
+	apiMux.HandleFunc("GET /api/runs/{id}/chat/speech", localOnlyRun(s.handleRunChatSpeech))
 	// Tmux mode leaves the command-executing routes (crew reply, dispatch,
 	// launch, repo registry) unregistered, so they 404.
 	if s.mode != mode.Tmux {

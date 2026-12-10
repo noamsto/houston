@@ -6,6 +6,7 @@ import { fetchDispatchOptions } from '../api/dispatch'
 import { COLLAPSE_OVER, MEMBER_CAP } from './fleetEntries'
 import { needsYou } from './staleness'
 import type { Run } from '../api/runs'
+import { fetchMode, setSuperAgentNameForTest } from '../api/mode'
 
 vi.mock('../api/dispatch', () => ({ fetchDispatchOptions: vi.fn() }))
 
@@ -38,6 +39,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   localStorage.clear()
+  vi.unstubAllGlobals()
+  setSuperAgentNameForTest(null)
 })
 
 function cardOrder(container: HTMLElement): string[] {
@@ -434,5 +437,19 @@ describe('FleetView super agent', () => {
     localStorage.setItem('houston-fleet-group-by-project', 'true')
     const { container } = render(<FleetView runs={superRuns} connected now={now} mode="dispatcher" />)
     expectSuperFirst(container)
+  })
+
+  it('shows the name the server serves once /api/mode resolves', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve({ mode: 'dispatcher', super_name: 'Nova' }),
+    } as Response)))
+    const { container } = render(<FleetView runs={superRuns} connected now={now} mode="dispatcher" />)
+    expect(container.querySelector('.run-super')?.textContent).toBe('Super')
+
+    await act(async () => {
+      await fetchMode()
+    })
+
+    expect(container.querySelector('.run-super')?.textContent).toBe('Nova')
   })
 })

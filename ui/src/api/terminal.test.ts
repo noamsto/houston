@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchPendingInput, sendImages, sendKey, sendText, terminalKey, terminalSocketPath, type TerminalAddress } from './terminal'
+import { fetchPendingInput, readPendingInput, sendImages, sendKey, sendText, terminalKey, terminalSocketPath, type TerminalAddress } from './terminal'
 
 const runAddr: TerminalAddress = { kind: 'run', id: 'run-1' }
 
@@ -142,6 +142,38 @@ describe('pending input and clear_first', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
     expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('')
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('x') }))
+    expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('')
+  })
+
+  describe('readPendingInput', () => {
+    const addr: TerminalAddress = { kind: 'run', id: 'r1' }
+
+    it('reads the text of a 200', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ text: 'abc' }) })))
+      expect(await readPendingInput(addr)).toEqual({ ok: true, text: 'abc' })
+    })
+
+    it('reads an empty prompt when the field is missing', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({}) })))
+      expect(await readPendingInput(addr)).toEqual({ ok: true, text: '' })
+    })
+
+    it.each([
+      ['a non-2xx', () => Promise.resolve({ ok: false, status: 404 })],
+      ['a thrown fetch', () => Promise.reject(new Error('x'))],
+      ['a body that is not JSON', () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('bad')) })],
+      ['a body that is not an object', () => Promise.resolve({ ok: true, json: async () => null })],
+      ['a text that is not a string', () => Promise.resolve({ ok: true, json: async () => ({ text: 7 }) })],
+    ])('reports a failed read on %s', async (_name, impl) => {
+      vi.stubGlobal('fetch', vi.fn(impl))
+      expect(await readPendingInput(addr)).toEqual({ ok: false })
+    })
+  })
+
+  it('fetchPendingInput maps every failed read and a missing field to ""', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({}) })))
+    expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('')
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => null })))
     expect(await fetchPendingInput({ kind: 'run', id: 'r1' })).toBe('')
   })
 

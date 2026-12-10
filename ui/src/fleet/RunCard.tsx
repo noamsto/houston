@@ -2,6 +2,7 @@ import type { Run } from '../api/runs'
 import { isDone, isFresh, isHistory, isStuck, needsYou } from './staleness'
 import { agoLabel, isWebUrl, nameLabel, subtitle } from './format'
 import { projectOf } from './fleetList'
+import { useSuperName } from '../hooks/useSuperName'
 
 // The card is a <button>, so a link inside it must not bubble to onOpen.
 export function PRChip({ pr }: { pr: NonNullable<Run['pr']> }) {
@@ -36,6 +37,7 @@ export function RunCard({ run, now, onOpen, selected, crewLine }: RunCardProps) 
   const connStale = run.stale === true
 
   const isSuper = run.role === 'dispatcher' && run.crew?.super === true
+  const superName = useSuperName()
   const stuck = isStuck(run, now)
   const done = isDone(run, now)
 
@@ -55,7 +57,7 @@ export function RunCard({ run, now, onOpen, selected, crewLine }: RunCardProps) 
       <div className="run-head">
         <span className="run-dot" style={{ background: `var(--state-${run.state}, var(--text-faint))` }} />
         {isSuper ? (
-          <span className="run-project run-super">Super</span>
+          <span className="run-project run-super">{superName}</span>
         ) : (
           <span className="run-project">{projectOf(run)}</span>
         )}

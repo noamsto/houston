@@ -1,0 +1,46 @@
+direction: down
+title: "Planned: listen to replies and talk back, through Gemini" {near: top-center; shape: text; style.font-size: 20}
+
+classes: {
+  new: {style: {stroke: "#2a9d4a"; stroke-width: 2}}
+}
+
+owner: "owner on a phone" {shape: person}
+
+ui: "Chat tab (ui/src/fleet/ChatTab.tsx)" {
+  direction: down
+  play: "Play button per reply\nNarrationPlayer (narration.ts)" {class: new}
+  bar: "VoiceBar: Listen toggle,\nTalk to Garage, 3 s grace" {class: new}
+  send: "handleSend()\nPOST /api/runs/:id/input"
+}
+
+server: "houston server" {
+  direction: down
+  speechroute: "GET /api/runs/:id/chat/speech\nepoch + seq + part (server/speech.go)" {class: new}
+  fold: "foldAssistantMessage()\nsame fold as buildItems" {class: new}
+  transcribe: "POST /api/transcribe\nbackend seam: OpenAI or Gemini" {class: new}
+  mode: "GET /api/mode\n+ super_name (-super-name)" {class: new}
+}
+
+speech: "speech/ (stdlib only)" {
+  direction: down
+  class: new
+  speakable: "Speakable()\nmarkdown to spoken parts"
+  cache: "Cache: disk, 64 MiB,\none call per content hash" {shape: cylinder}
+  gemini: "Gemini client\nSpeak() / Transcribe()"
+}
+
+google: "Gemini Interactions API\nx-goog-api-key, store:false" {shape: cloud}
+
+owner -> ui.play: tap
+owner -> ui.bar: tap to talk
+ui.play -> server.speechroute: message reference
+ui.bar -> server.transcribe: clip
+ui.bar -> ui.send: transcript after grace
+server.speechroute -> server.fold: hub.ChatPage()
+server.fold -> speech.speakable: reply text
+speech.speakable -> speech.cache
+speech.cache -> speech.gemini: on a miss
+server.transcribe -> speech.gemini: clip + vocabulary
+speech.gemini -> google
+server.speechroute -> ui.play: audio/wav + ETag
