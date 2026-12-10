@@ -30,7 +30,7 @@ func TestVocabularyHasEverySource(t *testing.T) {
 		Branch:  "feat/420-dictation",
 		Crew:    &runs.CrewRef{Codename: transcribeCode, Title: "Dictation through a gemini endpoint"},
 		Issue:   &runs.IssueRef{ID: "#9", Title: "Issue title seven"},
-	}})
+	}}, "")
 	for _, want := range []string{
 		"Vocabulary: ", transcribeCode, "houston-proj", "Claude Code", "tmux",
 		"feat/420-dictation", "Dictation through a gemini endpoint", "Issue title seven",
@@ -49,7 +49,7 @@ func TestVocabularyPriorityOrder(t *testing.T) {
 		Project: "projname",
 		Branch:  "branchname",
 		Crew:    &runs.CrewRef{Codename: "codename", Title: "titlename"},
-	}})
+	}}, "")
 	at := func(s string) int { return strings.Index(got, s) }
 	order := []string{"codename", "projname", "Claude Code", "branchname", "titlename"}
 	for i := 1; i < len(order); i++ {
@@ -63,11 +63,28 @@ func TestVocabularyDedupesCaseInsensitively(t *testing.T) {
 	got := buildVocabulary([]runs.Run{
 		{Project: "Houston", Crew: &runs.CrewRef{Codename: "Falcon"}},
 		{Project: "HOUSTON", Crew: &runs.CrewRef{Codename: "falcon"}},
-	})
+	}, "")
 	for _, term := range []string{"falcon", "houston"} {
 		if n := strings.Count(strings.ToLower(got), term); n != 1 {
 			t.Errorf("%q appears %d times in %q, want 1", term, n, got)
 		}
+	}
+}
+
+func TestVocabularyLeadsWithName(t *testing.T) {
+	got := buildVocabulary(nil, "Nova")
+	if !strings.HasPrefix(got, "Vocabulary: Nova, ") {
+		t.Errorf("vocabulary %q does not start with the name", got)
+	}
+}
+
+func TestVocabularyNameIsNotRepeated(t *testing.T) {
+	got := buildVocabulary([]runs.Run{{Project: "NOVA", Crew: &runs.CrewRef{Codename: "nova"}}}, "Nova")
+	if n := strings.Count(strings.ToLower(got), "nova"); n != 1 {
+		t.Errorf("nova appears %d times in %q, want 1", n, got)
+	}
+	if !strings.HasPrefix(got, "Vocabulary: Nova, ") {
+		t.Errorf("vocabulary %q does not start with the name", got)
 	}
 }
 
@@ -79,7 +96,7 @@ func TestVocabularyCapKeepsHigherPriorityTerms(t *testing.T) {
 			Branch: "branch-" + string(rune('a'+i%26)) + string(rune('a'+i/26)),
 		})
 	}
-	got := buildVocabulary(rs)
+	got := buildVocabulary(rs, "")
 	if len(got) > 800 {
 		t.Fatalf("vocabulary is %d bytes, cap is 800", len(got))
 	}
@@ -96,7 +113,7 @@ func TestVocabularySkipsPeerRunsAndLongBranches(t *testing.T) {
 	got := buildVocabulary([]runs.Run{
 		{Host: "peer-a", Project: "peerproj", Crew: &runs.CrewRef{Codename: "peercode", Title: "peer title"}},
 		{Branch: long, Crew: &runs.CrewRef{Title: "ok title"}},
-	})
+	}, "")
 	for _, bad := range []string{"peerproj", "peercode", "peer title", long} {
 		if strings.Contains(got, bad) {
 			t.Errorf("vocabulary %q must not contain %q", got, bad)
@@ -369,7 +386,7 @@ func TestTranscribeSlowUpstreamIs504(t *testing.T) {
 	}))
 	defer up.Close()
 	s := newTranscribeServer(t, up.URL, "")
-	s.transcribe.timeout = 50 * time.Millisecond
+	s.transcribe.(*transcriber).timeout = 50 * time.Millisecond
 	rec := serve(s, transcribeRequest("POST", "audio/webm", "abc"))
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
@@ -562,4 +579,53 @@ func TestLoadTranscribeKey(t *testing.T) {
 			t.Errorf("error leaks the key: %v", err)
 		}
 	})
+}
+
+func TestCheckSuperName(t *testing.T) {
+	for in, want := range map[string]string{"Garage": "Garage", "  Nova  ": "Nova", strings.Repeat("é", 32): strings.Repeat("é", 32)} {
+		got, err := CheckSuperName(in)
+		if err != nil || got != want {
+			t.Errorf("CheckSuperName(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for name, in := range map[string]string{
+		"empty":        "",
+		"blank":        "  \t ",
+		"too long":     strings.Repeat("é", 33),
+		"newline":      "No\nva",
+		"nul":          "No\x00va",
+		"inner escape": "No\x1bva",
+	} {
+		if got, err := CheckSuperName(in); err == nil {
+			t.Errorf("%s: accepted %q", name, got)
+		}
+	}
+}
+
+func TestLoadGeminiKey(t *testing.T) {
+	file := func(content string) string {
+		p := filepath.Join(t.TempDir(), "key")
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	if got, err := LoadGeminiKey(file("  from-file\n"), "from-other"); err != nil || got != "from-file" {
+		t.Errorf("file: got %q, %v", got, err)
+	}
+	if got, err := LoadGeminiKey("", " from-other \n"); err != nil || got != "from-other" {
+		t.Errorf("fallback: got %q, %v", got, err)
+	}
+	for name, tc := range map[string]struct{ path, fallback, want string }{
+		"unreadable": {filepath.Join(t.TempDir(), "missing"), "from-other", "gemini key file unreadable"},
+		"empty":      {file(" \n"), "", "gemini key file empty"},
+		"oversize":   {file(strings.Repeat("k", 5<<10)), "", "gemini key file larger than 4 KiB"},
+		"whitespace": {file("abc def"), "", "gemini key contains whitespace or control characters"},
+	} {
+		_, err := LoadGeminiKey(tc.path, tc.fallback)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%s: error %v, want %q", name, err, tc.want)
+		}
+	}
 }

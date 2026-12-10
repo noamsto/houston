@@ -41,6 +41,12 @@ func modeRequest(t *testing.T, h http.Handler, method, path, body string) *httpt
 
 func decodeMode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
+	m, _ := decodeModeBody(t, rec)
+	return m
+}
+
+func decodeModeBody(t *testing.T, rec *httptest.ResponseRecorder) (modeName, superName string) {
+	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/mode status %d, want 200 — body %s", rec.Code, rec.Body.String())
 	}
@@ -48,12 +54,13 @@ func decodeMode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		t.Fatalf("Content-Type %q, want application/json", ct)
 	}
 	var got struct {
-		Mode string `json:"mode"`
+		Mode      string `json:"mode"`
+		SuperName string `json:"super_name"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v — body %s", err, rec.Body.String())
 	}
-	return got.Mode
+	return got.Mode, got.SuperName
 }
 
 func TestTmuxModeUnregistersDispatcherRoutes(t *testing.T) {
@@ -170,6 +177,25 @@ func TestRunSourcesByMode(t *testing.T) {
 				t.Fatalf("sources %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestModeEndpointCarriesSuperName(t *testing.T) {
+	for _, m := range []mode.Mode{mode.Dispatcher, mode.Tmux} {
+		for _, name := range []string{"Nova", ""} {
+			t.Run(string(m)+"/"+name, func(t *testing.T) {
+				s := &Server{mode: m, superName: name}
+				rec := httptest.NewRecorder()
+				s.handleMode(rec, httptest.NewRequest("GET", "/api/mode", nil))
+				gotMode, gotName := decodeModeBody(t, rec)
+				if gotMode != string(m) || gotName != name {
+					t.Fatalf("got mode %q super_name %q, want %q %q", gotMode, gotName, m, name)
+				}
+				if name == "" && !strings.Contains(rec.Body.String(), `"super_name":""`) {
+					t.Fatalf("body %s lacks an empty super_name", rec.Body.String())
+				}
+			})
+		}
 	}
 }
 

@@ -28,7 +28,8 @@ var glossary = []string{
 // peer's names are another machine's data. Terms keep priority order (crew
 // codenames, projects, glossary, branches, titles) and the first one that
 // does not fit ends the list, so a cap never drops a term ahead of a kept one.
-func buildVocabulary(rs []runs.Run) string {
+// The super agent's name leads: it is the word most often dictated.
+func buildVocabulary(rs []runs.Run, name string) string {
 	var codenames, projects, branches, titles []string
 	for _, r := range rs {
 		if r.Host != "" {
@@ -52,7 +53,7 @@ func buildVocabulary(rs []runs.Run) string {
 	size := len(vocabPrefix) + len(".")
 	seen := map[string]bool{}
 	first := true
-	for _, group := range [][]string{codenames, projects, glossary, branches, titles} {
+	for _, group := range [][]string{{name}, codenames, projects, glossary, branches, titles} {
 		for _, term := range group {
 			term = strings.Join(strings.Fields(term), " ")
 			key := strings.ToLower(term)

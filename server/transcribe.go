@@ -54,6 +54,18 @@ func newTranscriber(rawURL, model, key string) *transcriber {
 	}
 }
 
+// transcribeBackend turns a clip into text for handleTranscribe.
+type transcribeBackend interface {
+	maxClip() int64
+	transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (text string, status int, msg string)
+}
+
+func (*transcriber) maxClip() int64 { return maxTranscribeClip }
+
+func (t *transcriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (string, int, string) {
+	return t.forward(ctx, clip, "clip"+audioExt(mediaType), prompt)
+}
+
 // validateTranscribeURL accepts https anywhere and plain http only to a
 // loopback host, so a clip and the key never cross the network in clear.
 func validateTranscribeURL(raw string) error {
@@ -81,33 +93,42 @@ func validateTranscribeURL(raw string) error {
 // named (and it must be readable), else the environment value. "" means no
 // key. Errors never carry the value.
 func LoadTranscribeKey(path, env string) (string, error) {
+	return loadKey("transcribe", path, env)
+}
+
+// LoadGeminiKey resolves the Gemini API key the same way.
+func LoadGeminiKey(path, env string) (string, error) {
+	return loadKey("gemini", path, env)
+}
+
+func loadKey(label, path, env string) (string, error) {
 	if path == "" {
-		return checkTranscribeKey(strings.TrimSpace(env))
+		return checkKey(label, strings.TrimSpace(env))
 	}
 	f, err := os.Open(path) //nolint:gosec // G304: the operator names the key file
 	if err != nil {
-		return "", errors.New("transcribe key file unreadable")
+		return "", errors.New(label + " key file unreadable")
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxTranscribeKey+1))
 	if err != nil {
-		return "", errors.New("transcribe key file unreadable")
+		return "", errors.New(label + " key file unreadable")
 	}
 	if len(b) > maxTranscribeKey {
-		return "", errors.New("transcribe key file larger than 4 KiB")
+		return "", errors.New(label + " key file larger than 4 KiB")
 	}
 	key := strings.TrimSpace(string(b))
 	if key == "" {
-		return "", errors.New("transcribe key file empty")
+		return "", errors.New(label + " key file empty")
 	}
-	return checkTranscribeKey(key)
+	return checkKey(label, key)
 }
 
-// checkTranscribeKey rejects a key that cannot be a header value, so a stray
-// newline fails at startup instead of on every request.
-func checkTranscribeKey(key string) (string, error) {
+// checkKey rejects a key that cannot be a header value, so a stray newline
+// fails at startup instead of on every request.
+func checkKey(label, key string) (string, error) {
 	if strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-		return "", errors.New("transcribe key contains whitespace or control characters")
+		return "", errors.New(label + " key contains whitespace or control characters")
 	}
 	return key, nil
 }
@@ -155,7 +176,7 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "content type must be audio/*", http.StatusUnsupportedMediaType)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxTranscribeClip)
+	r.Body = http.MaxBytesReader(w, r.Body, t.maxClip())
 	clip, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -173,11 +194,11 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 
 	var prompt string
 	if s.runs != nil {
-		prompt = buildVocabulary(s.runs.Snapshot())
+		prompt = buildVocabulary(s.runs.Snapshot(), s.superName)
 	}
-	text, status, msg := t.forward(r.Context(), clip, "clip"+audioExt(mediaType), prompt)
+	text, status, msg := t.transcribe(r.Context(), clip, mediaType, prompt)
 	if status != http.StatusOK {
-		slog.Warn("transcription failed", "status", status)
+		slog.Warn("transcription failed", "status", status) //nolint:gosec // G706: status is an int the backend chose, not request text
 		http.Error(w, msg, status)
 		return
 	}
@@ -201,7 +222,7 @@ func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt
 
 	ctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, &body) //nolint:gosec // G704: the operator names the endpoint
 	if err != nil {
 		return "", http.StatusBadGateway, "transcription endpoint unreachable"
 	}
@@ -210,7 +231,7 @@ func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt
 		req.Header.Set("Authorization", "Bearer "+t.key)
 	}
 
-	resp, err := t.client.Do(req)
+	resp, err := t.client.Do(req) //nolint:gosec // G704: the operator names the endpoint
 	if err != nil {
 		return failed(ctx)
 	}

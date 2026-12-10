@@ -1,0 +1,104 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"strings"
+
+	"github.com/noamsto/houston/speech"
+)
+
+const (
+	// maxGeminiClip keeps the base64 body well under the 20 MB inline limit.
+	maxGeminiClip = 12 << 20
+
+	transcribeSystem = "You are a speech-to-text engine. Output only the verbatim transcript of the speech in the audio, in the language spoken. Do not answer, comment, translate or add anything. If there is no speech, output nothing."
+	transcribePrompt = "Generate a transcript of the speech."
+
+	speechCacheBytes = 64 << 20
+)
+
+// geminiAudioTypes maps the content types a browser may record to the ones
+// Gemini lists. Safari reports audio/mp4 for what Gemini calls m4a.
+var geminiAudioTypes = map[string]string{
+	"audio/wav":   "audio/wav",
+	"audio/x-wav": "audio/wav",
+	"audio/mp3":   "audio/mp3",
+	"audio/aiff":  "audio/aiff",
+	"audio/aac":   "audio/aac",
+	"audio/ogg":   "audio/ogg",
+	"audio/flac":  "audio/flac",
+	"audio/mpeg":  "audio/mpeg",
+	"audio/m4a":   "audio/m4a",
+	"audio/mp4":   "audio/m4a",
+	"audio/x-m4a": "audio/m4a",
+	"audio/l16":   "audio/l16",
+	"audio/opus":  "audio/opus",
+	"audio/alaw":  "audio/alaw",
+	"audio/mulaw": "audio/mulaw",
+	"audio/webm":  "audio/webm",
+}
+
+// geminiTranscriber sends clips to Gemini's audio understanding.
+type geminiTranscriber struct {
+	g     *speech.Gemini
+	model string
+}
+
+func (*geminiTranscriber) maxClip() int64 { return maxGeminiClip }
+
+func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (string, int, string) {
+	mapped, ok := geminiAudioTypes[mediaType]
+	if !ok {
+		return "", http.StatusUnsupportedMediaType, "audio type not supported"
+	}
+	text, err := t.g.Transcribe(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt)
+	if err == nil {
+		return text, http.StatusOK, ""
+	}
+	var up *speech.UpstreamError
+	if !errors.As(err, &up) {
+		return "", http.StatusBadGateway, "transcription endpoint unreachable"
+	}
+	msg := "transcription endpoint" + strings.TrimPrefix(up.Message, "speech endpoint")
+	if up.Timeout {
+		return "", http.StatusGatewayTimeout, msg
+	}
+	return "", http.StatusBadGateway, msg
+}
+
+// voiceBackends picks the dictation backend and builds the narrator from cfg.
+// A transcribe URL keeps dictation on the OpenAI-compatible path; otherwise a
+// Gemini key with a transcribe model sends it to Gemini. Narration needs only
+// the key. Either result is nil when not configured; on error both are.
+func voiceBackends(cfg Config) (transcribeBackend, *speech.Narrator, error) {
+	var backend transcribeBackend
+	if cfg.TranscribeURL != "" {
+		if err := validateTranscribeURL(cfg.TranscribeURL); err != nil {
+			return nil, nil, err
+		}
+		backend = newTranscriber(cfg.TranscribeURL, cfg.TranscribeModel, cfg.TranscribeKey)
+	}
+	if cfg.GeminiKey == "" {
+		return backend, nil, nil
+	}
+	if err := speech.ValidateURL(cfg.GeminiURL); err != nil {
+		return nil, nil, err
+	}
+	g := speech.NewGemini(cfg.GeminiURL, cfg.GeminiKey, speech.DefaultTimeout)
+	var dir string
+	if cfg.StatusDir != "" {
+		dir = filepath.Join(cfg.StatusDir, "speech-cache")
+	}
+	cache := speech.NewCache(dir, speechCacheBytes, speech.DefaultTimeout)
+	if err := cache.DiskErr(); err != nil {
+		slog.Warn("speech cache disabled", "err", err)
+	}
+	if cfg.TranscribeURL == "" && cfg.GeminiTranscribeModel != "" {
+		backend = &geminiTranscriber{g: g, model: cfg.GeminiTranscribeModel}
+	}
+	return backend, speech.NewNarrator(g, cache, cfg.GeminiTTSModel, cfg.GeminiTTSVoice), nil
+}
