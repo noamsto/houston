@@ -327,6 +327,7 @@ describe('useVoiceInput without a transcription endpoint', () => {
     instances: [] as {
       onresult: ((e: unknown) => void) | null
       onend: (() => void) | null
+      onerror: ((e: { error?: string }) => void) | null
       stop: ReturnType<typeof vi.fn>
     }[],
   }
@@ -342,6 +343,7 @@ describe('useVoiceInput without a transcription endpoint', () => {
       vi.stubGlobal(ctorName, class {
         onresult: ((e: unknown) => void) | null = null
         onend: (() => void) | null = null
+        onerror: ((e: { error?: string }) => void) | null = null
         start = vi.fn()
         stop = vi.fn()
         constructor() {
@@ -391,6 +393,37 @@ describe('useVoiceInput without a transcription endpoint', () => {
     })
     expect(result.current.supported).toBe(false)
     expect(result.current.unavailable).toBe('needs https for the microphone')
+  })
+
+  it.each([
+    ['not-allowed', 'microphone permission denied'],
+    ['service-not-allowed', 'microphone permission denied'],
+    ['network', 'speech recognition failed'],
+  ])('reports a %s Web Speech error and stops listening', async (code, message) => {
+    const { useVoiceInput: hook } = await load(true)
+    const onError = vi.fn()
+    const { result } = renderHook(() => hook(vi.fn(), onError))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+    act(() => result.current.toggle())
+    expect(result.current.listening).toBe(true)
+    act(() => speech.instances[0].onerror?.({ error: code }))
+    expect(onError).toHaveBeenCalledWith(message)
+    expect(result.current).toMatchObject({ listening: false, transcribing: false })
+  })
+
+  it.each(['no-speech', 'aborted'])('stays quiet on a %s Web Speech error', async (code) => {
+    const { useVoiceInput: hook } = await load(true)
+    const onError = vi.fn()
+    const { result } = renderHook(() => hook(vi.fn(), onError))
+    await act(async () => {
+      await fetchTranscribeEnabled()
+    })
+    act(() => result.current.toggle())
+    act(() => speech.instances[0].onerror?.({ error: code }))
+    expect(onError).not.toHaveBeenCalled()
+    expect(result.current.listening).toBe(false)
   })
 
   it('keeps using Web Speech and never records', async () => {

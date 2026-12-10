@@ -185,7 +185,8 @@ export function useVoiceInput(onTranscript: (text: string) => void, onError: (me
   useEffect(() => cancel, [cancel])
 
   const toggle = useCallback(() => {
-    if (recorded) {
+    // A Web Speech session started before the server check answered is stopped as one.
+    if (recorded && !recognitionRef.current) {
       const rec = recordingRef.current
       if (rec) {
         recordingRef.current = null
