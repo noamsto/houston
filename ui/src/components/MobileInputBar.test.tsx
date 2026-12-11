@@ -1,14 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MobileInputBar } from './MobileInputBar'
 import type { TerminalAddress } from '../api/terminal'
 import { composerMaxHeight } from './composerMaxHeight'
+import { resetDictationForTest } from './dictation'
 
 // Keeps the composer's capability probe out of the fetch mock these tests assert on.
-const transcribe = vi.hoisted(() => ({ enabled: false }))
+const transcribe = vi.hoisted(() => ({
+  enabled: false,
+  // Unset, the clip never settles, which keeps the transcribing state put; a test that wants a
+  // transcript answers the clip here before stopping the recorder.
+  answer: null as null | string,
+}))
 vi.mock('../api/transcribe', () => ({
   fetchTranscribeEnabled: () => Promise.resolve(transcribe.enabled),
-  transcribeClip: () => new Promise(() => {}),
+  transcribeClip: () =>
+    transcribe.answer === null ? new Promise(() => {}) : Promise.resolve({ ok: true as const, text: transcribe.answer }),
 }))
 
 const runAddress: TerminalAddress = { kind: 'run', id: 'run-1' }
@@ -21,11 +28,14 @@ function lastJSONRequest(): { url: string; body: unknown } {
 
 beforeEach(() => {
   transcribe.enabled = false
+  transcribe.answer = null
   localStorage.clear()
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true } as Response)))
 })
 
 afterEach(() => {
+  // The store keeps a capture alive across unmounts by design, so a leftover one would leak into the next test.
+  resetDictationForTest()
   cleanup()
   vi.unstubAllGlobals()
 })
@@ -591,8 +601,8 @@ describe('composer auto-grow', () => {
 })
 
 describe('MobileInputBar recorded dictation', () => {
-  it('disables the voice button while the clip is being transcribed', async () => {
-    transcribe.enabled = true
+  // A recorder that hands over one chunk on stop, so the store's clip path runs end to end.
+  const stubRecorder = () => {
     const track = { stop: vi.fn() }
     vi.stubGlobal('navigator', {
       ...navigator,
@@ -609,6 +619,11 @@ describe('MobileInputBar recorded dictation', () => {
         this.onstop?.()
       }
     })
+  }
+
+  it('disables the voice button while the clip is being transcribed', async () => {
+    transcribe.enabled = true
+    stubRecorder()
     render(<MobileInputBar address={runAddress} />)
 
     await click(await screen.findByTitle('Voice input'))
@@ -622,6 +637,32 @@ describe('MobileInputBar recorded dictation', () => {
     expect(panel.closest('.composer-transcribing')).toBeTruthy()
     // Text typed now would be overwritten when the transcript lands.
     expect((screen.getByPlaceholderText('Send a message...') as HTMLTextAreaElement).readOnly).toBe(true)
+  })
+
+  it('names the recording run in the other bar, and its Stop lands the text in that run’s field', async () => {
+    transcribe.enabled = true
+    transcribe.answer = 'hello world'
+    stubRecorder()
+    const first = render(<MobileInputBar address={runAddress} runLabel="repo/branch" />)
+    const second = render(<MobileInputBar address={{ kind: 'run', id: 'run-2' }} />)
+
+    await click(await within(first.container).findByTitle('Voice input'))
+
+    // Both bars render a mic; only the one that never recorded says where the capture lives.
+    const note = within(second.container).getByRole('status')
+    expect(note.textContent).toContain('Recording for repo/branch…')
+    expect(within(first.container).queryByText(/Recording for/)).toBeNull()
+    expect(within(first.container).getByTitle('Stop recording')).toBeTruthy()
+
+    await click(within(second.container).getByTitle('Stop the recording for repo/branch'))
+    await act(async () => {})
+
+    // run-1's composer is still mounted, so the transcript replaces its draft. It is never sent.
+    const firstField = within(first.container).getByPlaceholderText(FIELD) as HTMLTextAreaElement
+    expect(firstField.value).toBe('hello world')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(within(second.container).queryByRole('status')).toBeNull()
+    expect(JSON.parse(localStorage.getItem('houston-draft:run:run-1') ?? '{}').t).toBe('hello world')
   })
 })
 

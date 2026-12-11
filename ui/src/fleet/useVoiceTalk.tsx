@@ -7,6 +7,7 @@ import { appendDraft } from '../components/useComposerDraft'
 import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
 import { useVoiceGender } from '../hooks/useVoiceGender'
+import { nameLabel } from './format'
 import { cueReady, cueSent, primeVoiceCues } from './voiceCues'
 import { graceSeconds, markVoice } from './voiceTalk'
 
@@ -74,6 +75,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
+  // Whether this hook has ever been active, so a fresh mount with `active` already
+  // false cancels nothing: the store's live capture belongs to the composer's key.
+  const wasActive = useRef(false)
 
   // A cue is a nicety: a broken or blocked tone must never fail the send it announces.
   const cue = (play: () => void) => {
@@ -156,7 +160,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setError(message)
   }
 
-  const voice = useVoiceInput(onTranscript, onVoiceError)
+  const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run))
   const { cancel: cancelVoice, toggle: toggleVoice } = voice
 
   // A hold must never outlive the bar, or queued narration would wait forever.
@@ -166,15 +170,18 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // panel is derived hidden meanwhile. Listen has no say: Talk works without it.
   const active = enabled && !questionMode
   useEffect(() => {
-    if (!active) return
-    return () => {
-      cancelVoice()
-      current.current = null
-      clearTimeout(timer.current)
-      setPhase('none')
-      setError(null)
-      latest.current.onHold(false)
+    if (active) {
+      wasActive.current = true
+      return
     }
+    // Only a true→false transition drops what this hook held; a fresh mount where the
+    // composer is off (a draft_key change remounts it) must leave the store's capture alive.
+    if (!wasActive.current) return
+    wasActive.current = false
+    cancelVoice()
+    // Question mode keeps today's cancel, without moving the text into the draft.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    discard()
   }, [active, cancelVoice])
 
   // A recording that ends with no transcript and no error would otherwise leave the hold taken.
@@ -272,6 +279,38 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (current.current) appendDraft(draftKey, current.current.text)
     discard()
   }
+
+  // The composer went away or the page was backgrounded with a transcript that had not
+  // left yet: its text belongs in this run's draft, and nothing is sent. `current` is a
+  // ref, so this reads the live transcript; the `sending` guard keeps a sent text out.
+  const saveToDraft = () => {
+    if (current.current && !current.current.sending) appendDraft(draftKey, current.current.text)
+    current.current = null
+    clearTimeout(timer.current)
+    setPhase('none')
+    setError(null)
+    latest.current.onHold(false)
+  }
+
+  // `saveToDraft` closes over this render's draftKey; the effects below reach it through a
+  // ref so their deps stay on the draft key alone and they never re-run on every render.
+  const saveDraft = useRef(saveToDraft)
+  useEffect(() => {
+    saveDraft.current = saveToDraft
+  })
+
+  // Unmount only, never per render or per state change: a remounting composer (a
+  // draft_key change) or a run switch must not throw the transcript away.
+  useEffect(() => () => saveDraft.current(), [draftKey])
+
+  // A hidden page never arms or keeps a countdown; the owner returns to the text in the composer.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') saveDraft.current()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [draftKey])
 
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase
   const panel = stage === 'grace' || stage === 'held' || stage === 'sending' || stage === 'failed'

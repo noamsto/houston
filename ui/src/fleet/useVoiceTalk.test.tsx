@@ -22,7 +22,7 @@ vi.mock('../components/composerHooks', async (importActual) => ({
   useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void) => {
     voice.onTranscript = onTranscript
     voice.onError = onError
-    return { supported: voice.supported, unavailable: voice.unavailable, listening: voice.listening, transcribing: voice.transcribing, toggle: voice.toggle, cancel: voice.cancel }
+    return { supported: voice.supported, unavailable: voice.unavailable, listening: voice.listening, transcribing: voice.transcribing, toggle: voice.toggle, cancel: voice.cancel, elsewhere: null }
   },
 }))
 vi.mock('../api/terminal', () => ({ readPendingInput: vi.fn() }))
@@ -47,10 +47,15 @@ beforeEach(() => {
   vi.mocked(appendDraft).mockClear()
 })
 
+// happy-dom keeps the getter on Document.prototype, so the hide-page override is an own property.
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
   setSuperAgentNameForTest(null)
+  if (visibilityDescriptor) Object.defineProperty(document, 'visibilityState', visibilityDescriptor)
+  else delete (document as unknown as Record<string, unknown>).visibilityState
 })
 
 function narration(p: Partial<ReturnType<typeof useNarration>> = {}): ReturnType<typeof useNarration> {
@@ -455,7 +460,7 @@ describe('useVoiceTalk', () => {
       expect(appendDraft).not.toHaveBeenCalled()
     })
 
-    it('never sends after unmounting during the countdown', async () => {
+    it('never sends after unmounting during the countdown, and keeps the transcript in the draft', async () => {
       const onSend = vi.fn(() => Promise.resolve(null))
       const onHold = vi.fn()
       const r = renderBar({ narration: on(), onSend, onHold })
@@ -465,6 +470,23 @@ describe('useVoiceTalk', () => {
       expect(onHold).toHaveBeenLastCalledWith(false)
       await tick(10_000)
       expect(onSend).not.toHaveBeenCalled()
+      expect(appendDraft).toHaveBeenCalledTimes(1)
+      expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'merge the thing')
+    })
+
+    it('never sends when the page goes hidden during the countdown, and keeps the transcript in the draft', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      fireEvent.click(talk())
+      await say()
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(appendDraft).toHaveBeenCalledTimes(1)
+      expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'merge the thing')
+      expect(screen.queryByText('merge the thing')).toBeNull()
     })
 
     it('keeps a pending-input read that finishes after Listen is turned off', async () => {

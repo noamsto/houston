@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendImages, sendKey, sendText, terminalKey, type TerminalAddress } from '../api/terminal'
-import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
+import { AttachButton, DropOverlay, RecordingElsewhere, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
 import { autoGrow, useVoiceInput } from './composerHooks'
 import type { ToolCall } from '../fleet/chatModel'
 import { QuickCommands } from './QuickCommands'
@@ -19,6 +19,7 @@ interface Props {
   runState?: string
   suggestion?: string | null
   draftKey?: string
+  runLabel?: string
   question?: { runId: string; call: ToolCall }
 }
 
@@ -68,8 +69,15 @@ const errorStyle: React.CSSProperties = {
   padding: '6px 10px 0',
 }
 
-export function MobileInputBar({ address, choices, inputText, agent, runAgent, runState, suggestion, draftKey, question }: Props) {
-  const [text, setText, clearIf] = useComposerDraft(draftKey !== undefined ? `run:${draftKey}` : terminalKey(address))
+const noteStyle: React.CSSProperties = {
+  color: 'var(--text-secondary)',
+  fontSize: 13,
+  padding: '6px 10px 0',
+}
+
+export function MobileInputBar({ address, choices, inputText, agent, runAgent, runState, suggestion, draftKey, runLabel, question }: Props) {
+  const composerKey = draftKey !== undefined ? `run:${draftKey}` : terminalKey(address)
+  const [text, setText, clearIf] = useComposerDraft(composerKey)
   const { staged, stageFiles, stagePending, staging, remove, clear: clearStaged } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
@@ -140,7 +148,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
     setText(transcript)
     setSendError(null)
   }, [setText])
-  const voice = useVoiceInput(onTranscript, setSendError)
+  const voice = useVoiceInput(onTranscript, setSendError, composerKey, runLabel)
 
   const handleFileAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
@@ -282,6 +290,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
               )}
 
               {voice.transcribing && <TranscribingPanel />}
+              {voice.elsewhere && <RecordingElsewhere label={voice.elsewhere.label} onStop={voice.elsewhere.stop} style={noteStyle} />}
 
               <textarea
                 className="composer-field"
