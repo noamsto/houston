@@ -46,6 +46,9 @@ type fakeChat struct {
 	subs  map[chan struct{}]struct{}
 	// onPage, when set, runs at the start of every ChatPage call.
 	onPage func()
+	// path is what ChatPath answers for chatSID; empty is an error, as a
+	// hub session without a transcript is.
+	path string
 }
 
 func newFakeChat(n int) *fakeChat {
@@ -182,6 +185,18 @@ func (f *fakeChat) ChatSubscribe(sid string) (<-chan struct{}, func(), error) {
 			close(ch)
 		}
 	}, nil
+}
+
+func (f *fakeChat) ChatPath(sid string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.check(sid); err != nil {
+		return "", err
+	}
+	if f.path == "" {
+		return "", errors.New("fake chat: no transcript")
+	}
+	return f.path, nil
 }
 
 func (f *fakeChat) ChatTool(sid, callID string) (*chat.Update, error) {
@@ -430,7 +445,17 @@ func (c *sseConn) wantReset(t *testing.T) {
 	c.wantEOF(t)
 }
 
+// frameSeqs decodes an updates frame served by the hub, whose epoch is the
+// fake's fixed one.
 func frameSeqs(t *testing.T, f sseFrame) []uint64 {
+	t.Helper()
+	return frameSeqsUnder(t, f, chatEpoch)
+}
+
+// frameSeqsUnder decodes an updates frame and checks its id names the frame's
+// last seq under epoch. A super crew's thread has an epoch of its own, so its
+// cases pass it in.
+func frameSeqsUnder(t *testing.T, f sseFrame, epoch string) []uint64 {
 	t.Helper()
 	if f.event != "updates" {
 		t.Fatalf("frame %+v, want event: updates", f)
@@ -439,11 +464,14 @@ func frameSeqs(t *testing.T, f sseFrame) []uint64 {
 	if err := json.Unmarshal([]byte(f.data), &ups); err != nil {
 		t.Fatalf("decode frame data: %v; %q", err, f.data)
 	}
+	if len(ups) == 0 {
+		t.Fatalf("frame %+v holds no updates", f)
+	}
 	out := make([]uint64, len(ups))
 	for i, u := range ups {
 		out[i] = u.Seq
 	}
-	if want := fmt.Sprintf("%s.%d", chatEpoch, out[len(out)-1]); f.id != want {
+	if want := fmt.Sprintf("%s.%d", epoch, out[len(out)-1]); f.id != want {
 		t.Fatalf("frame id %q, want %q", f.id, want)
 	}
 	return out
@@ -462,7 +490,7 @@ func wantSeqs(t *testing.T, got []uint64, from, to uint64) {
 
 // newChatStreamServer serves s over a real listener, so SSE frames flush.
 // tune runs before the listener starts, keeping field writes race-free.
-func newChatStreamServer(t *testing.T, f *fakeChat, tune ...func(*Server)) (*Server, *httptest.Server, string) {
+func newChatStreamServer(t *testing.T, f chatSource, tune ...func(*Server)) (*Server, *httptest.Server, string) {
 	t.Helper()
 	s := newChatServer(t, f, chatSID)
 	for _, fn := range tune {
@@ -1076,5 +1104,393 @@ func TestRunChatForAPiRunServesItsTranscript(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &tool); err != nil || tool.Name != "read" {
 		t.Fatalf("tool body = %s (err %v), want name read", rec.Body, err)
+	}
+}
+
+// --- the super crew's chain ---
+//
+// A super run is one run over several engine sessions: every handoff opens a
+// fresh transcript, and the owner's Chat tab is expected to reach all of them as
+// one thread. These cases pin the routes against a chain of two hand-written
+// transcripts — the live session's, served by the fake hub, and one older one on
+// disk — composed from the run's three layers over one pane key.
+
+const (
+	// superChatPane is the correlation key the super run's layers ride, so they
+	// compose into a single run, pane-42.
+	superChatPane = "%42"
+	// superChatCrew is the crew id the handoff prompt names and the chain is
+	// matched on.
+	superChatCrew = "c-1"
+	// superChatCall is a tool call only the older transcript holds.
+	superChatCall = "toolu_old"
+)
+
+// superChatDeltas is a super run in its three layers: its tmux pane, the crew
+// layer's super record (the crew id the chain matches) and the hooks session
+// naming the live transcript.
+func superChatDeltas(pane, session string) []runs.Delta {
+	return []runs.Delta{
+		{Source: "tmux", Key: pane, Run: runs.Run{
+			Agent: "claude", Role: runs.RoleDispatcher,
+			Tmux: &runs.TmuxRef{Session: "s", Window: 0, PaneID: pane},
+		}},
+		{Source: "crew", Key: pane, Run: runs.Run{
+			Role:    runs.RoleDispatcher,
+			Crew:    &runs.CrewRef{Name: superChatCrew, Super: true},
+			CrewBus: "crew-super:" + superChatCrew,
+		}},
+		{Source: "hooks", Key: pane, Run: runs.Run{
+			Agent: "claude", State: runs.StateRunning, Session: session,
+		}},
+	}
+}
+
+// claudeResultLine is a tool_result turn, so the older transcript's call has an
+// output to serve.
+func claudeResultLine(ts, callID, text string) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`, ts, callID, text)
+}
+
+// superChatFixture is a super crew's chain on disk plus the fake hub holding the
+// live session's ring. Both transcripts are hand-written in a fresh
+// t.TempDir(); their ids and counts come from the files' own reader, never from
+// hardcoded offsets.
+type superChatFixture struct {
+	pane     string
+	session  string
+	dir      string
+	livePath string
+	oldPath  string
+	src      *fakeChat
+	oldIDs   []string // the older file's reader ids, in local order
+	liveIDs  []string // the live file's reader ids, in local order
+}
+
+func newSuperChatFixture(t *testing.T, pane string) *superChatFixture {
+	t.Helper()
+	dir := t.TempDir()
+	livePath := filepath.Join(dir, "s-live.jsonl")
+	oldPath := filepath.Join(dir, "s-old.jsonl")
+
+	// The session this one replaced: the handoff prompt, a reply, and a tool call
+	// with its result — a call no other transcript holds.
+	writeTranscript(t, oldPath,
+		claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(superChatCrew)),
+		claudeAssistantLine("2026-12-01T09:00:05Z", "reading the plan"),
+		claudeToolLine("2026-12-01T09:00:06Z", superChatCall, "Read", `{"file_path":"/tmp/plan.md"}`),
+		claudeResultLine("2026-12-01T09:00:07Z", superChatCall, "the plan is in /tmp/plan.md"),
+	)
+	// The live session: its own handoff prompt and a reply.
+	writeTranscript(t, livePath,
+		claudeUserLine("2026-12-02T09:00:00Z", claudeHandoff(superChatCrew)),
+		claudeAssistantLine("2026-12-02T09:00:05Z", "carrying on"),
+	)
+
+	reader := chat.For("claude")
+	if reader == nil {
+		t.Fatal("chat.For(claude) = nil")
+	}
+	oldUps, _, _, err := reader.Read(oldPath, chat.Cursor{})
+	if err != nil {
+		t.Fatalf("read the older transcript: %v", err)
+	}
+	liveUps, _, _, err := reader.Read(livePath, chat.Cursor{})
+	if err != nil {
+		t.Fatalf("read the live transcript: %v", err)
+	}
+	if len(oldUps) != 4 || len(liveUps) != 2 {
+		t.Fatalf("older transcript decodes to %d updates and live to %d, want 4 and 2", len(oldUps), len(liveUps))
+	}
+
+	// The hub's ring, as it would hold the live session's own updates.
+	src := newFakeChat(0)
+	src.path = livePath
+	src.mu.Lock()
+	src.ups = make([]chat.Update, 0, len(liveUps))
+	for i, u := range liveUps {
+		u.Seq = uint64(i + 1) //nolint:gosec // two updates
+		src.ups = append(src.ups, u)
+	}
+	src.total = uint64(len(liveUps)) //nolint:gosec // two updates
+	src.mu.Unlock()
+
+	return &superChatFixture{
+		pane: pane, session: chatSID, dir: dir, livePath: livePath, oldPath: oldPath,
+		src: src, oldIDs: updateIDs(oldUps), liveIDs: updateIDs(liveUps),
+	}
+}
+
+// newSuperChatServer serves the fixture's run from src over a real listener, so
+// SSE frames flush. tune runs before the listener starts, keeping field writes
+// race-free.
+func newSuperChatServer(t *testing.T, fx *superChatFixture, src chatSource, tune ...func(*Server)) (*Server, *httptest.Server, string) {
+	t.Helper()
+	s := newReplyServer(t, nil, superChatDeltas(fx.pane, fx.session)...)
+	s.chat = src
+	for _, fn := range tune {
+		fn(s)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return s, ts, chatRunPath(t, s)
+}
+
+// superChatThread is the thread the routes build for src, so the cases can name
+// its epoch and its counts instead of restating the hash.
+func superChatThread(t *testing.T, src chatSource, fx *superChatFixture) *chatThread {
+	t.Helper()
+	th, err := buildThread(src, fx.session, superChatCrew, "claude")
+	if err != nil {
+		t.Fatalf("buildThread: %v", err)
+	}
+	if th == nil {
+		t.Fatal("buildThread returned no thread for a two-transcript chain")
+	}
+	return th
+}
+
+func getChatPage(t *testing.T, s *Server, path string) hub.ChatPage {
+	t.Helper()
+	rec := doChat(t, s, path)
+	if rec.Code != 200 {
+		t.Fatalf("GET %s: %d %q, want 200", path, rec.Code, rec.Body)
+	}
+	var page hub.ChatPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode %s: %v; %s", path, err, rec.Body)
+	}
+	return page
+}
+
+// seqRange is the contiguous run from..to, for comparing a frame's seqs whole.
+func seqRange(from, to uint64) []uint64 {
+	out := make([]uint64, 0, to-from+1)
+	for seq := from; seq <= to; seq++ {
+		out = append(out, seq)
+	}
+	return out
+}
+
+func TestRunChatSuperCrewServesTheWholeChain(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	s, _, base := newSuperChatServer(t, fx, fx.src)
+	th := superChatThread(t, fx.src, fx)
+	oldN, liveN := uint64(len(fx.oldIDs)), uint64(len(fx.liveIDs))
+	marker := oldN + 1
+
+	// The composed run is still the pane's: chat is a read, and the composer and
+	// /input keep targeting the live pane.
+	snap := s.runs.Snapshot()
+	if len(snap) != 1 {
+		t.Fatalf("registry holds %d listed runs, want 1", len(snap))
+	}
+	run := snap[0]
+	if run.ID != "pane-42" || run.Tmux == nil || run.Tmux.PaneID != superChatPane {
+		t.Fatalf("composed run = id %q tmux %+v, want pane-42 on %s", run.ID, run.Tmux, superChatPane)
+	}
+	if !run.Caps.Terminal {
+		t.Errorf("composed run caps = %+v, want a terminal", run.Caps)
+	}
+	if run.Crew == nil || !run.Crew.Super || run.Crew.Name != superChatCrew {
+		t.Errorf("composed run crew = %+v, want the super crew %s", run.Crew, superChatCrew)
+	}
+
+	page := getChatPage(t, s, base+"?limit=50")
+	if got, want := seqsOf(page.Updates), wantRangeSeqs(1, th.total); got != want {
+		t.Fatalf("page seqs = %s, want %s (older %d, marker, live %d)", got, want, oldN, liveN)
+	}
+	if page.Epoch != th.epoch || page.Epoch == chatEpoch {
+		t.Fatalf("page epoch = %q, want the thread's %q and not the hub's %q", page.Epoch, th.epoch, chatEpoch)
+	}
+	if page.More {
+		t.Error("page more = true, want the newest page")
+	}
+	// The older segment's updates first, ids namespaced by its own key.
+	oldKey, liveKey := wantSegmentKey(fx.oldPath), wantSegmentKey(fx.livePath)
+	for i, id := range fx.oldIDs {
+		if want := oldKey + ":" + id; page.Updates[i].ID != want {
+			t.Errorf("update %d id = %q, want %q", i+1, page.Updates[i].ID, want)
+		}
+	}
+	// A boundary marker between the two segments.
+	m := page.Updates[oldN]
+	if m.Seq != marker || m.ID != "session-start:"+liveKey {
+		t.Errorf("marker = seq %d id %q, want seq %d id %q", m.Seq, m.ID, marker, "session-start:"+liveKey)
+	}
+	if got := m.Meta["origin"]; got != "session-start" {
+		t.Errorf("marker _meta.origin = %v, want session-start", got)
+	}
+	if want := tsMillis(t, "2026-12-02T09:00:00Z"); m.TS != want {
+		t.Errorf("marker ts = %d, want the live session's start %d", m.TS, want)
+	}
+	// Then the live segment.
+	for i, id := range fx.liveIDs {
+		at := int(marker) + i
+		if want := liveKey + ":" + id; page.Updates[at].ID != want {
+			t.Errorf("live update %d id = %q, want %q", i+1, page.Updates[at].ID, want)
+		}
+	}
+
+	// The before page reaches the replaced session alone.
+	older := getChatPage(t, s, base+"?before="+strconv.FormatUint(marker, 10)+"&limit=50")
+	if got, want := seqsOf(older.Updates), wantRangeSeqs(1, oldN); got != want {
+		t.Fatalf("before=%d page seqs = %s, want %s", marker, got, want)
+	}
+	if older.More {
+		t.Error("the older page reports more, want none behind the first segment")
+	}
+	if want := oldKey + ":" + fx.oldIDs[len(fx.oldIDs)-1]; older.Updates[len(older.Updates)-1].ID != want {
+		t.Errorf("older page's last id = %q, want %q", older.Updates[len(older.Updates)-1].ID, want)
+	}
+}
+
+func TestRunChatSuperCrewStreamStartsAtTheMarkerAndCatchesUp(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	_, ts, base := newSuperChatServer(t, fx, fx.src)
+	th := superChatThread(t, fx.src, fx)
+	marker := uint64(len(fx.oldIDs)) + 1
+
+	// Cursorless: one frame holding the marker and every live update, under the
+	// thread's own epoch — never a reset, and never the older segment replay.
+	c := openChatStream(t, ts, base+"/stream", "")
+	if ct := c.resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	first := frameSeqsUnder(t, c.next(t), th.epoch)
+	wantSeqs(t, first, marker, th.total)
+
+	// Cursor at the marker: the live updates alone.
+	after := fmt.Sprintf("%s.%d", th.epoch, marker)
+	c2 := openChatStream(t, ts, base+"/stream?after="+after, "")
+	wantSeqs(t, frameSeqsUnder(t, c2.next(t), th.epoch), marker+1, th.total)
+}
+
+func TestRunChatSuperCrewStreamOnATrimmedRingStartsAtTheMarker(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	// A live ring of 600 updates whose oldest 101 are gone: more than a page, so
+	// the catch-up is the ring's held range and not a page end below the marker.
+	f := newFakeChat(600)
+	f.path = fx.livePath
+	f.dropOldest(101)
+	_, ts, base := newSuperChatServer(t, fx, f)
+	th := superChatThread(t, f, fx)
+	marker := uint64(len(fx.oldIDs)) + 1
+
+	c := openChatStream(t, ts, base+"/stream", "")
+	got := frameSeqsUnder(t, c.next(t), th.epoch)
+	if len(got) == 0 || got[0] != marker {
+		t.Fatalf("first frame seqs = %v, want the marker %d first", got, marker)
+	}
+	// The ring's newest local seq (600) lands at global marker+600, the thread's
+	// newest seq.
+	if want := marker + f.total; th.total != want {
+		t.Fatalf("thread total = %d, want %d (marker plus the ring's 600)", th.total, want)
+	}
+	want := append([]uint64{marker}, seqRange(f.first()+marker, th.total)...)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("first frame seqs = %v, want the marker then the held range %v", got, want)
+	}
+}
+
+func TestRunChatSuperCrewToolFromAnEarlierSession(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	s, _, base := newSuperChatServer(t, fx, fx.src)
+	rec := doChat(t, s, base+"/tool/"+superChatCall)
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var tool struct {
+		Name   string `json:"name"`
+		Output string `json:"output"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &tool); err != nil {
+		t.Fatalf("decode: %v; %s", err, rec.Body)
+	}
+	if tool.Name != "Read" || !strings.Contains(tool.Output, "the plan is in /tmp/plan.md") {
+		t.Fatalf("tool = %+v from %s, want the older session's Read and its output", tool, rec.Body)
+	}
+}
+
+// TestRunChatSuperCrewChainDegradesToTheHub pins today's behavior when the chain
+// has nothing to compose — one segment, a sibling that does not parse, a
+// directory that is gone — and the counts-only line that makes that drift
+// visible once per run id.
+func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
+	cases := []struct {
+		name   string
+		pane   string
+		detach func(t *testing.T, fx *superChatFixture)
+	}{
+		{"a chain with one segment", "%43", func(t *testing.T, fx *superChatFixture) {
+			// The sibling transcript still exists, but its first turn is not a
+			// handoff for this crew, so it is not part of the chain.
+			writeTranscript(t, fx.oldPath,
+				claudeUserLine("2026-12-01T09:00:00Z", "fix the bug"),
+				claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+			)
+		}},
+		{"a sibling transcript that does not parse", "%44", func(t *testing.T, fx *superChatFixture) {
+			writeTranscript(t, fx.oldPath, "not json at all")
+		}},
+		{"a transcript directory that is gone", "%45", func(t *testing.T, fx *superChatFixture) {
+			if err := os.RemoveAll(fx.dir); err != nil {
+				t.Fatalf("remove %s: %v", fx.dir, err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newSuperChatFixture(t, tc.pane)
+			tc.detach(t, fx)
+			logs := captureServerLogs(t)
+			s, ts, base := newSuperChatServer(t, fx, fx.src)
+
+			// The hub's own page, twice, exactly as today.
+			liveN := uint64(len(fx.liveIDs))
+			for range 2 {
+				page := getChatPage(t, s, base+"?limit=50")
+				if page.Epoch != chatEpoch {
+					t.Fatalf("page epoch = %q, want the hub's %q", page.Epoch, chatEpoch)
+				}
+				if got, want := seqsOf(page.Updates), wantRangeSeqs(1, liveN); got != want {
+					t.Fatalf("page seqs = %s, want the hub's %s", got, want)
+				}
+				if page.More {
+					t.Error("page more = true, want the hub's newest page")
+				}
+			}
+			// And the hub's own stream: the whole ring, under the hub's epoch.
+			c := openChatStream(t, ts, base+"/stream", "")
+			wantSeqs(t, frameSeqs(t, c.next(t)), 1, liveN)
+
+			got := logs.String()
+			if n := strings.Count(got, "super chat chain"); n != 1 {
+				t.Fatalf("super chat chain logged %d times, want once per run id: %q", n, got)
+			}
+			for _, want := range []string{"run=" + runs.PaneRunID(tc.pane), "crew=" + superChatCrew, "segments=1", "matched=0"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("the degradation line lacks %q: %q", want, got)
+				}
+			}
+			if strings.Contains(got, "Handoff") || strings.Contains(got, "fresh dispatcher session") {
+				t.Errorf("the degradation line carried prompt text: %q", got)
+			}
+		})
+	}
+}
+
+func TestRunChatSuperCrewWithoutAHubSessionIsNoChat(t *testing.T) {
+	fx := newSuperChatFixture(t, "%46")
+	deltas := superChatDeltas(fx.pane, "unknown-session")
+	s := newReplyServer(t, nil, deltas...)
+	s.chat = fx.src
+	logs := captureServerLogs(t)
+
+	for _, suffix := range []string{"", "/stream", "/tool/" + superChatCall} {
+		wantRefusal(t, doChat(t, s, chatRunPath(t, s)+suffix), http.StatusNotFound, "no chat")
+	}
+	if n := strings.Count(logs.String(), "super chat chain"); n != 1 {
+		t.Fatalf("super chat chain logged %d times, want once per run id: %q", n, logs.String())
 	}
 }

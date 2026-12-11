@@ -374,6 +374,22 @@ func (h *Hub) ChatSubscribe(sessionID string) (<-chan struct{}, func(), error) {
 	}, nil
 }
 
+// ChatPath returns a session's transcript path: where the chat stream reads
+// from, and the directory a chain source scans for the sessions a handoff
+// replaced. A session with no transcript is an error, not an empty path.
+func (h *Hub) ChatPath(sessionID string) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sess, ok := h.sessions[sessionID]
+	if !ok {
+		return "", ErrNoChat
+	}
+	if sess.transcriptPath == "" {
+		return "", errors.New("hub: session has no transcript")
+	}
+	return sess.transcriptPath, nil
+}
+
 // ChatTool returns the full detail of one tool call; chat.ErrToolNotFound
 // when the transcript has no such call.
 func (h *Hub) ChatTool(sessionID, toolCallID string) (*chat.Update, error) {

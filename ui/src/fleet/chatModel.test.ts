@@ -235,6 +235,42 @@ describe('buildItems', () => {
   })
 })
 
+describe('the session-start divider', () => {
+  // Same local-clock shape as buildItems' formatter: the expectation is derived
+  // from the update's own `ts`, so the assertion holds in any timezone.
+  function hhmm(ts: number): string {
+    const d = new Date(ts)
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+
+  it('renders a session-start chunk as a divider carrying the time, not a bubble', () => {
+    const ts = 1_764_000_000_000
+    const u = userChunk('session-start:k1', 4, '', { ts, _meta: { origin: 'session-start' } })
+    const items = buildItems([u])
+
+    expect(items).toEqual([{ kind: 'divider', id: 'session-start:k1', text: `new session · ${hhmm(ts)}`, seq: 4 }])
+    const item = items[0]
+    if (item.kind !== 'divider') throw new Error('expected a divider')
+    expect(item.text).toMatch(/^new session · \d\d:\d\d$/)
+  })
+
+  it('never becomes a user bubble', () => {
+    const items = buildItems([userChunk('session-start:k1', 4, '', { _meta: { origin: 'session-start' } })])
+    expect(items.some((i) => i.kind === 'user')).toBe(false)
+  })
+
+  it('renders nothing for a hidden handoff chunk while the agent turn after it still renders', () => {
+    const items = buildItems([
+      userChunk('h1', 1, 'Handoff: you are a fresh dispatcher session for crew 1-2, replacing the previous one', {
+        _meta: { hidden: 'handoff' },
+      }),
+      textUpdate('a1', 2, 'back to work'),
+    ])
+
+    expect(items).toEqual([{ kind: 'assistant', id: 'a1', text: 'back to work', commentary: false, seq: 2 }])
+  })
+})
+
 describe('reconcileOptimistic', () => {
   it('confirms a pending bubble matched by trimmed text after the anchor', () => {
     const pending = [{ localId: 'p1', text: '  hello  ', sentAt: 10_000, anchorTs: 5_000 }]

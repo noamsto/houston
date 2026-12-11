@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -38,26 +39,77 @@ type chatSource interface {
 	ChatEpoch(sessionID string) (string, error)
 	ChatSubscribe(sessionID string) (<-chan struct{}, func(), error)
 	ChatTool(sessionID, toolCallID string) (*chat.Update, error)
+	ChatPath(sessionID string) (string, error)
 }
 
-// chatRun resolves a run to its chat session, writing the refusal itself
-// when there is none.
-func (s *Server) chatRun(w http.ResponseWriter, r *http.Request) (runs.Run, bool) {
+// chatRun resolves a run to the chat source that serves it and the session the
+// source reads, writing the refusal itself when there is none.
+//
+// A super crew's chat is its thread — every handoff's transcript composed into
+// one — and every other run's is the hub. A thread that cannot be built degrades
+// to the hub for this run: the owner's chat view never fails because the chain
+// could not be read.
+func (s *Server) chatRun(w http.ResponseWriter, r *http.Request) (runs.Run, chatSource, bool) {
 	id := r.PathValue("id")
 	if s.runs == nil {
 		chatRefusal(w, id, http.StatusServiceUnavailable, "run registry not started")
-		return runs.Run{}, false
+		return runs.Run{}, nil, false
 	}
 	run, ok := s.findRun(id)
 	if !ok {
 		chatRefusal(w, id, http.StatusNotFound, "no such run")
-		return runs.Run{}, false
+		return runs.Run{}, nil, false
 	}
 	if run.Session == "" || s.chat == nil {
 		chatRefusal(w, id, http.StatusNotFound, "no chat")
-		return runs.Run{}, false
+		return runs.Run{}, nil, false
 	}
-	return run, true
+	return run, s.chatSourceFor(run), true
+}
+
+// chatSourceFor resolves the source that serves run's chat: its crew's thread
+// when the run is a super crew's own and the chain holds a session before this
+// one, the hub otherwise.
+func (s *Server) chatSourceFor(run runs.Run) chatSource {
+	if !isSuperChatRun(run) {
+		return s.chat
+	}
+	thread, err := buildThread(s.chat, run.Session, run.Crew.Name, run.Agent)
+	if err == nil && thread != nil {
+		return thread
+	}
+	// One line per run id per process: a poll must not flood the log, and the
+	// default level must still show drift in either engine's prompt or transcript
+	// directory.
+	segments := 0 // no segment at all: the chain could not be classified
+	if err == nil {
+		segments = 1 // the live session alone
+	}
+	superChainLoggedOnce(run.ID, run.Crew.Name, segments)
+	return s.chat
+}
+
+// isSuperChatRun reports whether run is the super agent's own: the crew layer's
+// pid-verified super record names its crew, and the hooks layer names the live
+// engine session the chain grows from.
+func isSuperChatRun(run runs.Run) bool {
+	return run.Crew != nil && run.Crew.Super && run.Crew.Name != "" && run.Session != ""
+}
+
+// superChainLogged is the run ids whose chain degradation has already been
+// logged in this process. Package-level (no *Server field) because the line is
+// about one chain, not one server instance, and the tests compose servers freely.
+var superChainLogged sync.Map
+
+// superChainLoggedOnce emits the degradation line — counts and the crew id, never
+// transcript or prompt text — the first time a run's chain resolves to the plain
+// hub. segments is the chain's length as resolved: 0 when it could not be
+// classified, 1 when only the live session is there.
+func superChainLoggedOnce(runID, crewID string, segments int) {
+	if _, seen := superChainLogged.LoadOrStore(runID, struct{}{}); seen {
+		return
+	}
+	slog.Info("super chat chain", "run", runID, "crew", crewID, "segments", segments, "matched", max(segments-1, 0))
 }
 
 func chatRefusal(w http.ResponseWriter, id string, code int, detail string) {
@@ -79,7 +131,7 @@ func chatFailed(w http.ResponseWriter, id string, err error) {
 //
 //	GET /api/runs/{id}/chat?before=<seq>&limit=<n> → hub.ChatPage
 func (s *Server) handleRunChat(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.chatRun(w, r)
+	run, src, ok := s.chatRun(w, r)
 	if !ok {
 		return
 	}
@@ -103,7 +155,7 @@ func (s *Server) handleRunChat(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 
-	page, err := s.chat.ChatPage(run.Session, before, limit)
+	page, err := src.ChatPage(run.Session, before, limit)
 	if err != nil {
 		chatFailed(w, run.ID, err)
 		return
@@ -128,15 +180,20 @@ func parseChatCursor(c string) (string, uint64, bool) {
 // chatStart is where a cursorless stream begins: the whole ring when it
 // still starts at seq 1, else the newest page, so the client never gets a
 // batch it can't place after an older one it lacks.
-func (s *Server) chatStart(sessionID string) (string, uint64, error) {
-	epoch, err := s.chat.ChatEpoch(sessionID)
+//
+// It asks the run's own source, never the process-wide hub: a super crew's
+// thread answers the same questions under its own epoch and global seq axis, and
+// a cursorless check against the hub would hand it an epoch every later pull
+// mismatches.
+func chatStart(src chatSource, sessionID string) (string, uint64, error) {
+	epoch, err := src.ChatEpoch(sessionID)
 	if err != nil {
 		return "", 0, err
 	}
-	if _, ok, err := s.chat.ChatSince(sessionID, epoch, 0); err != nil || ok {
+	if _, ok, err := src.ChatSince(sessionID, epoch, 0); err != nil || ok {
 		return epoch, 0, err
 	}
-	page, err := s.chat.ChatPage(sessionID, 0, chatStartPage)
+	page, err := src.ChatPage(sessionID, 0, chatStartPage)
 	if err != nil || len(page.Updates) == 0 {
 		return page.Epoch, 0, err
 	}
@@ -149,7 +206,7 @@ func (s *Server) chatStart(sessionID string) (string, uint64, error) {
 //
 //	GET /api/runs/{id}/chat/stream?after=<epoch>.<seq> → text/event-stream
 func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.chatRun(w, r)
+	run, src, ok := s.chatRun(w, r)
 	if !ok {
 		return
 	}
@@ -173,14 +230,14 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 
 	// Subscribe before the first read, so an append in between signals the
 	// channel instead of being missed.
-	notify, unsubscribe, err := s.chat.ChatSubscribe(run.Session)
+	notify, unsubscribe, err := src.ChatSubscribe(run.Session)
 	if err != nil {
 		chatFailed(w, run.ID, err)
 		return
 	}
 	defer unsubscribe()
 	if cursor == "" {
-		if epoch, after, err = s.chatStart(run.Session); err != nil {
+		if epoch, after, err = chatStart(src, run.Session); err != nil {
 			chatFailed(w, run.ID, err)
 			return
 		}
@@ -200,7 +257,7 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 	// connect's first pull always sends an event, even an empty one, so the
 	// client can tell the catch-up batch from the live ticks that follow.
 	pull := func(first bool) bool {
-		ups, ok, err := s.chat.ChatSince(run.Session, epoch, after)
+		ups, ok, err := src.ChatSince(run.Session, epoch, after)
 		if err != nil && !errors.Is(err, hub.ErrNoChat) {
 			slog.Warn("run chat stream", "id", run.ID, "err", err)
 		}
@@ -255,14 +312,16 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-check.C:
-			// A new session on the run, or a restart the hub never
-			// signalled, both invalidate the cursor.
+			// A new session on the run, or a restart the source never signalled,
+			// both invalidate the cursor. The epoch is the run's own source's: a
+			// super crew's thread names its whole chain, so a handoff resets here
+			// too.
 			cur, ok := s.findRun(run.ID)
 			if !ok || cur.Session != run.Session {
 				reset()
 				return
 			}
-			if e, err := s.chat.ChatEpoch(run.Session); err != nil || e != epoch {
+			if e, err := src.ChatEpoch(run.Session); err != nil || e != epoch {
 				reset()
 				return
 			}
@@ -305,11 +364,11 @@ type chatToolDiff struct {
 //
 //	GET /api/runs/{id}/chat/tool/{callId} → chatToolDetail
 func (s *Server) handleRunChatTool(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.chatRun(w, r)
+	run, src, ok := s.chatRun(w, r)
 	if !ok {
 		return
 	}
-	u, err := s.chat.ChatTool(run.Session, r.PathValue("callId"))
+	u, err := src.ChatTool(run.Session, r.PathValue("callId"))
 	if errors.Is(err, chat.ErrToolNotFound) {
 		chatRefusal(w, run.ID, http.StatusNotFound, "no such tool call")
 		return

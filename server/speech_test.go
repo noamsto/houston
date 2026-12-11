@@ -66,12 +66,12 @@ func (u *speechUpstream) lastText() string {
 	return u.texts[len(u.texts)-1]
 }
 
-func newSpeechServer(t *testing.T, upstream http.Handler, src *fakeChat, session string) *Server {
+func newSpeechServer(t *testing.T, upstream http.Handler, src chatSource, session string) *Server {
 	t.Helper()
 	return newSpeechServerTimeout(t, upstream, src, session, time.Second)
 }
 
-func newSpeechServerTimeout(t *testing.T, upstream http.Handler, src *fakeChat, session string, timeout time.Duration) *Server {
+func newSpeechServerTimeout(t *testing.T, upstream http.Handler, src chatSource, session string, timeout time.Duration) *Server {
 	t.Helper()
 	fake := httptest.NewServer(upstream)
 	t.Cleanup(fake.Close)
@@ -167,6 +167,21 @@ func speechFixture(t *testing.T, upstream http.Handler) (*Server, *fakeChat) {
 	addChunk(f, chat.SessionUpdateToolCall, "", "")
 	addChunk(f, chat.SessionUpdateAgentMessageChunk, "m1", speechText)
 	return newSpeechServer(t, upstream, f, chatSID), f
+}
+
+// newSuperSpeechServer serves the super crew's chain — the older transcript on
+// disk plus the live session in the fake hub — with narration wired to upstream.
+// speech is set before the listener starts, so no request can race the field.
+func newSuperSpeechServer(t *testing.T, upstream http.Handler, fx *superChatFixture, src chatSource) *Server {
+	t.Helper()
+	fake := httptest.NewServer(upstream)
+	t.Cleanup(fake.Close)
+	s, _, _ := newSuperChatServer(t, fx, src, func(s *Server) {
+		cache := speech.NewCache(t.TempDir(), 1<<20, time.Second)
+		s.speech = speech.NewNarrator(speech.NewGemini(fake.URL, speechKey, time.Second), cache, "m", "v")
+		t.Cleanup(s.speech.Close)
+	})
+	return s
 }
 
 func doSpeech(t *testing.T, s *Server, query string, hdr ...string) *httptest.ResponseRecorder {
@@ -324,6 +339,90 @@ func TestSpeechEpochChangesBetweenPages(t *testing.T) {
 	wantRefusal(t, doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"), http.StatusConflict, "chat restarted")
 	if up.count() != 0 {
 		t.Errorf("upstream called %d times, want 0", up.count())
+	}
+}
+
+// TestSpeechReadsAnEarlierSessionInTheChain pins narration over the super
+// crew's thread: a message written in the session this one replaced is spoken
+// by its global seq under the thread's epoch, a later chunk of it is not a
+// message start, and a stale epoch is the restart the page already asserts.
+func TestSpeechReadsAnEarlierSessionInTheChain(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	const (
+		opening = "The build finished and all checks passed."
+		closing = "Nothing else needs doing."
+	)
+	// The replaced session's reply arrives in two chunks of one message id — the
+	// shape the fold tells apart — followed by its tool call and that call's
+	// result, the boundary the fold stops at.
+	writeTranscript(t, fx.oldPath,
+		claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(superChatCrew)),
+		claudeAssistantLine("2026-12-01T09:00:05Z", opening),
+		claudeAssistantLine("2026-12-01T09:00:06Z", closing),
+		claudeToolLine("2026-12-01T09:00:07Z", superChatCall, "Read", `{"file_path":"/tmp/plan.md"}`),
+		claudeResultLine("2026-12-01T09:00:08Z", superChatCall, "the plan is in /tmp/plan.md"),
+	)
+
+	up := &speechUpstream{}
+	s := newSuperSpeechServer(t, up, fx, fx.src)
+	th := superChatThread(t, fx.src, fx)
+
+	// The older segment's seqs are its reader's own, offset by the chain's
+	// prefix: nothing before it, so local order is global order.
+	reader := chat.For("claude")
+	if reader == nil {
+		t.Fatal("chat.For(claude) = nil")
+	}
+	oldUps, _, _, err := reader.Read(fx.oldPath, chat.Cursor{})
+	if err != nil {
+		t.Fatalf("read the older transcript: %v", err)
+	}
+	start := -1
+	for i, u := range oldUps {
+		if u.SessionUpdate == chat.SessionUpdateAgentMessageChunk && chunkText(u) == opening {
+			start = i + 1 // global seq: the older segment's prefix is 0
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the older transcript holds no chunk %q", opening)
+	}
+	if want := uint64(len(oldUps)); th.total != want+uint64(len(fx.liveIDs))+1 {
+		t.Fatalf("thread total = %d, want %d: older %d, marker, live %d", th.total, want+uint64(len(fx.liveIDs))+1, len(oldUps), len(fx.liveIDs))
+	}
+	if th.epoch == chatEpoch {
+		t.Fatalf("thread epoch = %q, want the thread's own and not the hub's", th.epoch)
+	}
+
+	// The message's first chunk: the whole message is spoken.
+	rec := doSpeech(t, s, "epoch="+th.epoch+"&seq="+itoa(uint64(start))) //nolint:gosec // start >= 1
+	if rec.Code != http.StatusOK {
+		t.Fatalf("older segment message: got %d %q, want 200", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "audio/wav" {
+		t.Errorf("Content-Type = %q, want audio/wav", ct)
+	}
+	if !strings.HasPrefix(rec.Body.String(), "RIFF") {
+		t.Errorf("body does not start with RIFF: %q", rec.Body.String())
+	}
+	// Speakable text folds the chunk separator into a paragraph space, as the
+	// hub case above pins.
+	if want := opening + " " + closing; up.lastText() != want {
+		t.Errorf("upstream asked to speak %q, want %q", up.lastText(), want)
+	}
+	if up.count() != 1 {
+		t.Fatalf("upstream called %d times, want 1", up.count())
+	}
+
+	// A later chunk of the same message is not a message start.
+	wantRefusal(t, doSpeech(t, s, "epoch="+th.epoch+"&seq="+itoa(uint64(start+1))), //nolint:gosec // start >= 1
+		http.StatusNotFound, "no such message")
+
+	// An epoch from another chain: the thread restarted, so nothing is spoken.
+	wantRefusal(t, doSpeech(t, s, "epoch=0123456789ab&seq="+itoa(uint64(start))), //nolint:gosec // start >= 1
+		http.StatusConflict, "chat restarted")
+	if up.count() != 1 {
+		t.Errorf("upstream called %d times, want 1", up.count())
 	}
 }
 

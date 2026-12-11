@@ -1,0 +1,387 @@
+package server
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestScanChain pins chain classification: a super crew's chain is the set of
+// transcripts in the live session's directory whose FIRST user turn opens with
+// the handoff prompt for this crew id, ordered by that turn's time.
+//
+// Every fixture is hand-written JSONL (both the claude and the pi shape) in a
+// fresh t.TempDir(); no real transcript is ever read.
+func TestScanChain(t *testing.T) {
+	const crew = "1-2"
+
+	// (a) two handoff transcripts plus one whose first turn is something else.
+	t.Run("a two matched files in start order", func(t *testing.T) {
+		dir := t.TempDir()
+		olderF := filepath.Join(dir, "aa-older.jsonl")
+		newerF := filepath.Join(dir, "zz-newer.jsonl")
+		otherF := filepath.Join(dir, "mm-other.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, olderF,
+			claudeUserLine("2026-11-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-11-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, newerF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "first"),
+			claudeAssistantLine("2026-12-01T09:00:06Z", "second"),
+		)
+		writeTranscript(t, otherF,
+			claudeUserLine("2026-12-02T09:00:00Z", "look at the failing build"),
+			claudeAssistantLine("2026-12-02T09:00:05Z", "sure"),
+		)
+		writeTranscript(t, liveF,
+			claudeUserLine("2026-12-03T09:00:00Z", "carry on"),
+			claudeAssistantLine("2026-12-03T09:00:05Z", "ok"),
+		)
+
+		older, live, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		if len(older) != 2 {
+			t.Fatalf("older = %d segments, want 2: %+v", len(older), older)
+		}
+		// Start-time order, not filename order: aa- is the older one here.
+		wantSegments(t, older, []segment{
+			{path: olderF, sessionID: "aa-older", count: 2, startTS: tsMillis(t, "2026-11-01T09:00:00Z")},
+			{path: newerF, sessionID: "zz-newer", count: 3, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+		})
+		if live.path != liveF {
+			t.Errorf("live.path = %q, want %q", live.path, liveF)
+		}
+		if live.crew != "" {
+			t.Errorf("live.crew = %q, want empty (its first turn is not a handoff)", live.crew)
+		}
+		if live.startTS != tsMillis(t, "2026-12-03T09:00:00Z") {
+			t.Errorf("live.startTS = %d, want the first user turn's time", live.startTS)
+		}
+		if live.count != 0 {
+			t.Errorf("live.count = %d, want 0 (the live count comes from the hub ring)", live.count)
+		}
+		for _, s := range older {
+			if s.path == liveF {
+				t.Errorf("live file %q leaked into older", liveF)
+			}
+		}
+	})
+
+	// (b) a crew id that is a prefix of another must not stitch the two.
+	t.Run("b crew id boundary", func(t *testing.T) {
+		dir := t.TempDir()
+		exactF := filepath.Join(dir, "exact.jsonl")
+		commaF := filepath.Join(dir, "comma.jsonl")
+		siblingF := filepath.Join(dir, "sibling.jsonl")
+		suffixF := filepath.Join(dir, "suffix.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		// crew 1-20 is a different crew; "1-2x" is not a crew id boundary.
+		writeTranscript(t, siblingF,
+			claudeUserLine("2026-12-01T10:00:00Z", "Handoff: you are a fresh dispatcher session for crew 1-20, replacing the previous session"),
+		)
+		writeTranscript(t, suffixF,
+			claudeUserLine("2026-12-01T10:01:00Z", "Handoff: you are a fresh dispatcher session for crew 1-2x, replacing the previous session"),
+		)
+		// end of text after the id, and a non-word-ish rune after it: both match.
+		writeTranscript(t, exactF,
+			claudeUserLine("2026-12-02T10:00:00Z", "Handoff: you are a fresh dispatcher session for crew 1-2"),
+		)
+		writeTranscript(t, commaF,
+			claudeUserLine("2026-12-02T10:05:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-02T10:05:01Z", "ok"),
+		)
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T10:00:00Z", "carry on"))
+
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: exactF, sessionID: "exact", count: 1, startTS: tsMillis(t, "2026-12-02T10:00:00Z")},
+			{path: commaF, sessionID: "comma", count: 2, startTS: tsMillis(t, "2026-12-02T10:05:00Z")},
+		})
+	})
+
+	// (c) the live file is always classified, matched or not, and never older.
+	t.Run("c live file classified not older", func(t *testing.T) {
+		dir := t.TempDir()
+		oldF := filepath.Join(dir, "old.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, oldF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, liveF,
+			claudeUserLine("2026-12-05T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-05T09:00:05Z", "first"),
+			claudeAssistantLine("2026-12-05T09:00:06Z", "second"),
+		)
+
+		older, live, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: oldF, sessionID: "old", count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+		})
+		if live.path != liveF {
+			t.Errorf("live.path = %q, want %q", live.path, liveF)
+		}
+		if live.crew != crew {
+			t.Errorf("live.crew = %q, want %q", live.crew, crew)
+		}
+		if live.startTS != tsMillis(t, "2026-12-05T09:00:00Z") {
+			t.Errorf("live.startTS = %d, want the live file's first user turn", live.startTS)
+		}
+		// The live file's opening line is at byte 0, so its reader identity is
+		// the one the hub mints for the same turn.
+		if live.firstID != "0:0" {
+			t.Errorf("live.firstID = %q, want %q", live.firstID, "0:0")
+		}
+	})
+
+	// (d) a pi-shaped transcript classifies with its count and start.
+	t.Run("d pi shape", func(t *testing.T) {
+		dir := t.TempDir()
+		oldF := filepath.Join(dir, "p-old.jsonl")
+		liveF := filepath.Join(dir, "p-live.jsonl")
+
+		writeTranscript(t, oldF,
+			piSessionLine("2026-11-01T09:00:00Z"),
+			piUserLine("2026-11-01T09:00:00Z", claudeHandoff(crew)),
+			piAssistantLine("2026-11-01T09:00:02Z", "on it"),
+		)
+		writeTranscript(t, liveF,
+			piSessionLine("2026-12-01T09:00:00Z"),
+			piUserLine("2026-12-01T09:00:00Z", "carry on"),
+		)
+
+		older, live, err := scanChain(dir, "pi", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: oldF, sessionID: "p-old", count: 2, startTS: tsMillis(t, "2026-11-01T09:00:00Z")},
+		})
+		if live.crew != "" {
+			t.Errorf("live.crew = %q, want empty", live.crew)
+		}
+	})
+
+	// (e) a negative live classification is recomputed, never latched.
+	t.Run("e live negative result not cached", func(t *testing.T) {
+		dir := t.TempDir()
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, liveF,
+			`{"type":"summary","summary":"no user turn yet"}`,
+			`{"type":"permission-mode","permissionMode":"default"}`,
+		)
+
+		older, live, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("first scanChain: %v", err)
+		}
+		if len(older) != 0 {
+			t.Fatalf("older = %d segments, want 0: %+v", len(older), older)
+		}
+		if live.crew != "" || live.firstID != "" || live.startTS != 0 {
+			t.Fatalf("live = %+v, want an empty classification", live)
+		}
+
+		// The session's first user turn arrives later; the same key must not
+		// hold the negative answer.
+		appendTranscript(t, liveF,
+			claudeUserLine("2026-12-05T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-05T09:00:05Z", "on it"),
+		)
+
+		_, live, err = scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("second scanChain: %v", err)
+		}
+		if live.crew != crew {
+			t.Errorf("live.crew = %q after the handoff line, want %q", live.crew, crew)
+		}
+		if live.startTS != tsMillis(t, "2026-12-05T09:00:00Z") {
+			t.Errorf("live.startTS = %d, want the appended turn's time", live.startTS)
+		}
+		if live.firstID == "" || live.firstID == "0:0" {
+			t.Errorf("live.firstID = %q, want the offset of the appended turn", live.firstID)
+		}
+	})
+
+	// (f) a garbage line is skipped, the scan still classifies the rest.
+	t.Run("f garbage line skipped", func(t *testing.T) {
+		dir := t.TempDir()
+		goodF := filepath.Join(dir, "good.jsonl")
+		garbledF := filepath.Join(dir, "garbled.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, goodF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, garbledF,
+			claudeUserLine("2026-12-02T09:00:00Z", claudeHandoff(crew)),
+			`not json at all {{{`,
+			claudeAssistantLine("2026-12-02T09:00:05Z", "still here"),
+		)
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: goodF, sessionID: "good", count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+			{path: garbledF, sessionID: "garbled", count: 2, startTS: tsMillis(t, "2026-12-02T09:00:00Z")},
+		})
+	})
+
+	// (g) a missing directory degrades to empty results, no error.
+	t.Run("g missing directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "no-such-dir")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		older, live, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain on a missing dir: %v", err)
+		}
+		if len(older) != 0 {
+			t.Errorf("older = %+v, want empty", older)
+		}
+		if live != (chainInfo{}) {
+			t.Errorf("live = %+v, want the zero classification", live)
+		}
+	})
+
+	// (h) the same file reachable twice is deduped once.
+	t.Run("h same file reachable twice", func(t *testing.T) {
+		dir := t.TempDir()
+		realF := filepath.Join(dir, "real.jsonl")
+		aliasF := filepath.Join(dir, "alias.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, realF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+		if err := os.Symlink(realF, aliasF); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		// The live file is named twice too: once by the listing, once by a
+		// path that only differs in spelling.
+		older, live, err := scanChain(dir, "claude", crew, filepath.Join(dir, ".", "live.jsonl"))
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		if len(older) != 1 {
+			t.Fatalf("older = %d segments, want 1: %+v", len(older), older)
+		}
+		if older[0].count != 2 {
+			t.Errorf("older[0].count = %d, want 2", older[0].count)
+		}
+		if older[0].startTS != tsMillis(t, "2026-12-01T09:00:00Z") {
+			t.Errorf("older[0].startTS = %d, want the shared file's start", older[0].startTS)
+		}
+		if base := filepath.Base(older[0].path); base != "real.jsonl" && base != "alias.jsonl" {
+			t.Errorf("older[0].path = %q, want one of the two spellings of the file", older[0].path)
+		}
+		if live.crew != "" {
+			t.Errorf("live.crew = %q, want empty (the live file is not a handoff)", live.crew)
+		}
+	})
+}
+
+// wantSegments compares the segment list's identity, count and start time,
+// ignoring firstID (which is the reader's byte offset).
+func wantSegments(t *testing.T, got []segment, want []segment) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("segments = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].path != want[i].path {
+			t.Errorf("segment %d path = %q, want %q", i, got[i].path, want[i].path)
+		}
+		if got[i].sessionID != want[i].sessionID {
+			t.Errorf("segment %d sessionID = %q, want %q", i, got[i].sessionID, want[i].sessionID)
+		}
+		if got[i].count != want[i].count {
+			t.Errorf("segment %d count = %d, want %d", i, got[i].count, want[i].count)
+		}
+		if got[i].startTS != want[i].startTS {
+			t.Errorf("segment %d startTS = %d, want %d", i, got[i].startTS, want[i].startTS)
+		}
+		if got[i].firstID == "" {
+			t.Errorf("segment %d firstID is empty", i)
+		}
+	}
+}
+
+// claudeHandoff is the real prompt's opening for one crew id, followed by the
+// comma the dispatcher launcher writes.
+func claudeHandoff(crew string) string {
+	return "Handoff: you are a fresh dispatcher session for crew " + crew + ", replacing the previous session"
+}
+
+func claudeUserLine(ts, text string) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":%q}}`, ts, text)
+}
+
+func claudeAssistantLine(ts, text string) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":"msg-1","role":"assistant","content":[{"type":"text","text":%q}]}}`, ts, text)
+}
+
+func piSessionLine(ts string) string {
+	return fmt.Sprintf(`{"type":"session","id":"sess-1","timestamp":%q}`, ts)
+}
+
+func piUserLine(ts, text string) string {
+	return fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"user","content":%q}}`, ts, text)
+}
+
+func piAssistantLine(ts, text string) string {
+	return fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`, ts, text)
+}
+
+func writeTranscript(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func appendTranscript(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // test fixture in t.TempDir
+	if err != nil {
+		t.Fatalf("append %s: %v", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
+		t.Fatalf("append %s: %v", path, err)
+	}
+}
+
+func tsMillis(t *testing.T, ts string) int64 {
+	t.Helper()
+	tm, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		t.Fatalf("parse %q: %v", ts, err)
+	}
+	return tm.UnixMilli()
+}

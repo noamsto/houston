@@ -125,15 +125,23 @@ const DIVIDER_LABELS = new Map([
   ['pi-branch', 'switched branch'],
   ['pi-compaction', 'context compacted'],
   ['claude-compaction', 'context compacted'],
+  ['session-start', 'new session'],
 ])
+
+/** Local clock, HH:MM: the same shape `CrewFeedList.tsx`'s private `clock()` builds. */
+function clock(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
 
 /**
  * Turns the update list into render items in stream order: a user bubble, a
- * divider (task notification, pi branch switch or compaction), assistant
- * text (consecutive chunks sharing a messageId joined), or a tools row
- * collapsing a run of consecutive tool_calls (tool_call_update never breaks
+ * divider (task notification, pi branch switch, compaction or a new session),
+ * assistant text (consecutive chunks sharing a messageId joined), or a tools
+ * row collapsing a run of consecutive tool_calls (tool_call_update never breaks
  * the run — it folds into its call by toolCallId). Each item's `seq` is the
- * minimum seq of its members.
+ * minimum seq of its members. A `_meta.hidden` update is skipped here only: it
+ * keeps its seq in the raw list, so reconciliation and bubbles are unaffected.
  */
 export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   const sorted = [...updates].sort((a, b) => a.seq - b.seq)
@@ -146,6 +154,8 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   let currentAssistantMessageId: string | undefined
 
   for (const u of sorted) {
+    if (u._meta?.hidden) continue
+
     if (u.sessionUpdate === 'user_message_chunk') {
       currentTools = null
       currentAssistant = null
@@ -153,8 +163,9 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
       const origin = u._meta?.origin
       const label = origin ? DIVIDER_LABELS.get(origin) : undefined
       if (label) {
+        const text = origin === 'session-start' ? `${label} · ${clock(u.ts)}` : label
         const summary = origin === 'task-notification' ? '' : textOf(u)
-        items.push({ kind: 'divider', id: u.id, text: label, ...(summary && { summary }), seq: u.seq })
+        items.push({ kind: 'divider', id: u.id, text, ...(summary && { summary }), seq: u.seq })
       } else {
         items.push({ kind: 'user', id: u.id, text: textOf(u), seq: u.seq })
       }

@@ -2228,5 +2228,40 @@ describe('narration', () => {
       expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
     })
   })
+
+  it('an earlier session appears after Show earlier, above the new-session marker', async () => {
+    // The live session's page: the session-start marker as its oldest update,
+    // then the handoff turn (hidden, no bubble) and a reply. The router serves
+    // this page for the newest read and `earlier` for `before=`.
+    const { container } = await renderReady({}, {
+      page: page('e1', [
+        userChunk('s1', 4, '', { ts: now - 60_000, _meta: { origin: 'session-start' } }),
+        userChunk('h1', 5, 'Handoff: you are a fresh dispatcher session for crew 1-2', { _meta: { hidden: 'handoff' } }),
+        textUpdate('live1', 6, 'live reply after the handoff'),
+      ], true),
+      earlier: page('e1', [
+        userChunk('old-u1', 1, 'earlier session question'),
+        textUpdate('old-a1', 2, 'earlier session answer'),
+      ], false),
+    })
+
+    // Nothing from the previous session is on screen before the click, and the
+    // hidden handoff turn renders no bubble at all.
+    expect(screen.queryByText('earlier session question')).toBeNull()
+    expect(screen.queryByText(/Handoff: you are a fresh dispatcher session/)).toBeNull()
+    expect(container.querySelector('[data-id="h1"]')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /show earlier/i }))
+
+    await waitFor(() => expect(screen.getByText('earlier session question')).toBeTruthy())
+    expect(screen.getByText('earlier session answer')).toBeTruthy()
+
+    const earlier = container.querySelector('[data-id="old-u1"]')!
+    const marker = container.querySelector('[data-id="s1"]')!
+    const live = container.querySelector('[data-id="live1"]')!
+    expect(marker.textContent).toMatch(/new session · \d\d:\d\d/)
+    expect(earlier.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(marker.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
 })
 
