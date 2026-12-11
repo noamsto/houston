@@ -1,7 +1,11 @@
-export type TranscribeResult = { ok: true; text: string } | { ok: false; error: string }
+export type TranscribeResult = { ok: true; text: string } | { ok: false; error: string; retryable: boolean }
 
 // Above the server's 60 s upstream timeout, so its 504 arrives before this fires.
 const CLIP_TIMEOUT_MS = 70000
+
+// The server's own bad-clip answers: the audio itself is unusable, so a retry cannot help. Every
+// other failure — offline, the timeout, 401, 404, 408, 429, 5xx — is retried.
+const BAD_CLIP_STATUSES = new Set([400, 413, 415])
 
 let enabled: Promise<boolean | null> | null = null
 
@@ -43,11 +47,19 @@ export async function transcribeClip(clip: Blob): Promise<TranscribeResult> {
     })
     if (!res.ok) {
       const message = (await res.text()).trim()
-      return { ok: false, error: message || `transcription failed: HTTP ${res.status}` }
+      return {
+        ok: false,
+        error: message || `transcription failed: HTTP ${res.status}`,
+        retryable: !BAD_CLIP_STATUSES.has(res.status),
+      }
     }
     const body = (await res.json()) as { text?: unknown }
     return { ok: true, text: typeof body.text === 'string' ? body.text : '' }
   } catch (e) {
-    return { ok: false, error: e instanceof DOMException && e.name === 'TimeoutError' ? 'transcription timed out' : 'offline' }
+    return {
+      ok: false,
+      error: e instanceof DOMException && e.name === 'TimeoutError' ? 'transcription timed out' : 'offline',
+      retryable: true,
+    }
   }
 }

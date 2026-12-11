@@ -1,4 +1,5 @@
 import { transcribeClip } from '../api/transcribe'
+import { pendingClips, resetPendingClipsForTest } from './pendingClips'
 import { appendDraft } from './useComposerDraft'
 
 // Web Speech API types (not in TS lib by default)
@@ -56,11 +57,24 @@ export interface DictationHandle {
   sink: DictationSink
 }
 
+/** A saved clip as the shell renders it: the record's blob stays in the store, never in the snapshot. */
+export interface PendingClipView {
+  id: string
+  key: string
+  label: string
+  createdAt: number
+  size: number
+}
+
 export interface DictationSnapshot {
   recording: { key: string; label: string } | null
   transcribing: readonly string[]
   /** A mounted composer is subscribed for the live capture's key: it names the capture itself. */
   claimed: boolean
+  /** Clips whose transcription failed retryably: they are delivered to their key's draft by a retry. */
+  pending: readonly PendingClipView[]
+  /** Set when the caps or a day dropped saved clips; the owner dismisses it. */
+  pendingNotice: string | null
 }
 
 export interface DictationStore {
@@ -75,6 +89,11 @@ export interface DictationStore {
   cancel(key: string): void
   subscribe(handle: DictationHandle): () => void
   subscribeStore(listener: () => void): () => void
+  /** The owner's Retry for one saved clip: a fresh attempt budget, then a delivery to its key's draft. */
+  retryPending(id: string): Promise<void>
+  /** The owner's Discard: the clip is dropped undelivered. */
+  discardPending(id: string): Promise<void>
+  dismissPendingNotice(): void
   /** One cached object, swapped on change: a fresh object per call loops `useSyncExternalStore`. */
   getSnapshot(): DictationSnapshot
 }
@@ -100,8 +119,9 @@ const transcribing = new Set<string>()
 const generations = new Map<string, number>()
 let subscribed = new Set<DictationHandle>()
 let storeListeners = new Set<() => void>()
-let snapshot: DictationSnapshot = { recording: null, transcribing: [], claimed: false }
+let snapshot: DictationSnapshot = { recording: null, transcribing: [], claimed: false, pending: [], pendingNotice: null }
 let watching = false
+let engineStarted = false
 
 function generationOf(key: string): number {
   return generations.get(key) ?? 0
@@ -119,6 +139,14 @@ function snapshotOf(): DictationSnapshot {
     recording: capture ? { key: capture.key, label: capture.label } : null,
     transcribing: [...transcribing],
     claimed: capture !== null && [...subscribed].some((h) => h.key === capture.key),
+    pending: pendingClips.clips().map((clip) => ({
+      id: clip.id,
+      key: clip.key,
+      label: clip.label,
+      createdAt: clip.createdAt,
+      size: clip.size,
+    })),
+    pendingNotice: pendingClips.notice(),
   }
 }
 
@@ -128,7 +156,11 @@ function unchanged(a: DictationSnapshot, b: DictationSnapshot): boolean {
     a.recording?.label === b.recording?.label &&
     a.claimed === b.claimed &&
     a.transcribing.length === b.transcribing.length &&
-    a.transcribing.every((key, i) => key === b.transcribing[i])
+    a.transcribing.every((key, i) => key === b.transcribing[i]) &&
+    // A saved clip and its notice are the shell's only other state.
+    a.pendingNotice === b.pendingNotice &&
+    a.pending.length === b.pending.length &&
+    a.pending.every((clip, i) => clip.id === b.pending[i].id)
   )
 }
 
@@ -206,6 +238,18 @@ async function transcribe(capture: Capture, clip: Blob) {
   transcribing.delete(capture.key)
   publish()
   if (!result.ok) {
+    if (result.retryable) {
+      // Offline, a timeout or a 5xx: the clip is kept and nothing is reported, because the saved note
+      // is the state and a retry may still deliver it.
+      try {
+        await pendingClips.save({ key: capture.key, label: capture.label, blob: clip })
+      } catch {
+        // A clip that could not be kept reports where its failure would have gone.
+        report(capture.key, capture.owner, result.error)
+      }
+      publish()
+      return
+    }
     report(capture.key, capture.owner, result.error)
     return
   }
@@ -390,18 +434,53 @@ function subscribe(handle: DictationHandle) {
   }
 }
 
+// A bad clip's error reaches the composer mounted for its key through the engine's `report` seam, as
+// a live failure does.
+function startEngine() {
+  if (engineStarted) return
+  engineStarted = true
+  void pendingClips.activate({ report: (key, message) => report(key, null, message) })
+  pendingClips.onChange(publish)
+}
+
 function subscribeStore(listener: () => void) {
   storeListeners.add(listener)
+  startEngine()
   return () => {
     storeListeners.delete(listener)
   }
+}
+
+async function retryPending(id: string) {
+  await pendingClips.retry(id)
+  publish()
+}
+
+async function discardPending(id: string) {
+  await pendingClips.discard(id)
+  publish()
+}
+
+function dismissPendingNotice() {
+  pendingClips.dismissNotice()
+  publish()
 }
 
 function getSnapshot(): DictationSnapshot {
   return snapshot
 }
 
-export const dictation: DictationStore = { start, stop, cancel, subscribe, subscribeStore, getSnapshot }
+export const dictation: DictationStore = {
+  start,
+  stop,
+  cancel,
+  subscribe,
+  subscribeStore,
+  retryPending,
+  discardPending,
+  dismissPendingNotice,
+  getSnapshot,
+}
 
 /** Test isolation, matching `resetTranscribeEnabledForTest` in `../api/transcribe`: silent, so nothing is delivered or appended. */
 export function resetDictationForTest(): void {
@@ -426,6 +505,8 @@ export function resetDictationForTest(): void {
   transcribing.clear()
   subscribed = new Set()
   storeListeners = new Set()
-  snapshot = { recording: null, transcribing: [], claimed: false }
+  engineStarted = false
+  resetPendingClipsForTest()
+  snapshot = { recording: null, transcribing: [], claimed: false, pending: [], pendingNotice: null }
   syncWatching()
 }

@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { fetchTranscribeEnabled, transcribeClip } from '../api/transcribe'
 import { dictation, resetDictationForTest } from './dictation'
 import { useVoiceInput } from './composerHooks'
+import { memoryBackend, resetPendingClipsForTest, setPendingClipsBackendForTest } from './pendingClips'
 
 vi.mock('../api/transcribe')
 
@@ -88,12 +89,15 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { ...navigator, mediaDevices: { getUserMedia } })
   vi.mocked(fetchTranscribeEnabled).mockResolvedValue(true)
   vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'hello world' })
+  // A saved clip's engine must never reach a real IndexedDB in a test.
+  setPendingClipsBackendForTest(memoryBackend())
 })
 
 afterEach(() => {
   // Drain every graph's store; the static instance stays put for the next test.
   resets.forEach((reset) => reset())
   resets.length = 1
+  resetPendingClipsForTest()
   restoreVisibility()
   localStorage.clear()
   cleanup()
@@ -223,16 +227,34 @@ describe('useVoiceInput recorded path', () => {
     expect(view.onTranscript).not.toHaveBeenCalled()
   })
 
-  it('surfaces the endpoint error verbatim', async () => {
-    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'transcription endpoint returned HTTP 502: quota' })
+  it('keeps a clip whose endpoint answered 5xx as a saved note instead of reporting it', async () => {
+    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'transcription endpoint returned HTTP 502: quota', retryable: true })
     const view = setup()
     await ready(view)
 
     await toggle(view)
     await toggle(view)
-    await waitFor(() => expect(view.onError).toHaveBeenCalledWith('transcription endpoint returned HTTP 502: quota'))
+
+    await waitFor(() => expect(dictation.getSnapshot().pending).toHaveLength(1))
+    expect(dictation.getSnapshot().pending[0]).toMatchObject({ key: 'chat:A' })
+    expect(view.onError).not.toHaveBeenCalled()
     expect(view.onTranscript).not.toHaveBeenCalled()
     expect(view.result.current.transcribing).toBe(false)
+    expect(draftText('chat:A')).toBeNull()
+  })
+
+  it('surfaces a bad clip\'s error verbatim and keeps nothing', async () => {
+    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'content type must be audio/*', retryable: false })
+    const view = setup()
+    await ready(view)
+
+    await toggle(view)
+    await toggle(view)
+    await waitFor(() => expect(view.onError).toHaveBeenCalledWith('content type must be audio/*'))
+    expect(view.onTranscript).not.toHaveBeenCalled()
+    expect(view.result.current.transcribing).toBe(false)
+    expect(dictation.getSnapshot().pending).toEqual([])
+    expect(draftText('chat:A')).toBeNull()
   })
 
   it('cancel discards the recording without posting it and stops the microphone', async () => {
@@ -442,20 +464,22 @@ describe('useVoiceInput recorded path', () => {
     expect(draftText('chat:A')).toBe('hid while transcribing')
   })
 
-  it('reports a failed transcription to the composer mounted for the same key after a remount', async () => {
+  it('keeps an offline clip as a saved note after the composer for its key remounts', async () => {
     const first = setup()
     await ready(first)
     await toggle(first)
     first.unmount()
 
-    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline' })
+    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline', retryable: true })
     const second = setup()
     await ready(second)
 
     act(() => dictation.stop('chat:A'))
 
-    await waitFor(() => expect(second.onError).toHaveBeenCalledWith('offline'))
+    await waitFor(() => expect(dictation.getSnapshot().pending).toHaveLength(1))
+    expect(dictation.getSnapshot().pending[0]).toMatchObject({ key: 'chat:A' })
     expect(transcribeClip).toHaveBeenCalledTimes(1)
+    expect(second.onError).not.toHaveBeenCalled()
     expect(second.onTranscript).not.toHaveBeenCalled()
     expect(draftText('chat:A')).toBeNull()
   })

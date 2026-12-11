@@ -10,7 +10,7 @@ import { tabHash, useDetailRoute, useShellTab, type ShellTab } from './routes'
 import { back, backLabel, openRun, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
 import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
-import { RecordingElsewhere } from '../components/ComposerControls'
+import { RecordingElsewhere, SavedClipNote, PendingNotice } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
 import { BackIcon, ChatIcon, CrewIcon, DispatchIcon, FleetIcon, TerminalIcon, WorkspaceIcon } from './TabIcons'
 
@@ -145,9 +145,20 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
         )}
       </div>
 
-      {liveRecording && (
+      {(liveRecording || dictated.pending.length > 0 || dictated.pendingNotice) && (
         <div className="shell-dictation">
-          <RecordingElsewhere label={liveRecording.label} onStop={() => dictation.stop(liveRecording.key)} />
+          {liveRecording && <RecordingElsewhere label={liveRecording.label} onStop={() => dictation.stop(liveRecording.key)} />}
+          {dictated.pending.map((clip) => (
+            <SavedClipNote
+              key={clip.id}
+              label={clip.label}
+              onRetry={() => void dictation.retryPending(clip.id)}
+              onDiscard={() => void dictation.discardPending(clip.id)}
+            />
+          ))}
+          {dictated.pendingNotice && (
+            <PendingNotice message={dictated.pendingNotice} onDismiss={() => dictation.dismissPendingNotice()} />
+          )}
         </div>
       )}
 
