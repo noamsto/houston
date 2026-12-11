@@ -2,14 +2,20 @@ package speech
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func newTestNarrator(t *testing.T, up *fakeUpstream, voice string) *Narrator {
@@ -121,7 +127,7 @@ func TestClipNoSuchPart(t *testing.T) {
 	text := prose(80)
 	parts, _ := Speakable(text)
 
-	for _, part := range []int{len(parts), len(parts) + 3, -1} {
+	for _, part := range []int{len(parts) + 1, len(parts) + 3, -1} {
 		if _, err := n.Clip(context.Background(), text, part, ""); !errors.Is(err, ErrNoSuchPart) {
 			t.Fatalf("part %d: err = %v, want ErrNoSuchPart", part, err)
 		}
@@ -148,13 +154,14 @@ func TestClipETag(t *testing.T) {
 	up := newSpeechUpstream(t)
 	n := newTestNarrator(t, up, "Kore")
 	short := prose(33)
+	parts, _ := Speakable(short)
 
 	clip, err := n.Clip(context.Background(), short, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if clip.Parts != 1 {
-		t.Fatalf("Parts = %d, want 1", clip.Parts)
+	if want := len(parts) + 1; clip.Parts != want {
+		t.Fatalf("Parts = %d, want %d", clip.Parts, want)
 	}
 	if len(clip.ETag) != 34 || !strings.HasPrefix(clip.ETag, `"`) || !strings.HasSuffix(clip.ETag, `"`) {
 		t.Fatalf("ETag = %s, want a quoted 32-char string", clip.ETag)
@@ -166,7 +173,7 @@ func TestClipETag(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !again.NotModified || again.WAV != nil || again.ETag != clip.ETag || again.Parts != 1 {
+		if !again.NotModified || again.WAV != nil || again.ETag != clip.ETag || again.Parts != clip.Parts {
 			t.Fatalf("If-None-Match %s: NotModified %v, %d bytes, ETag %s, Parts %d",
 				inm, again.NotModified, len(again.WAV), again.ETag, again.Parts)
 		}
@@ -184,8 +191,9 @@ func TestClipETag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if grown.Parts != 2 {
-		t.Fatalf("grown Parts = %d, want 2", grown.Parts)
+	grownParts, _ := Speakable(prose(40))
+	if want := len(grownParts) + 1; grown.Parts != want {
+		t.Fatalf("grown Parts = %d, want %d", grown.Parts, want)
 	}
 	if grown.NotModified || grown.ETag == clip.ETag {
 		t.Fatalf("the ETag did not change when Parts grew: %s", grown.ETag)
@@ -208,13 +216,16 @@ func TestClipTruncated(t *testing.T) {
 	up := newSpeechUpstream(t)
 	n := newTestNarrator(t, up, "Kore")
 	text := prose(300)
+	parts, _ := Speakable(text)
 
-	clip, err := n.Clip(context.Background(), text, MaxParts-1, "")
+	// The served count is one higher than Speakable's: the last served index is
+	// len(parts), the truncated Speakable part with its note.
+	clip, err := n.Clip(context.Background(), text, len(parts), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if clip.Parts != MaxParts || !clip.Truncated {
-		t.Fatalf("Parts %d, Truncated %v; want %d, true", clip.Parts, clip.Truncated, MaxParts)
+	if want := len(parts) + 1; clip.Parts != want || !clip.Truncated {
+		t.Fatalf("Parts %d, Truncated %v; want %d, true", clip.Parts, clip.Truncated, want)
 	}
 	if !strings.HasSuffix(spokenText(t, up), wantNote) {
 		t.Fatalf("the last part does not end with the truncation note: %q", spokenText(t, up))
@@ -280,6 +291,199 @@ func TestClipLexiconRewritesSpokenText(t *testing.T) {
 	}
 	if overAgain.ETag != over.ETag {
 		t.Fatalf("second override ETag %s, want %s", overAgain.ETag, over.ETag)
+	}
+}
+
+func TestClipFirstPartIsShort(t *testing.T) {
+	up := newSpeechUpstream(t)
+	n := newTestNarrator(t, up, "Kore")
+	text := prose(80)
+	parts, _ := Speakable(text)
+
+	first, err := n.Clip(context.Background(), text, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := utf8.RuneCountInString(spokenText(t, up)); got > firstPartRunes {
+		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, firstPartRunes)
+	}
+	if want := len(parts) + 1; first.Parts != want {
+		t.Fatalf("Parts = %d, want %d (Speakable gives %d)", first.Parts, want, len(parts))
+	}
+
+	walk := make([]string, 0, first.Parts)
+	for p := 0; p < first.Parts; p++ {
+		if _, err := n.Clip(context.Background(), text, p, ""); err != nil {
+			t.Fatalf("part %d: %v", p, err)
+		}
+		walk = append(walk, spokenText(t, up))
+	}
+	got := strings.Join(strings.Fields(strings.Join(walk, " ")), " ")
+	want := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+	if got != want {
+		t.Fatalf("served parts joined = %q, want %q", got, want)
+	}
+}
+
+func TestClipServesPartZeroWithoutLaterParts(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		count  int
+		spoken []string
+	)
+	release := make(chan struct{})
+	body := `{"steps":[{"type":"model_output","content":[{"type":"audio",` +
+		`"mime_type":"audio/wav","data":"` + base64.StdEncoding.EncodeToString(riffClip()) + `"}]}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			Input []struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"input"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		var sent string
+		if len(req.Input) > 0 && len(req.Input[0].Content) > 0 {
+			sent = req.Input[0].Content[0].Text
+		}
+		mu.Lock()
+		count++
+		n := count
+		spoken = append(spoken, sent)
+		mu.Unlock()
+		if n > 1 {
+			// Part 0 must not wait on a later part; block a second call so the
+			// test fails on the call count rather than on slow synthesis.
+			<-release
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+
+	g := NewGemini(srv.URL, "test-key-123-abcdefghij", 2*time.Second)
+	c := NewCache(filepath.Join(t.TempDir(), "speech-cache"), 1<<20, 2*time.Second)
+	n := NewNarrator(g, c, "test-tts-model", "Kore")
+	t.Cleanup(n.Close)
+	t.Cleanup(func() { close(release) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
+	defer cancel()
+	clip, err := n.Clip(ctx, prose(80), 0, "")
+	if err != nil {
+		t.Fatalf("Clip(part 0) = %v", err)
+	}
+	if len(clip.WAV) == 0 {
+		t.Fatal("Clip(part 0) returned no WAV")
+	}
+	if clip.Parts <= 1 {
+		t.Fatalf("Parts = %d, want > 1", clip.Parts)
+	}
+
+	mu.Lock()
+	calls := count
+	first := ""
+	if len(spoken) > 0 {
+		first = spoken[0]
+	}
+	mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("upstream calls = %d, want 1", calls)
+	}
+	if first == "" {
+		t.Fatal("the upstream request carried no text")
+	}
+	if got := utf8.RuneCountInString(first); got > firstPartRunes {
+		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, firstPartRunes)
+	}
+}
+
+// TestSplitFirstPart pins the hard-cut fallback of the first-part split: when
+// no sentence boundary fits under firstPartRunes, the head is cut inside a
+// sentence and the two halves still carry every word of p.
+func TestSplitFirstPart(t *testing.T) {
+	tests := []struct {
+		name string
+		p    string
+		ok   bool // splitFirstPart's verdict; partsFor must keep p whole when false
+	}{
+		{
+			// One 601-rune token with no spaces: no sentence boundary, no
+			// whitespace to cut at, so the head is exactly firstPartRunes.
+			name: "one long token",
+			p:    strings.Repeat("x", 601),
+			ok:   true,
+		},
+		{
+			// 201 runes: rune 200 is a space and the last rune is its own
+			// token, so the cut drops the space and leaves a one-rune tail.
+			name: "one-rune tail after the cut",
+			p:    strings.Repeat("a", 199) + " b",
+			ok:   true,
+		},
+		{
+			// One 590-rune sentence that cannot fit under the cap: hard cut.
+			name: "long sentence",
+			p:    strings.Repeat("a", 585) + " bcd.",
+			ok:   true,
+		},
+		{
+			// At the cap: nothing to split.
+			name: "exactly at the cap",
+			p:    strings.Repeat("b", 200),
+			ok:   false,
+		},
+		{
+			// Well under the cap: nothing to split.
+			name: "short",
+			p:    strings.Repeat("c", 40),
+			ok:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := utf8.RuneCountInString(tt.p); got > 0 && tt.ok && got <= firstPartRunes {
+				t.Fatalf("the fixture is %d runes, too short to force a split", got)
+			}
+			head, tail, ok := splitFirstPart(tt.p)
+			if ok != tt.ok {
+				t.Fatalf("splitFirstPart(%d runes) ok = %v, want %v (head %q, tail %q)",
+					utf8.RuneCountInString(tt.p), ok, tt.ok, head, tail)
+			}
+			if !ok {
+				// partsFor keeps a part 0 that does not split as one part.
+				parts, _ := partsFor(tt.p)
+				if len(parts) != 1 {
+					t.Fatalf("partsFor(%d runes) = %d parts, want 1", utf8.RuneCountInString(tt.p), len(parts))
+				}
+				if got := utf8.RuneCountInString(parts[0]); got > firstPartRunes {
+					t.Fatalf("the single part is %d runes, want ≤ %d", got, firstPartRunes)
+				}
+				if got, want := strings.Join(strings.Fields(parts[0]), " "), strings.Join(strings.Fields(tt.p), " "); got != want {
+					t.Fatalf("the single part reads %q, want %q", got, want)
+				}
+				return
+			}
+			if got := utf8.RuneCountInString(head); got > firstPartRunes {
+				t.Fatalf("head = %d runes, want ≤ %d", got, firstPartRunes)
+			}
+			if head == "" || tail == "" {
+				t.Fatalf("head %q, tail %q; want both non-empty", head, tail)
+			}
+			// Content is preserved either way: a cut inside a token concatenates
+			// back to p exactly, a cut at whitespace drops that one space (or
+			// inserts the join space), so its words must match p's.
+			words := strings.Join(strings.Fields(head+" "+tail), " ")
+			if want := strings.Join(strings.Fields(tt.p), " "); words != want && head+tail != tt.p {
+				t.Fatalf("head + tail read %q (%d + %d runes), want the words of p: %q",
+					words, utf8.RuneCountInString(head), utf8.RuneCountInString(tail), want)
+			}
+		})
 	}
 }
 

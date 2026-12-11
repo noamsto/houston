@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendImages, sendKey, sendText, terminalKey, type TerminalAddress } from '../api/terminal'
-import { AttachButton, DropOverlay, SendButton, VoiceButton } from './ComposerControls'
+import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
 import { autoGrow, useVoiceInput } from './composerHooks'
 import type { ToolCall } from '../fleet/chatModel'
 import { QuickCommands } from './QuickCommands'
@@ -70,7 +70,7 @@ const errorStyle: React.CSSProperties = {
 
 export function MobileInputBar({ address, choices, inputText, agent, runAgent, runState, suggestion, draftKey, question }: Props) {
   const [text, setText, clearIf] = useComposerDraft(draftKey !== undefined ? `run:${draftKey}` : terminalKey(address))
-  const { staged, stage, remove, clear: clearStaged } = useStagedImage()
+  const { staged, stageFiles, stagePending, staging, remove, clear: clearStaged } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
@@ -83,7 +83,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleSend = async () => {
-    if (sendingRef.current) return
+    if (sendingRef.current || stagePending()) return
     const sent = text
     const line = sent.trim()
     sendingRef.current = true
@@ -130,7 +130,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   }, [address, reportKeyError])
 
   const prefill = (value: string) => {
-    if (text.trim() || staged.length > 0) return false
+    if (text.trim() || staged.length > 0 || stagePending()) return false
     setText(value)
     textareaRef.current?.focus()
     return true
@@ -142,7 +142,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   }, [setText])
   const voice = useVoiceInput(onTranscript, setSendError)
 
-  const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     // Reset so the same file can be selected again
     e.target.value = ''
@@ -152,18 +152,26 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
       setSendError('busy — pick the file again')
       return
     }
-    const skipped = stage(files)
-    if (skipped > 0) setSendError(skippedMessage(skipped))
+    try {
+      const skipped = await stageFiles(files)
+      if (skipped > 0) setSendError(skippedMessage(skipped))
+    } catch {
+      setSendError('could not attach that image')
+    }
   }
 
   const composerRef = useRef<HTMLDivElement>(null)
-  const attachFiles = useCallback((files: File[]) => {
+  const attachFiles = useCallback(async (files: File[]) => {
     if (sendingRef.current) {
       setSendError('busy — attach the file again')
       return
     }
-    setSendError(stageDropped(files, stage))
-  }, [stage])
+    try {
+      setSendError(await stageDropped(files, stageFiles))
+    } catch {
+      setSendError('could not attach that image')
+    }
+  }, [stageFiles])
   const dropping = useFileDrop(composerRef, true, attachFiles)
 
   return (
@@ -273,8 +281,11 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
                 </div>
               )}
 
+              {voice.transcribing && <TranscribingPanel />}
+
               <textarea
                 className="composer-field"
+                dir="auto"
                 ref={textareaRef}
                 value={text}
                 readOnly={voice.transcribing}
@@ -303,12 +314,12 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
               />
 
               <div className="composer-actions">
-                <input ref={fileInputRef} type="file" multiple onChange={handleFileAttach} style={{ display: 'none' }} />
-                <AttachButton onClick={() => fileInputRef.current?.click()} disabled={sending} />
+                <input ref={fileInputRef} type="file" multiple accept="image/*" onChange={(e) => void handleFileAttach(e)} style={{ display: 'none' }} />
+                <AttachButton onClick={() => fileInputRef.current?.click()} disabled={sending || staging} />
                 {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} onClick={voice.toggle} />}
                 {commandsToggle}
                 <div className="composer-spacer" />
-                <SendButton onClick={() => void handleSend()} disabled={sending} />
+                <SendButton onClick={() => void handleSend()} disabled={sending || staging} />
               </div>
             </>
           )}

@@ -47,10 +47,13 @@ func (c *claude) Engine() string { return "claude-code" }
 // an error.
 type claudeRecord struct {
 	Type             string          `json:"type"`
+	UUID             string          `json:"uuid"`
+	ParentUUID       string          `json:"parentUuid"`
 	Timestamp        string          `json:"timestamp"`
 	IsSidechain      bool            `json:"isSidechain"`
 	IsMeta           bool            `json:"isMeta"`
 	IsCompactSummary bool            `json:"isCompactSummary"`
+	TurnOrigin       string          `json:"turnOrigin"`
 	Message          *claudeMessage  `json:"message"`
 	Origin           *claudeOrigin   `json:"origin"`
 	Attachment       *claudeAttach   `json:"attachment"`
@@ -135,7 +138,7 @@ func (c *claude) decodeLine(line []byte, lineOffset int64, dir, sid string) []Up
 }
 
 func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, dir, sid string) []Update {
-	if rec.IsMeta || rec.Message == nil {
+	if rec.Message == nil {
 		return nil
 	}
 
@@ -144,12 +147,25 @@ func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, di
 		return nil
 	}
 
+	// An isMeta record is never a prompt: the only shape it can emit is a
+	// harness envelope, and anything else is dropped.
+	if rec.IsMeta {
+		t, k := joinTextBlocks(text, blocks, isArray)
+		if !k {
+			return nil
+		}
+		if origin, harness := harnessEnvelope(rec, t); harness {
+			return []Update{userChunk(nextID(), ts, t, userMeta(origin, "", rec.ParentUUID))}
+		}
+		return nil
+	}
+
 	if rec.IsCompactSummary {
 		t, k := joinTextBlocks(text, blocks, isArray)
 		if !k {
 			return nil
 		}
-		return []Update{userChunk(nextID(), ts, t, map[string]any{"origin": "claude-compaction"})}
+		return []Update{userChunk(nextID(), ts, t, userMeta("claude-compaction", rec.UUID, ""))}
 	}
 
 	if isArray {
@@ -172,26 +188,60 @@ func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, di
 			if !k {
 				return nil
 			}
-			return []Update{userChunk(nextID(), ts, t, nil)}
+			return []Update{userChunk(nextID(), ts, t, userMeta("", rec.UUID, ""))}
 		case "task-notification":
 			t, k := joinTextBlocks(text, blocks, isArray)
 			if !k {
 				return nil
 			}
-			return []Update{userChunk(nextID(), ts, t, map[string]any{"origin": "task-notification"})}
+			return []Update{userChunk(nextID(), ts, t, userMeta("task-notification", "", rec.ParentUUID))}
 		default:
 			c.logOnce(rec.Origin.Kind)
 			return nil
 		}
 	}
 
-	// Older Claude Code writes no origin: a human prompt is then plain text
-	// not starting with "<".
+	// Older Claude Code writes no origin. A human prompt is then plain text not
+	// starting with "<"; a harness-injected record is a harness envelope (see
+	// harnessEnvelope). Any other "<"-prefixed text is a shape the reader
+	// doesn't know.
 	t, ok := joinTextBlocks(text, blocks, isArray)
-	if !ok || strings.HasPrefix(t, "<") {
+	if !ok {
 		return nil
 	}
-	return []Update{userChunk(nextID(), ts, t, nil)}
+	if origin, harness := harnessEnvelope(rec, t); harness {
+		return []Update{userChunk(nextID(), ts, t, userMeta(origin, "", rec.ParentUUID))}
+	}
+	if strings.HasPrefix(t, "<") {
+		c.logOnce("prefix:" + prefixTag(t))
+		return nil
+	}
+	return []Update{userChunk(nextID(), ts, t, userMeta("", rec.UUID, ""))}
+}
+
+// harnessEnvelope reports whether a record with no origin.kind is
+// harness-injected, and which origin names it. Only two shapes exist: a
+// <task-notification> block (or turnOrigin "task_notification", the same
+// wake-up marked only there) and a <system-reminder> block. It is shared by
+// the isMeta records and the legacy no-origin ones.
+func harnessEnvelope(rec claudeRecord, t string) (origin string, harness bool) {
+	switch {
+	case rec.TurnOrigin == "task_notification" || strings.HasPrefix(t, "<task-notification"):
+		return "task-notification", true
+	case strings.HasPrefix(t, "<system-reminder"):
+		return "system-reminder", true
+	}
+	return "", false
+}
+
+// prefixTag names a "<"-prefixed text the reader doesn't know, for logOnce:
+// its leading tag, e.g. <some-tag> from "<some-tag>body".
+func prefixTag(t string) string {
+	tag, _, _ := strings.Cut(t, ">")
+	if i := strings.IndexAny(tag, " \t\n<"); i > 0 {
+		tag = tag[:i]
+	}
+	return tag
 }
 
 func (c *claude) toolResultUpdate(b claudeBlock, rec claudeRecord, ts int64, id string, dir, sid string) Update {
@@ -269,7 +319,7 @@ func decodeAttachment(rec claudeRecord, ts int64, nextID func() string) []Update
 	if a == nil || a.Type != "queued_command" || a.CommandMode != "prompt" {
 		return nil
 	}
-	return []Update{userChunk(nextID(), ts, a.Prompt, nil)}
+	return []Update{userChunk(nextID(), ts, a.Prompt, userMeta("", rec.UUID, ""))}
 }
 
 // decodeQueueOperation maps Claude's input-queue log rows so Chat can tell a
@@ -551,6 +601,28 @@ func userChunk(id string, ts int64, text string, meta map[string]any) Update {
 		Content:       []Content{textContent(text)},
 		Meta:          meta,
 	}
+}
+
+// userMeta builds a user chunk's _meta. origin names a chunk that came from
+// something other than the owner's typed prompt; entryId is the raw transcript
+// entry id of the record the chunk came from, parentId the entry id of the
+// record an injected chunk was appended to. Empty values are never written: a
+// consumer compares ids, and "" must not match "".
+func userMeta(origin, entryID, parentID string) map[string]any {
+	m := map[string]any{}
+	if origin != "" {
+		m["origin"] = origin
+	}
+	if entryID != "" {
+		m["entryId"] = entryID
+	}
+	if parentID != "" {
+		m["parentId"] = parentID
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 func subagentFileExists(dir, sid, agentID string) bool {

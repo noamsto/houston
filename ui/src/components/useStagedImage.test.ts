@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { MAX_STAGED_BYTES, readBase64, skippedMessage, useStagedImage, type StageLimits } from './useStagedImage'
 
 const png = (name: string) => new File(['x'], name, { type: 'image/png' })
@@ -197,5 +197,68 @@ describe('skippedMessage', () => {
 describe('readBase64', () => {
   it('returns the file bytes as bare base64', async () => {
     expect(await readBase64(new File(['hello'], 'h.txt', { type: 'text/plain' }))).toBe('aGVsbG8=')
+  })
+})
+
+describe('useStagedImage stageFiles one decode at a time', () => {
+  // happy-dom has no image decode; the stub is put back afterwards, as normalizeImage.test.ts does.
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  const stubGlobal = (key: string, value: unknown) => {
+    if (!saved.has(key)) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
+  }
+
+  afterEach(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete (globalThis as Record<string, unknown>)[key]
+    }
+    saved.clear()
+  })
+
+  it('queues a second attach behind the first and holds staging until the last settles', async () => {
+    // Each decode resolves only when the test says so, so the overlap is explicit.
+    const decodes: ((bitmap: ImageBitmap) => void)[] = []
+    const decode = vi.fn(() => new Promise<ImageBitmap>((resolve) => decodes.push(resolve)))
+    stubGlobal('createImageBitmap', decode)
+    const bitmap = () => ({ width: 4000, height: 3000, close: vi.fn() }) as unknown as ImageBitmap
+    const a = new File(['a'], 'a.HEIC', { type: 'image/heic' })
+    const b = new File(['b'], 'b.HEIC', { type: 'image/heic' })
+    const { result } = renderHook(() => useStagedImage())
+    // The stem survives the rename a conversion may do.
+    const stems = () => result.current.staged.map((s) => s.file.name.replace(/\.[^.]+$/, ''))
+
+    let first!: Promise<number>
+    let second!: Promise<number>
+    act(() => {
+      first = result.current.stageFiles([a])
+      second = result.current.stageFiles([b])
+    })
+
+    // Only one decode is running: the second file waits for the first.
+    await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+    expect(result.current.staging).toBe(true)
+    expect(result.current.stagePending()).toBe(true)
+    expect(result.current.staged).toEqual([])
+
+    await act(async () => {
+      decodes[0](bitmap())
+      await first
+    })
+
+    // The first attach settled, but the second is still decoding: the gate stays shut.
+    expect(result.current.staging).toBe(true)
+    expect(result.current.stagePending()).toBe(true)
+    await waitFor(() => expect(decode).toHaveBeenCalledTimes(2))
+    expect(stems()).toEqual(['a'])
+
+    await act(async () => {
+      decodes[1](bitmap())
+      await second
+    })
+
+    expect(stems()).toEqual(['a', 'b'])
+    expect(result.current.staging).toBe(false)
+    expect(result.current.stagePending()).toBe(false)
   })
 })

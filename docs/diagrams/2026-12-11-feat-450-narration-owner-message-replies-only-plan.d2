@@ -1,0 +1,29 @@
+direction: down
+
+readers: Readers (changed) {
+  claude: claude.go / decodeUser
+  claude.note: "system-reminder + turnOrigin:task_notification"
+  pi: pi.go / decodePiLine
+  pi.note: "custom_message + role custom"
+  meta: "_meta.origin / entryId / parentId"
+}
+
+fold: chatModel.ts {
+  build: buildItems
+  kinds: "owner | wake | neutral | hidden"
+  turn: "turn + turnEntryIds (parentId rule)"
+  item: "AssistantItem { narrate?: false }"
+}
+
+play: useNarration.ts {
+  listen: listenCandidates
+  rule: "narrate !== false"
+}
+
+speak: narrated reply {"shape": sql_cylinder, "label": "NarrationPlayer -> /chat/speech"}
+
+claude -> fold
+pi -> fold
+fold -> play
+fold -> hidden: "hidden origins: no item, still a boundary"
+play -> speak

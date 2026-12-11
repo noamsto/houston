@@ -168,7 +168,8 @@ func sentence(s string) string {
 
 // inline turns the markup inside one block into plain words. Constructs that
 // hide structure behind punctuation (links, code, urls) are resolved first so
-// later rules see only their spoken form.
+// later rules see only their spoken form, and a clock time is spoken as words
+// only once those are gone.
 func inline(s string) string {
 	s = commentRe.ReplaceAllString(s, " ")
 	s = autolinkRe.ReplaceAllString(s, "$1")
@@ -188,6 +189,7 @@ func inline(s string) string {
 	})
 	s = urlRe.ReplaceAllStringFunc(s, spokenURL)
 	s = pathRe.ReplaceAllStringFunc(s, lastSegment)
+	s = speakClocks(s)
 	s = uuidRe.ReplaceAllString(s, "an id")
 	s = hexRe.ReplaceAllStringFunc(s, func(m string) string {
 		if strings.IndexFunc(m, unicode.IsDigit) >= 0 && strings.IndexFunc(m, unicode.IsLetter) >= 0 {

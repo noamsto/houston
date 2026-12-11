@@ -3,16 +3,19 @@ package server
 import (
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/noamsto/houston/mode"
 	"github.com/noamsto/houston/runs"
@@ -458,6 +461,161 @@ func TestTranscribeRejectsBadRequests(t *testing.T) {
 	}
 }
 
+// transcribeLines returns the "transcribe" lines logged after the first
+// len(before) bytes of out, each as its key/value pairs.
+func transcribeLines(before, out string) []map[string]string {
+	since, ok := strings.CutPrefix(out, before)
+	if !ok {
+		return nil
+	}
+	var lines []map[string]string
+	for line := range strings.SplitSeq(since, "\n") {
+		if !strings.Contains(line, "msg=transcribe") {
+			continue
+		}
+		fields := map[string]string{}
+		for tok := range strings.FieldsSeq(line) {
+			k, v, ok := strings.Cut(tok, "=")
+			if ok {
+				fields[k] = strings.Trim(v, `"`)
+			}
+		}
+		lines = append(lines, fields)
+	}
+	return lines
+}
+
+func TestTranscribeLogsTiming(t *testing.T) {
+	const (
+		clip       = "RIFFdictation-clip-bytes\x00\x01"
+		transcript = "open the fleet view"
+	)
+
+	var buf lockedBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	type wantLine struct {
+		backend string
+		status  int
+		bytes   int
+		runes   int
+		encode  bool // the encode stage must be a non-zero duration
+	}
+	check := func(t *testing.T, before string, want wantLine) {
+		t.Helper()
+		lines := transcribeLines(before, buf.String())
+		if len(lines) != 1 {
+			t.Fatalf("got %d transcribe lines for one request, want 1: %q", len(lines), buf.String())
+		}
+		line := lines[0]
+		for _, key := range []string{"backend", "bytes", "recv", "prompt", "encode", "upstream", "total", "status", "runes"} {
+			if v, ok := line[key]; !ok || v == "" {
+				t.Errorf("line has no %s: %q", key, line)
+			}
+		}
+		for key, wantVal := range map[string]string{
+			"backend": want.backend,
+			"bytes":   strconv.Itoa(want.bytes),
+			"status":  strconv.Itoa(want.status),
+			"runes":   strconv.Itoa(want.runes),
+		} {
+			if got := line[key]; got != wantVal {
+				t.Errorf("line %s = %q, want %q", key, got, wantVal)
+			}
+		}
+		d := map[string]time.Duration{}
+		for _, key := range []string{"recv", "prompt", "encode", "upstream", "total"} {
+			v, err := time.ParseDuration(line[key])
+			if err != nil {
+				t.Errorf("line %s = %q, want a duration (%v)", key, line[key], err)
+			}
+			d[key] = v
+		}
+		if want.encode && d["encode"] <= 0 {
+			t.Errorf("line encode = %q, want a non-zero duration", line["encode"])
+		}
+		if d["total"] < d["recv"]+d["prompt"]+d["upstream"] {
+			t.Errorf("total %q is below recv %q + prompt %q + upstream %q",
+				line["total"], line["recv"], line["prompt"], line["upstream"])
+		}
+		for _, leak := range []string{clip, transcript, transcribeKey, geminiTestKey} {
+			if strings.Contains(buf.String(), leak) {
+				t.Errorf("log carries %q: %q", leak, buf.String())
+			}
+		}
+	}
+
+	t.Run("openai", func(t *testing.T) {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"text":"`+transcript+`"}`)
+		}))
+		defer up.Close()
+		s := newTranscribeServer(t, up.URL+"/v1/audio/transcriptions", transcribeKey)
+		before := buf.String()
+		if rec := serve(s, transcribeRequest("POST", "audio/webm", clip)); rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		check(t, before, wantLine{
+			backend: "openai", status: http.StatusOK,
+			bytes: len(clip), runes: utf8.RuneCountInString(transcript), encode: true,
+		})
+	})
+
+	t.Run("gemini", func(t *testing.T) {
+		up := &geminiUpstream{reply: transcript}
+		srv := httptest.NewServer(up)
+		defer srv.Close()
+		s := newGeminiTranscribeServer(t, srv.URL, time.Second)
+		before := buf.String()
+		if rec := serve(s, transcribeRequest("POST", "audio/webm", clip)); rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		check(t, before, wantLine{
+			backend: "gemini", status: http.StatusOK,
+			bytes: len(clip), runes: utf8.RuneCountInString(transcript), encode: true,
+		})
+	})
+
+	t.Run("openai upstream error", func(t *testing.T) {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota"}}`)
+		}))
+		defer up.Close()
+		s := newTranscribeServer(t, up.URL, transcribeKey)
+		before := buf.String()
+		if rec := serve(s, transcribeRequest("POST", "audio/webm", clip)); rec.Code != http.StatusBadGateway {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		check(t, before, wantLine{backend: "openai", status: http.StatusBadGateway, bytes: len(clip)})
+	})
+
+	t.Run("gemini upstream error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota"}}`)
+		}))
+		defer srv.Close()
+		s := newGeminiTranscribeServer(t, srv.URL, time.Second)
+		before := buf.String()
+		if rec := serve(s, transcribeRequest("POST", "audio/webm", clip)); rec.Code != http.StatusBadGateway {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		check(t, before, wantLine{backend: "gemini", status: http.StatusBadGateway, bytes: len(clip)})
+	})
+
+	t.Run("rejected", func(t *testing.T) {
+		s := newTranscribeServer(t, "http://127.0.0.1:1", "")
+		before := buf.String()
+		if rec := serve(s, transcribeRequest("POST", "text/plain", clip)); rec.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		check(t, before, wantLine{backend: "openai", status: http.StatusUnsupportedMediaType})
+	})
+}
+
 func TestTranscribeUnconfigured(t *testing.T) {
 	s := newReplyServer(t, nil)
 	s.auth.token = transcribeToken
@@ -617,6 +775,27 @@ func TestCheckSuperName(t *testing.T) {
 	} {
 		if got, err := CheckSuperName(in); err == nil {
 			t.Errorf("%s: accepted %q", name, got)
+		}
+	}
+}
+
+func TestCheckVoiceGender(t *testing.T) {
+	for _, tc := range []struct{ flag, voice, want string }{
+		{"", "Sulafat", "f"},
+		{"", "Puck", "m"},
+		{"", "Nobody", ""},
+		{"", "", ""},
+		{"f", "Puck", "f"},
+		{"m", "Sulafat", "m"},
+	} {
+		got, err := CheckVoiceGender(tc.flag, tc.voice)
+		if err != nil || got != tc.want {
+			t.Errorf("CheckVoiceGender(%q, %q) = %q, %v; want %q", tc.flag, tc.voice, got, err, tc.want)
+		}
+	}
+	for _, flag := range []string{"F", "x", " f", "f ", "m\n"} {
+		if got, err := CheckVoiceGender(flag, "Sulafat"); err == nil {
+			t.Errorf("CheckVoiceGender(%q) = %q; want an error", flag, got)
 		}
 	}
 }

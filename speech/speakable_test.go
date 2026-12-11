@@ -205,3 +205,62 @@ func TestSpeakableNoAngleBrackets(t *testing.T) {
 		}
 	}
 }
+
+func TestSpeakableClockTimes(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"hebrew quarter to", "נפגשים ב-14:45", []string{"נפגשים ב-רבע לשלוש אחר הצהריים"}},
+		{"english half past", "at 09:30", []string{"at half past nine"}},
+		{"hebrew minutes past", "הפגישה ב-16:20", []string{"הפגישה ב-ארבע ועשרים אחר הצהריים"}},
+		{"english minutes to", "23:40", []string{"twenty to twelve at night"}},
+		{"minutes after midnight", "00:05", []string{"five past twelve at night"}},
+		{"noon", "12:00", []string{"twelve"}},
+		{"hebrew noon", "בשעה 12:00", []string{"בשעה שתים עשרה"}},
+		{"quarter past", "08:15", []string{"a quarter past eight"}},
+		{"quarter to", "11:45", []string{"a quarter to twelve"}},
+		{"hour at night", "23:00", []string{"eleven at night"}},
+		{"utc suffix", "05:20Z", []string{"twenty past five at night UTC"}},
+		{"utc word", "05:20 UTC", []string{"twenty past five at night UTC"}},
+		{"seconds dropped", "14:45:30", []string{"a quarter to three in the afternoon"}},
+		{"three digit seconds stay", "1:23:456", []string{"1:23:456"}},
+		{"four field number stays", "00:11:22:33", []string{"00:11:22:33"}},
+		{"glued pm time", "3:30pm", []string{"half past three in the afternoon"}},
+		{"spaced pm time", "3:30 PM", []string{"half past three in the afternoon"}},
+		{"am time", "10:30 am", []string{"half past ten in the morning"}},
+		{"midnight am", "12:30 AM", []string{"half past twelve at night"}},
+		{"noon pm", "12:30 PM", []string{"half past twelve in the afternoon"}},
+		{"hebrew quarter past", "בשעה 08:15", []string{"בשעה שמונה ורבע"}},
+		{"hebrew morning", "בשעה 10:30 AM", []string{"בשעה עשר וחצי בבוקר"}},
+		{"hebrew evening", "בשעה 19:30", []string{"בשעה שבע וחצי בערב"}},
+		{"hebrew night", "בשעה 03:15", []string{"בשעה שלוש ורבע בלילה"}},
+		{"pm evening", "6:30 PM", []string{"half past six in the evening"}},
+		{"afternoon boundary", "5:30 PM", []string{"half past five in the afternoon"}},
+		{"evening hour", "18:30", []string{"half past six in the evening"}},
+		{"hebrew evening hour", "בשעה 18:30", []string{"בשעה שש וחצי בערב"}},
+		{"hebrew prefix letter", "ב14:45", []string{"ברבע לשלוש אחר הצהריים"}},
+		{"one digit hour", "at 9:05", []string{"at five past nine"}},
+		{"two times", "from 14:45 to 16:20", []string{"from a quarter to three in the afternoon to twenty past four in the afternoon"}},
+		{"ratio stays", "ratio 3:1", []string{"ratio 3:1"}},
+		{"long ratio stays", "1:2:3", []string{"1:2:3"}},
+		{"version stays", "v10:5", []string{"v10:5"}},
+		{"two digit version stays", "v10:50", []string{"v10:50"}},
+		{"iso timestamp stays", "2026-12-01T10:30:00Z", []string{"2026-12-01T10:30:00Z"}},
+		{"file line stays", "see a.go:12", []string{"see a.go:12"}},
+		{"hour out of range stays", "24:00", []string{"24:00"}},
+		{"minute out of range stays", "12:60", []string{"12:60"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, truncated := Speakable(c.in)
+			if truncated {
+				t.Error("truncated = true")
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Speakable(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}

@@ -18,11 +18,16 @@ vi.mock('../api/transcribe', () => ({
 }))
 
 // Narration capability and clips are scripted per test; off unless a test turns it on.
-const speech = vi.hoisted(() => ({ enabled: false, part: vi.fn() }))
+const speech = vi.hoisted(() => ({ enabled: false, gender: null as 'f' | 'm' | null, part: vi.fn() }))
 vi.mock('../api/speech', () => ({
   fetchSpeechEnabled: () => Promise.resolve(speech.enabled),
+  fetchVoiceGender: () => Promise.resolve(speech.gender),
   fetchSpeechPart: speech.part,
 }))
+
+// The audible cues belong to the Talk path only; dictation must never touch them.
+const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), prime: vi.fn() }))
+vi.mock('../fleet/voiceCues', () => ({ cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime }))
 
 const now = 1_800_000_000_000 // fixed ms
 const REVEAL_TICK_MS = 1000 / 16
@@ -141,7 +146,11 @@ let fake: FakeEventSourceHandle
 beforeEach(() => {
   transcribe.enabled = false
   speech.enabled = false
+  speech.gender = null
   speech.part.mockReset()
+  cues.ready.mockClear()
+  cues.sent.mockClear()
+  cues.prime.mockClear()
   localStorage.clear()
   fake = installFakeEventSource()
   mockMatchMedia(false)
@@ -174,6 +183,11 @@ describe('ChatTab', () => {
     const { container } = await renderReady({}, { page: page('e1', [textUpdate('a1', 1, 'a **note**\n\n- one\n- two')]) })
     const bubble = container.querySelector('[data-id="a1"]')!
     await waitFor(() => expect(bubble.querySelectorAll('li')).toHaveLength(2))
+  })
+
+  it('marks the composer textarea dir="auto" so a right-to-left draft reads right-to-left', async () => {
+    const { container } = await renderReady({}, { page: page('e1', []) })
+    expect(container.querySelector('.chat-composer-textarea')?.getAttribute('dir')).toBe('auto')
   })
 
   it('applies the commentary class to a dimmer assistant chunk', async () => {
@@ -602,6 +616,7 @@ describe('ChatTab', () => {
       await screen.findByText('stale')
       fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
       fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
       expect(posts(fetchMock)[0]).toMatchObject({ type: 'image', clear_first: true })
@@ -682,7 +697,11 @@ describe('ChatTab', () => {
     const textarea = () => screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
     const input = () => document.querySelector('input[type=file]') as HTMLInputElement
     const png = () => new File(['x'], 'shot.png', { type: 'image/png' })
-    const pick = () => fireEvent.change(input(), { target: { files: [png()] } })
+    // Staging normalizes the image first, so the chips land a tick after the pick.
+    const pick = async () => {
+      fireEvent.change(input(), { target: { files: [png()] } })
+      await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
+    }
     const storedDraft = () => {
       const raw = localStorage.getItem('houston-draft:chat:r1')
       return raw === null ? null : (JSON.parse(raw) as { t: string }).t
@@ -758,7 +777,7 @@ describe('ChatTab', () => {
 
     it('picking a file only stages it: no /input request, chip shown, × removes it', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
-      pick()
+      await pick()
       await waitFor(() => expect(screen.getByTestId('staged-image').textContent).toContain('shot.png'))
       expect(inputCalls(fetchMock)).toHaveLength(0)
 
@@ -769,7 +788,7 @@ describe('ChatTab', () => {
     it('Send with a chip and text posts the image, then clears the chip and the field', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'look at this' } })
-      pick()
+      await pick()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
       await waitFor(() => expect(screen.queryByTestId('staged-image')).toBeNull())
@@ -784,15 +803,54 @@ describe('ChatTab', () => {
       expect(document.querySelector('.chat-optimistic')).toBeNull()
     })
 
-    const pickTwo = () =>
+    const pickTwo = async () => {
       fireEvent.change(input(), {
         target: { files: [new File(['x'], 'a.png', { type: 'image/png' }), new File(['x'], 'b.png', { type: 'image/png' })] },
       })
+      await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
+    }
+
+    it('keeps Send disabled while a second attach is still decoding after the first settles, then stages both', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []) })
+      const decodes: ((bitmap: ImageBitmap) => void)[] = []
+      const decode = vi.fn(() => new Promise<ImageBitmap>((r) => decodes.push(r)))
+      vi.stubGlobal('createImageBitmap', decode)
+      const send = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement
+      const pick = (name: string) =>
+        fireEvent.change(input(), { target: { files: [new File(['heic'], name, { type: 'image/heic' })] } })
+      const bitmap = () => ({ width: 4000, height: 3000, close: () => {} }) as unknown as ImageBitmap
+
+      try {
+        fireEvent.change(textarea(), { target: { value: 'look at this' } })
+        pick('IMG_1.HEIC')
+        await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+        // A second attach arrives while the first is still decoding; it queues behind it.
+        pick('IMG_2.HEIC')
+        await waitFor(() => expect(send().disabled).toBe(true))
+
+        // The first attach settling must not open the gate: the second is still decoding.
+        await act(async () => decodes[0](bitmap()))
+        expect(send().disabled).toBe(true)
+        fireEvent.click(send())
+        fireEvent.keyDown(textarea(), { key: 'Enter', ctrlKey: true })
+        expect(inputCalls(fetchMock)).toHaveLength(0)
+        expect(screen.queryByRole('alert')).toBeNull()
+
+        await act(async () => decodes[1](bitmap()))
+        await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
+        const chips = screen.getAllByTestId('staged-image')
+        expect(chips[0].textContent).toContain('IMG_1')
+        expect(chips[1].textContent).toContain('IMG_2')
+        expect(send().disabled).toBe(false)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
 
     it('two files in one pick show two chips; one Send posts both in order with the text', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'both' } })
-      pickTwo()
+      await pickTwo()
       expect(screen.getAllByTestId('staged-image')).toHaveLength(2)
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
@@ -816,7 +874,7 @@ describe('ChatTab', () => {
         if (url.includes('/input')) return Promise.resolve({ status: 500, ok: false, json: async () => ({}), text: async () => '' } as Response)
         return Promise.resolve(jsonResponse(page('e1', [])))
       })
-      pickTwo()
+      await pickTwo()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('HTTP 500'))
       expect(screen.getAllByTestId('staged-image')).toHaveLength(2)
@@ -824,7 +882,7 @@ describe('ChatTab', () => {
 
     it('removing one chip leaves the other', async () => {
       await renderReady({}, { page: page('e1', []) })
-      pickTwo()
+      await pickTwo()
       fireEvent.click(screen.getAllByRole('button', { name: 'Remove attachment' })[0])
       const chips = screen.getAllByTestId('staged-image')
       expect(chips).toHaveLength(1)
@@ -836,13 +894,13 @@ describe('ChatTab', () => {
       const big = new File(['x'], 'big.png', { type: 'image/png' })
       Object.defineProperty(big, 'size', { value: 40 * 1024 * 1024 })
       fireEvent.change(input(), { target: { files: [png(), big] } })
-      expect(screen.getAllByTestId('staged-image')).toHaveLength(1)
+      await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(1))
       expect(screen.getByRole('alert').textContent).toContain('1 file skipped')
     })
 
     it('Send with only a chip (no text) is allowed', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
-      pick()
+      await pick()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(screen.queryByTestId('staged-image')).toBeNull())
       expect(JSON.parse(String(inputCalls(fetchMock)[0][1].body))).toMatchObject({ type: 'image', text: '' })
@@ -855,7 +913,7 @@ describe('ChatTab', () => {
         return Promise.resolve(jsonResponse(page('e1', [])))
       })
       fireEvent.change(textarea(), { target: { value: 'look at this' } })
-      pick()
+      await pick()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('HTTP 500'))
@@ -962,6 +1020,7 @@ describe('ChatTab', () => {
         const textarea = screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
         fireEvent.change(textarea, { target: { value: 'hello' } })
         pickFile()
+        await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
         fireEvent.click(sendBtn())
         await waitFor(() => expect(sendBtn().disabled).toBe(true))
         fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
@@ -981,6 +1040,7 @@ describe('ChatTab', () => {
       const reader = stubFileReader('error')
       try {
         pickFile()
+        await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
         fireEvent.click(sendBtn())
         await waitFor(() => expect(sendBtn().disabled).toBe(true))
         await act(async () => reader.finish())
@@ -1604,6 +1664,8 @@ describe('ChatTab', () => {
         fireEvent.click(await screen.findByTitle('Voice input'))
         fireEvent.click(await screen.findByTitle('Stop recording'))
         await screen.findByTitle('Transcribing…')
+        // The plain dictation path says it in words, not only on the mic button.
+        expect(screen.getByText('Transcribing…').getAttribute('aria-live')).toBe('polite')
         expect((message() as HTMLTextAreaElement).readOnly).toBe(true)
 
         act(() => {
@@ -1614,6 +1676,8 @@ describe('ChatTab', () => {
 
         expect(transcribeClip).toHaveBeenCalledTimes(1)
         expect(localStorage.getItem(draftKey)).toBe(stored)
+        expect(cues.ready).not.toHaveBeenCalled()
+        expect(cues.sent).not.toHaveBeenCalled()
       })
 
       it('discards a recording still live when question mode begins, without transcribing it', async () => {
@@ -2125,6 +2189,8 @@ describe('narration', () => {
 
     it('offers Talk without Listen on the super run when speech is disabled, and sends the recording', async () => {
       transcribe.enabled = true
+      // The narrator voice's gender rides along in the marker (Hebrew needs it).
+      speech.gender = 'f'
       const track = { stop: vi.fn() }
       vi.stubGlobal('navigator', {
         ...navigator,
@@ -2144,7 +2210,17 @@ describe('narration', () => {
       vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'status please' })
       const view = await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
       expect(screen.queryByRole('button', { name: /^Listen/ })).toBeNull()
-      fireEvent.click(await screen.findByRole('button', { name: /^Talk/ }))
+      const talk = await screen.findByRole('button', { name: /^Talk/ })
+      expect(talk.getAttribute('aria-pressed')).toBe('false')
+      expect(talk.className).not.toContain('composer-btn--recording')
+      expect(talk.getAttribute('title')).toBe('Talk: off')
+
+      fireEvent.click(talk)
+      await act(async () => {})
+      expect(talk.getAttribute('aria-pressed')).toBe('true')
+      expect(talk.className).toContain('composer-btn--recording')
+      expect(talk.getAttribute('title')).toBe('Talk: recording')
+
       fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
 
       vi.useFakeTimers()
@@ -2153,7 +2229,28 @@ describe('narration', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
       const posts = view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
       expect(posts).toHaveLength(1)
-      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: 'status please' })
+      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: '[voice f] status please' })
+    })
+
+    it('marks the Listen toggle on and speaking while a clip plays', async () => {
+      speech.enabled = true
+      speech.part.mockResolvedValue(clip())
+      await renderReady({}, { page: page('e1', turn) })
+
+      const listen = await screen.findByRole('button', { name: 'Listen' })
+      expect(listen.getAttribute('aria-pressed')).toBe('false')
+      expect(listen.className).not.toContain('composer-btn--on')
+      expect(listen.getAttribute('title')).toBe('Listen: off')
+
+      fireEvent.click(listen)
+      expect(listen.getAttribute('aria-pressed')).toBe('true')
+      expect(listen.className).toContain('composer-btn--on')
+      expect(listen.getAttribute('title')).toBe('Listen: on')
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+      await act(async () => {})
+      expect(listen.className).toContain('composer-btn--speaking')
+      expect(listen.getAttribute('aria-pressed')).toBe('true')
     })
 
     it('narrates a reply that arrived during the turn once, after the run goes idle and the delay passes', async () => {
@@ -2218,9 +2315,9 @@ describe('narration', () => {
       expect(posts()).toHaveLength(0)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull request')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('[voice] merge the pull request')
       expect(posts()).toHaveLength(1)
-      expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: 'merge the pull request' })
+      expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: '[voice] merge the pull request' })
       expect(speech.part).not.toHaveBeenCalled()
 
       await act(async () => { await vi.advanceTimersByTimeAsync(700) })

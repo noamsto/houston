@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRef } from 'react'
 import { MobileInputBar } from './MobileInputBar'
 import { useFileDrop } from './useFileDrop'
@@ -38,9 +38,10 @@ function setup() {
 }
 
 describe('composer file drop', () => {
-  it('stages 3 dropped images in order', () => {
+  it('stages 3 dropped images in order', async () => {
     setup()
     dragEvent('drop', composer(), fileDrag([png('a.png'), png('b.png'), png('c.png')]))
+    await waitFor(() => expect(names()).toHaveLength(3))
     const got = names()
     expect(got).toHaveLength(3)
     expect(got[0]).toContain('a.png')
@@ -48,17 +49,17 @@ describe('composer file drop', () => {
     expect(got[2]).toContain('c.png')
   })
 
-  it('stages only the images of a mixed drop and reports the rest', () => {
+  it('stages only the images of a mixed drop and reports the rest', async () => {
     setup()
     dragEvent('drop', composer(), fileDrag([png('a.png'), pdf('doc.pdf'), png('b.png')]))
-    expect(names()).toHaveLength(2)
+    await waitFor(() => expect(names()).toHaveLength(2))
     expect(screen.getByTestId('send-error').textContent).toContain('1 file skipped')
   })
 
-  it('applies the total cap to a drop', () => {
+  it('applies the total cap to a drop', async () => {
     setup()
     dragEvent('drop', composer(), fileDrag([png('big.png', MAX_STAGED_BYTES), png('over.png', 10)]))
-    expect(names()).toHaveLength(1)
+    await waitFor(() => expect(names()).toHaveLength(1))
     expect(screen.getByTestId('send-error').textContent).toContain('1 file skipped')
   })
 
@@ -96,25 +97,26 @@ describe('composer file drop', () => {
     }
   })
 
-  it('reports both the cap and the non-image counts', () => {
+  it('reports both the cap and the non-image counts', async () => {
     setup()
     dragEvent('drop', composer(), fileDrag([png('big.png', MAX_STAGED_BYTES), png('over.png', 10), pdf('d.pdf')]))
+    await waitFor(() => expect(screen.getByTestId('send-error').textContent).toContain('only images'))
     const msg = screen.getByTestId('send-error').textContent ?? ''
     expect(msg).toContain('36 MiB')
     expect(msg).toContain('only images')
   })
 
-  it('accepts a drop anywhere in the surrounding drop zone', () => {
+  it('accepts a drop anywhere in the surrounding drop zone', async () => {
     render(
       <div data-drop-zone="" data-testid="zone">
         <MobileInputBar address={{ kind: 'run', id: 'r1' }} draftKey="k" />
       </div>,
     )
     dragEvent('drop', screen.getByTestId('zone'), fileDrag([png('z.png')]))
-    expect(names()).toHaveLength(1)
+    await waitFor(() => expect(names()).toHaveLength(1))
   })
 
-  it('stages an image pasted into the field and leaves a text paste alone', () => {
+  it('stages an image pasted into the field and leaves a text paste alone', async () => {
     setup()
     const field = screen.getByPlaceholderText('Send a message...')
     const item = (file: File) => ({ kind: 'file', type: file.type, getAsFile: () => file })
@@ -131,7 +133,7 @@ describe('composer file drop', () => {
     expect(names()).toHaveLength(0)
     const img = paste([item(png('shot.png'))])
     expect(img.defaultPrevented).toBe(true)
-    expect(names()).toHaveLength(1)
+    await waitFor(() => expect(names()).toHaveLength(1))
   })
 
   it('lets a paste that also carries text through', () => {
@@ -147,7 +149,7 @@ describe('composer file drop', () => {
     expect(names()).toHaveLength(0)
   })
 
-  it('stages an image copied from a web page, which carries html but no plain text', () => {
+  it('stages an image copied from a web page, which carries html but no plain text', async () => {
     setup()
     const field = screen.getByPlaceholderText('Send a message...')
     const ev = createEvent.paste(field)
@@ -156,7 +158,7 @@ describe('composer file drop', () => {
       value: { types: ['text/html', 'Files'], items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] },
     })
     fireEvent(field, ev)
-    expect(names()).toHaveLength(1)
+    await waitFor(() => expect(names()).toHaveLength(1))
   })
 
   it('swallows a file drop while disabled: no overlay, nothing staged, browser navigation prevented', () => {

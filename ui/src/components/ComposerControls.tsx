@@ -13,19 +13,31 @@ export function AttachButton({ onClick, disabled }: { onClick: () => void; disab
 
 export function VoiceButton({ listening, busy, onClick, disabled }: { listening: boolean; busy?: boolean; onClick: () => void; disabled?: boolean }) {
   const label = busy ? 'Transcribing…' : listening ? 'Stop recording' : 'Voice input'
+  // The name is the mic's role, not its state; the state lives in title/aria-pressed.
   return (
     <button
       type="button"
-      className={`composer-btn${listening ? ' composer-btn--recording' : ''}`}
+      className={`composer-btn${listening ? ' composer-btn--recording composer-btn--on' : ''}`}
       style={tapSize}
       title={label}
-      aria-label={label}
+      aria-label="Voice input"
       aria-pressed={listening}
       disabled={disabled || busy}
       onClick={onClick}
     >
       <span aria-hidden="true">🎤</span>
     </button>
+  )
+}
+
+/** The clip is with the transcription backend and no transcript exists yet. The
+ *  mic button's own label is not enough: every composer path shows this. */
+export function TranscribingPanel() {
+  return (
+    <p className="composer-transcribing" role="status" aria-live="polite">
+      <span className="composer-spinner" aria-hidden="true" />
+      Transcribing…
+    </p>
   )
 }
 

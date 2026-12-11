@@ -90,6 +90,7 @@ export function DispatcherForm({
           <div className="dispatch-task-input">
             <textarea
               id={`dispatcher-task-${row.id}`}
+              dir="auto"
               value={row.text}
               disabled={locked}
               rows={3}

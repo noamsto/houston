@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { normalizeImages } from './normalizeImage'
 
 export type StagedImage = { id: number; file: File; previewUrl: string | null }
 
@@ -60,6 +61,25 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
     return skipped
   }, [set, limits])
 
+  // Phone photos reach us as HEIC at full camera resolution; normalize first, so the
+  // agent gets an image it can read and the size cap counts the bytes actually sent.
+  // A pick and a drop or paste can overlap, so the queue serializes the decodes and
+  // `inflight` stays above zero until the last attach settles.
+  const inflight = useRef(0)
+  const [staging, setStaging] = useState(false)
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const stageFiles = useCallback((files: File[]): Promise<number> => {
+    inflight.current++
+    setStaging(true)
+    const job = queue.current.then(async () => stage(await normalizeImages(files)))
+    queue.current = job.catch(() => {})
+    return job.finally(() => {
+      if (--inflight.current === 0) setStaging(false)
+    })
+  }, [stage])
+  // Synchronous read for the send/prefill gates, which must not wait for a render.
+  const stagePending = useCallback(() => inflight.current > 0, [])
+
   const remove = useCallback((id: number) => {
     const gone = stagedRef.current.find((s) => s.id === id)
     if (!gone) return
@@ -76,5 +96,5 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
     for (const s of stagedRef.current) revoke(s.previewUrl)
   }, [])
 
-  return { staged, stage, remove, clear }
+  return { staged, stage, stageFiles, stagePending, staging, remove, clear }
 }

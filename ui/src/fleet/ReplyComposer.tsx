@@ -22,6 +22,7 @@ export function ReplyComposer({ runId }: { runId: string }) {
       <div className="crew-reply-row">
         <input
           type="text"
+          dir="auto"
           value={text}
           disabled={sending}
           placeholder="Reply to the crew…"

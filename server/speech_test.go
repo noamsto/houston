@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/noamsto/houston/chat"
 	"github.com/noamsto/houston/mode"
@@ -108,12 +109,17 @@ func TestSpeechInfo(t *testing.T) {
 		s := newSpeechServer(t, &speechUpstream{}, newFakeChat(0), chatSID)
 		s.mode = m
 		rec := doChat(t, s, "/api/speech")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":true}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":true,"voice_gender":""}` {
 			t.Errorf("%s: got %d %q", m, rec.Code, rec.Body.String())
+		}
+		s.voiceGender = "f"
+		rec = doChat(t, s, "/api/speech")
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":true,"voice_gender":"f"}` {
+			t.Errorf("%s with a feminine voice: got %d %q", m, rec.Code, rec.Body.String())
 		}
 		s.speech = nil
 		rec = doChat(t, s, "/api/speech")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false,"voice_gender":""}` {
 			t.Errorf("%s without narrator: got %d %q", m, rec.Code, rec.Body.String())
 		}
 
@@ -263,9 +269,15 @@ func TestSpeechCacheHit(t *testing.T) {
 }
 
 func TestSpeechNotModified(t *testing.T) {
+	var buf lockedBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	up := &speechUpstream{}
 	s, _ := speechFixture(t, up)
 	etag := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3").Header().Get("ETag")
+	before := buf.String()
 	rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3", "If-None-Match", etag)
 	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
 		t.Fatalf("got %d with %d body bytes, want 304 and none", rec.Code, rec.Body.Len())
@@ -275,6 +287,16 @@ func TestSpeechNotModified(t *testing.T) {
 	}
 	if up.count() != 1 {
 		t.Fatalf("upstream called %d times, want 1", up.count())
+	}
+
+	lines := narrationLines(before, buf.String())
+	if len(lines) != 1 {
+		t.Fatalf("got %d narration clip lines for one 304, want 1: %q", len(lines), buf.String())
+	}
+	for k, want := range map[string]string{"status": "304", "cache": "not-modified"} {
+		if got := lines[0][k]; got != want {
+			t.Errorf("304 line %s = %q, want %q: %q", k, got, want, buf.String())
+		}
 	}
 }
 
@@ -510,6 +532,30 @@ func TestSpeechUpstreamFailure(t *testing.T) {
 	}
 }
 
+// narrationLines returns the "narration clip" lines logged after the first
+// len(before) bytes of out, each as its key/value pairs.
+func narrationLines(before, out string) []map[string]string {
+	since, ok := strings.CutPrefix(out, before)
+	if !ok {
+		return nil
+	}
+	var lines []map[string]string
+	for line := range strings.SplitSeq(since, "\n") {
+		if !strings.Contains(line, `msg="narration clip"`) {
+			continue
+		}
+		fields := map[string]string{}
+		for tok := range strings.FieldsSeq(line) {
+			k, v, ok := strings.Cut(tok, "=")
+			if ok {
+				fields[k] = strings.Trim(v, `"`)
+			}
+		}
+		lines = append(lines, fields)
+	}
+	return lines
+}
+
 func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	var buf lockedBuffer
 	prev := slog.Default()
@@ -517,16 +563,80 @@ func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	s, _ := speechFixture(t, &speechUpstream{})
-	if rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"); rec.Code != http.StatusOK {
+	before := buf.String()
+	rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3")
+	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", rec.Code)
 	}
+
+	lines := narrationLines(before, buf.String())
+	if len(lines) != 1 {
+		t.Fatalf("got %d narration clip lines for one 200, want 1: %q", len(lines), buf.String())
+	}
+	line := lines[0]
+	for _, key := range []string{
+		"run", "part", "parts", "truncated", "runes", "bytes", "cache", "split", "wait",
+		"model", "decode", "store", "evict", "total", "status",
+	} {
+		if v, ok := line[key]; !ok || v == "" {
+			t.Errorf("200 line has no %s: %q", key, buf.String())
+		}
+	}
+	for k, want := range map[string]string{
+		"status":    "200",
+		"part":      "0",
+		"parts":     "1",
+		"truncated": "false",
+		"runes":     strconv.Itoa(utf8.RuneCountInString(speechText)),
+		"bytes":     strconv.Itoa(rec.Body.Len()),
+		"cache":     "miss",
+	} {
+		if got := line[k]; got != want {
+			t.Errorf("200 line %s = %q, want %q", k, got, want)
+		}
+	}
+	if d, err := time.ParseDuration(line["split"]); err != nil || d <= 0 {
+		t.Errorf("200 line split = %q, want a non-zero duration", line["split"])
+	}
+	for _, stage := range []string{"store", "evict"} {
+		if d, err := time.ParseDuration(line[stage]); err != nil || d <= 0 {
+			t.Errorf("200 line %s = %q, want a non-zero duration", stage, line[stage])
+		}
+	}
+
+	before = buf.String()
+	rec = doSpeech(t, s, "epoch="+chatEpoch+"&seq=3")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second request: got %d, want 200", rec.Code)
+	}
+	hits := narrationLines(before, buf.String())
+	if len(hits) != 1 {
+		t.Fatalf("got %d narration clip lines for the cached request, want 1: %q", len(hits), buf.String())
+	}
+	for k, want := range map[string]string{"cache": "hit", "model": "0s", "decode": "0s", "store": "0s", "evict": "0s"} {
+		if got := hits[0][k]; got != want {
+			t.Errorf("cache-hit line %s = %q, want %q", k, got, want)
+		}
+	}
+
 	failing := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, `{"error":{"message":"rejected key `+speechKey+` for `+speechText+`"}}`)
 	})
 	s, _ = speechFixture(t, failing)
+	before = buf.String()
 	if rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"); rec.Code != http.StatusBadGateway {
 		t.Fatalf("got %d, want 502", rec.Code)
+	}
+	failed := narrationLines(before, buf.String())
+	if len(failed) != 1 {
+		t.Fatalf("got %d narration clip lines for one 502, want 1: %q", len(failed), buf.String())
+	}
+	if got := failed[0]["status"]; got != "502" {
+		t.Errorf("502 line status = %q, want 502", got)
+	}
+	if got := failed[0]["cache"]; got != "none" {
+		t.Errorf("502 line cache = %q, want none (no clip was read or made)", got)
 	}
 
 	out := buf.String()

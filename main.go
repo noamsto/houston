@@ -215,6 +215,7 @@ func runServer() {
 	geminiURL := flag.String("gemini-url", speech.DefaultURL, "Gemini Interactions endpoint (https, or http to a loopback host)")
 	geminiTTSModel := flag.String("gemini-tts-model", "gemini-3.8-flash-lite-tts", "Gemini model that speaks replies")
 	geminiTTSVoice := flag.String("gemini-tts-voice", "Sulafat", "Gemini prebuilt voice that speaks replies")
+	geminiTTSVoiceGender := flag.String("gemini-tts-voice-gender", "", "grammatical gender of the speaking voice, f or m, stamped on Talk messages so the agent can refer to itself correctly (empty = looked up from -gemini-tts-voice, else unknown)")
 	geminiTranscribeModel := flag.String("gemini-transcribe-model", "gemini-4-hydrogen", "Gemini model that transcribes dictation when -transcribe-url is unset (empty = no Gemini dictation)")
 	pronunciationsFile := flag.String("pronunciations-file", "", "file of `term = spoken` lines that override narration pronunciations (empty = built-in lexicon only; a malformed line fails startup)")
 	superName := flag.String("super-name", "Garage", "the super agent's display name (1-32 characters)")
@@ -237,6 +238,10 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("invalid -super-name: %v", err)
 	}
+	voiceGender, err := server.CheckVoiceGender(*geminiTTSVoiceGender, *geminiTTSVoice)
+	if err != nil {
+		log.Fatalf("invalid -gemini-tts-voice-gender: %v", err)
+	}
 
 	// Configure slog
 	logLevel := slog.LevelInfo
@@ -246,6 +251,10 @@ func runServer() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: logLevel,
 	})))
+	slog.Info("narration voice", "voice", *geminiTTSVoice, "gender", voiceGender)
+	if voiceGender == "" {
+		slog.Warn("narration voice gender unknown; set -gemini-tts-voice-gender", "voice", *geminiTTSVoice)
+	}
 
 	requested, err := mode.Parse(*modeFlag)
 	if err != nil {
@@ -322,6 +331,7 @@ func runServer() {
 		GeminiKey:             geminiKey,
 		GeminiTTSModel:        *geminiTTSModel,
 		GeminiTTSVoice:        *geminiTTSVoice,
+		GeminiTTSVoiceGender:  voiceGender,
 		GeminiTranscribeModel: *geminiTranscribeModel,
 		PronunciationsFile:    *pronunciationsFile,
 		SuperName:             name,
