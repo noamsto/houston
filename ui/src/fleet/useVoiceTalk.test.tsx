@@ -771,6 +771,25 @@ describe('useVoiceTalk', () => {
       expect(voice.toggle).toHaveBeenCalledTimes(1)
     })
 
+    it('keeps a transcript that already arrived when a long hold is released', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const r = renderBar({ narration: on(), onSend })
+      const button = talk()
+      fireEvent.pointerDown(button, { pointerId: 1, clientX: 10, clientY: 10 })
+      await tick(400)
+      // The clip ended on its own and the transcription resolved while the finger was
+      // still down: the release holds a transcript, not an attempt to cancel.
+      voice.listening = false
+      r.update({ narration: on(), onSend })
+      await say('merge the thing')
+      fireEvent.pointerUp(button, { pointerId: 1 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledWith('[voice] merge the thing')
+    })
+
     it('keeps a microphone error up when the press that failed is released', async () => {
       renderBar({ narration: on() })
       fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })

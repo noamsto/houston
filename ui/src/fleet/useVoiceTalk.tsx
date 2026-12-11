@@ -85,13 +85,14 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     } catch { /* a broken cue is silent, never a failed send */ }
   }
 
-  // Everything that ends a transcript without sending it goes through here.
-  const discard = () => {
+  // Everything that ends a transcript without sending it goes through here; `keepError`
+  // leaves a microphone error that is already on screen up.
+  const discard = (opts?: { keepError?: boolean }) => {
     current.current = null
     recorderSeen.current = false
     clearTimeout(timer.current)
     setPhase('none')
-    setError(null)
+    if (!opts?.keepError) setError(null)
     latest.current.onHold(false)
   }
 
@@ -238,20 +239,17 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (held.cancelled) return
     // A recording this press started stays on when the press was a tap.
     if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
-    // A clip that already ended is transcribing, not waiting on getUserMedia: the
-    // release must leave it alone, or canceling would throw its transcript away.
-    if (voice.transcribing) return
+    // A clip that already ended, or a transcript that already arrived while the finger
+    // stayed down, is not waiting on getUserMedia: the release must leave it alone, or
+    // canceling would throw its transcript away.
+    if (voice.transcribing || current.current) return
     // Still waiting on getUserMedia: no audio exists, so the release cancels the attempt.
-    // The hold goes back without `discard`, which would wipe an error getUserMedia
-    // already reported (a denied permission, no audio device) under the finger.
+    // `keepError` holds on to an error getUserMedia already reported (a denied permission,
+    // no audio device) under the finger.
     if (!voice.listening) {
       held.cancelled = true
       cancelVoice()
-      current.current = null
-      recorderSeen.current = false
-      clearTimeout(timer.current)
-      setPhase('none')
-      latest.current.onHold(false)
+      discard({ keepError: true })
       return
     }
     voice.toggle()
@@ -394,7 +392,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
               <button type="button" disabled={stage === 'sending'} onClick={() => current.current && send(current.current)}>Send now</button>
               {stage === 'grace' && <button type="button" onClick={holdNow}>Hold</button>}
               <button type="button" disabled={stage === 'sending'} onClick={editInDraft}>Edit</button>
-              <button type="button" disabled={stage === 'sending'} onClick={discard}>Cancel</button>
+              <button type="button" disabled={stage === 'sending'} onClick={() => discard()}>Cancel</button>
             </div>
           </div>
         )}
