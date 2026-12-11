@@ -1,0 +1,22 @@
+direction: down
+
+switch: "switch run / minimize\n(composer unmounts, page hidden)" { class: warn }
+
+composer: "ChatTab Composer\nrun A — draft chat:A" {
+  hook: "useVoiceInput\nrecorder ref + chunks"
+}
+
+hidden: "visibilitychange → hidden\nno listener anywhere" { class: warn }
+drop: "unmount effect:\ncancel() stops tracks\nchunks already received → dropped" { class: warn }
+suspend: "capture suspended\nclip never finished,\nno transcription" { class: warn }
+
+draft: "useComposerDraft\nhouston-draft:chat:A\n(localStorage, 24h)" { shape: cylinder }
+api: "POST /api/transcribe" { shape: cloud }
+
+switch -> hook: unmount
+hook -> drop: cancel { class: warn }
+switch -> hidden: background
+hidden -> suspend { class: warn }
+hook -> api: second toggle only
+api -> draft: transcript
+composer -> draft: typed text

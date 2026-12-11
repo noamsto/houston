@@ -20,6 +20,7 @@ import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } fr
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
+import { nameLabel } from './format'
 import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
 import { preloadChatMarkdown } from './chatMarkdownLoader'
@@ -332,7 +333,8 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   onSend: (text: string, opts?: SendOpts) => Promise<string | null>
   voiceTalk: Pick<VoiceTalkProps, 'narration' | 'narrationEnabled' | 'enabled' | 'onHold'>
 }) {
-  const [text, setText, clearIf, appended] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
+  const chatKey = `chat:${run.draft_key ?? run.id}`
+  const [text, setText, clearIf, appended] = useComposerDraft(chatKey)
   const { staged, stageFiles, stagePending, staging, remove, clear } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -340,7 +342,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const disabled = !run.caps.terminal
   const address: TerminalAddress = { kind: 'run', id: run.id }
-  const voice = useVoiceInput(setText, setError)
+  const voice = useVoiceInput(setText, setError, chatKey, nameLabel(run))
   const talk = useVoiceTalk({ run, questionMode, onSend: (t) => onSend(t), ...voiceTalk })
   const [typedInTerminal, setTypedInTerminal] = useState('')
   const [clearFirst, setClearFirst] = useState(false)

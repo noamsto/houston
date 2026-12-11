@@ -347,6 +347,12 @@
   position: absolute; transform: translate(14px, -10px);
   width: 6px; height: 6px; border-radius: 50%; background: var(--state-blocked);
 }
+/* A capture started elsewhere (another run, another tab) while no composer on
+   screen owns it: its own row above the tab bar, so it never covers them. */
+.shell-dictation {
+  flex: none; width: 100%; padding: 6px 12px;
+  background: var(--bg-sunken); border-top: 1px solid var(--line);
+}
 
 .run-detail {
   position: absolute; inset: 0; z-index: 20;
@@ -854,6 +860,9 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 .console-rail-foot { margin-top: auto; }
 .console-narrow { font-size: 12px; color: var(--text-faint); }
 .console-detail-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-faint); font-size: 13px; }
+/* Same note as the mobile shell's, at the foot of the rail: the list and detail
+   cells are the composer's and the pane's space, so it takes neither. */
+.console-dictation { margin-top: auto; width: 100%; padding: 6px 8px; border-top: 1px solid var(--line); }
 .console-rail .host-local { color: var(--host-local); }
 .console-rail .host-remote { color: var(--host-remote); }
 

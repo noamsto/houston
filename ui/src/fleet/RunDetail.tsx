@@ -203,6 +203,7 @@ function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tab
                   runState={run.state}
                   suggestion={suggestion}
                   draftKey={run.draft_key}
+                  runLabel={nameLabel(run)}
                   question={question}
                 />
               </>

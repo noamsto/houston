@@ -7,6 +7,7 @@ import { appendDraft } from '../components/useComposerDraft'
 import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
 import { useVoiceGender } from '../hooks/useVoiceGender'
+import { nameLabel } from './format'
 import { cueReady, cueSent, primeVoiceCues } from './voiceCues'
 import { graceSeconds, markVoice } from './voiceTalk'
 
@@ -61,8 +62,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Set once the recorder has reported activity for the current press; starting the microphone is asynchronous.
   const recorderSeen = useRef(false)
-  // A release that lands while getUserMedia is still starting must stop the recording once it listens.
-  const stopWhenStarted = useRef(false)
   // When the last pointer release landed, so its trailing click cannot toggle a second time.
   const lastPointerUp = useRef(0)
   // The press in flight: a quick release keeps the toggle, a long one stops and
@@ -74,6 +73,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
+  // Whether this hook has ever been active, so a fresh mount with `active` already
+  // false cancels nothing: the store's live capture belongs to the composer's key.
+  const wasActive = useRef(false)
 
   // A cue is a nicety: a broken or blocked tone must never fail the send it announces.
   const cue = (play: () => void) => {
@@ -83,14 +85,14 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     } catch { /* a broken cue is silent, never a failed send */ }
   }
 
-  // Everything that ends a transcript without sending it goes through here.
-  const discard = () => {
+  // Everything that ends a transcript without sending it goes through here; `keepError`
+  // leaves a microphone error that is already on screen up.
+  const discard = (opts?: { keepError?: boolean }) => {
     current.current = null
     recorderSeen.current = false
-    stopWhenStarted.current = false
     clearTimeout(timer.current)
     setPhase('none')
-    setError(null)
+    if (!opts?.keepError) setError(null)
     latest.current.onHold(false)
   }
 
@@ -156,8 +158,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setError(message)
   }
 
-  const voice = useVoiceInput(onTranscript, onVoiceError)
-  const { cancel: cancelVoice, toggle: toggleVoice } = voice
+  const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run))
+  const { cancel: cancelVoice } = voice
 
   // A hold must never outlive the bar, or queued narration would wait forever.
   useEffect(() => () => latest.current.onHold(false), [])
@@ -166,15 +168,18 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // panel is derived hidden meanwhile. Listen has no say: Talk works without it.
   const active = enabled && !questionMode
   useEffect(() => {
-    if (!active) return
-    return () => {
-      cancelVoice()
-      current.current = null
-      clearTimeout(timer.current)
-      setPhase('none')
-      setError(null)
-      latest.current.onHold(false)
+    if (active) {
+      wasActive.current = true
+      return
     }
+    // Only a true→false transition drops what this hook held; a fresh mount where the
+    // composer is off (a draft_key change remounts it) must leave the store's capture alive.
+    if (!wasActive.current) return
+    wasActive.current = false
+    cancelVoice()
+    // Question mode keeps today's cancel, without moving the text into the draft.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    discard()
   }, [active, cancelVoice])
 
   // A recording that ends with no transcript and no error would otherwise leave the hold taken.
@@ -188,17 +193,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     latest.current.onHold(false)
   }, [voice.listening, voice.transcribing, phase])
 
-  // A release that arrives while the recorder is still starting stops it the moment it listens.
-  useEffect(() => {
-    if (!voice.listening || !stopWhenStarted.current) return
-    stopWhenStarted.current = false
-    toggleVoice()
-  }, [voice.listening, toggleVoice])
-
   const press = () => {
     if (!voice.supported) return setReasonShown(true)
     primeVoiceCues()
-    stopWhenStarted.current = false
     narration.interrupt()
     latest.current.onHold(true)
     setError(null)
@@ -214,7 +211,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (e.button !== 0) return
     if (!run.caps.terminal || questionMode) return
     primeVoiceCues()
-    stopWhenStarted.current = false
     pressHold.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now(), wasRecording: voice.listening, cancelled: false }
     if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
     narration.interrupt()
@@ -243,9 +239,17 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (held.cancelled) return
     // A recording this press started stays on when the press was a tap.
     if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
-    // Still waiting on getUserMedia: stop it once it reports listening.
+    // A clip that already ended, or a transcript that already arrived while the finger
+    // stayed down, is not waiting on getUserMedia: the release must leave it alone, or
+    // canceling would throw its transcript away.
+    if (voice.transcribing || current.current) return
+    // Still waiting on getUserMedia: no audio exists, so the release cancels the attempt.
+    // `keepError` holds on to an error getUserMedia already reported (a denied permission,
+    // no audio device) under the finger.
     if (!voice.listening) {
-      stopWhenStarted.current = true
+      held.cancelled = true
+      cancelVoice()
+      discard({ keepError: true })
       return
     }
     voice.toggle()
@@ -272,6 +276,45 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (current.current) appendDraft(draftKey, current.current.text)
     discard()
   }
+
+  // The composer went away or the page was backgrounded with a transcript that had not
+  // left yet: its text belongs in this run's draft, and nothing is sent. `current` is a
+  // ref, so this reads the live transcript; the `sending` guard keeps a sent text out.
+  const saveToDraft = () => {
+    if (current.current && !current.current.sending) appendDraft(draftKey, current.current.text)
+    current.current = null
+    clearTimeout(timer.current)
+    setPhase('none')
+    setError(null)
+    latest.current.onHold(false)
+  }
+
+  // `saveToDraft` closes over this render's draftKey; the effects below reach it through a
+  // ref so their deps stay on the draft key alone and they never re-run on every render.
+  const saveDraft = useRef(saveToDraft)
+  useEffect(() => {
+    saveDraft.current = saveToDraft
+  })
+
+  // Unmount only, never per render or per state change: a remounting composer (a
+  // draft_key change) or a run switch must not throw the transcript away.
+  useEffect(() => () => saveDraft.current(), [draftKey])
+
+  // A hidden page never arms or keeps a countdown; the owner returns to the text in the composer.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') saveDraft.current()
+    }
+    // `pagehide` carries no visibilityState and fires where `visibilitychange` may not
+    // (Safari's back/forward cache, older iOS app switch), so it always saves.
+    const onPageHide = () => saveDraft.current()
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+    }
+  }, [draftKey])
 
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase
   const panel = stage === 'grace' || stage === 'held' || stage === 'sending' || stage === 'failed'
@@ -349,7 +392,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
               <button type="button" disabled={stage === 'sending'} onClick={() => current.current && send(current.current)}>Send now</button>
               {stage === 'grace' && <button type="button" onClick={holdNow}>Hold</button>}
               <button type="button" disabled={stage === 'sending'} onClick={editInDraft}>Edit</button>
-              <button type="button" disabled={stage === 'sending'} onClick={discard}>Cancel</button>
+              <button type="button" disabled={stage === 'sending'} onClick={() => discard()}>Cancel</button>
             </div>
           </div>
         )}

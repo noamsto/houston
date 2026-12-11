@@ -1,0 +1,20 @@
+direction: down
+
+composers: "composers\nChatTab · Terminal bar · Talk" { class: accent }
+
+store: "dictation.ts (new)\nlive capture per draft key\nrecorder or Web Speech\nvisibilitychange / pagehide" { class: good; shape: cylinder }
+
+draft: "useComposerDraft\nhouston-draft:<key>\n(localStorage)" { shape: cylinder }
+api: "POST /api/transcribe" { shape: cloud }
+
+events: "run switch · tab change\npage hidden · pagehide" { class: info }
+
+note: "RecordingElsewhere\n\"Recording for <run>…\" + Stop" { class: good }
+
+composers -> store: start / stop / cancel
+store -> api: clip on stop { style.animated: true }
+api -> store: transcript
+store -> draft: append when the owner is gone { class: good }
+store -> draft: owner mounted → its onTranscript
+events -> store: finish the clip to the draft { class: good }
+store -> note: live capture of another key
