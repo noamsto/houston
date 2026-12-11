@@ -58,7 +58,7 @@ function Member({ run, now, showProject }: { run: Run; now: number; showProject:
             <span className={`run-age${stale ? ' stale' : ''}`}>{agoLabel(run.updated_at, now)}</span>
           </span>
         </span>
-        <span className="crews-title">{run.crew?.title || run.issue?.title || run.branch}</span>
+        <span className="crews-title" dir="auto">{run.crew?.title || run.issue?.title || run.branch}</span>
         <span className="crews-meta">{meta}</span>
         {!(run.question && phase(run) === run.question.text) && <span className="run-sub crews-phase">{phase(run)}</span>}
         {run.question && <span className="run-question crews-question" dir="auto">{run.question.text}</span>}

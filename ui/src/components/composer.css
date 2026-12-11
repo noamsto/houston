@@ -24,7 +24,9 @@
   min-width: 88px; border-color: transparent; background: var(--accent-working, var(--accent));
   color: #fff; font-size: 15px; font-weight: 600;
 }
-.composer-btn--recording { background: var(--accent-attention, var(--accent)); color: #000; }
+/* Two classes so this beats `.composer-btn[aria-pressed="true"]` (0,2,0): while
+   recording the Talk button is filled amber, so its text must stay dark. */
+.composer-btn.composer-btn--recording { background: var(--accent-attention, var(--accent)); color: #000; }
 /* On state of a toggle (Listen / mic): filled + accent border so it reads at a glance on a 390px screen. */
 .composer-btn.composer-btn--on {
   border-color: var(--accent, var(--accent-working));

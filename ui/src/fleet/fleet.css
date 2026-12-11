@@ -147,11 +147,24 @@
 }
 /* Prose alignment follows the block's own base direction (`dir="auto"` set on
    these elements): a Hebrew block starts on its right edge, an English one on
-   its left. The nowrap/ellipsis classes above stay untouched. */
+   its left. The nowrap/ellipsis classes above stay untouched. Every annotated
+   element restates `start` itself: their ancestors are button rows that set
+   `text-align: left` (`.run-card`, `.crews-member-main`, `.worker-row-main`,
+   `.chat-tool-call-row`, `.chat-question-pick`), and that inherited value would
+   otherwise pin an RTL block to the left edge. */
 .run-question,
 .run-stuck-note,
 .run-detail-question,
-.run-status-detail { text-align: start; }
+.run-status-detail,
+.run-title,
+.run-sub,
+.run-card-detail,
+.crews-note,
+.crews-title,
+.chat-tool-title,
+.chat-question-pick .chat-question-option-body,
+.worker-row-title,
+.worker-row-sub { text-align: start; }
 .run-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .run-chip {
   font-size: 11px; padding: 2.5px 7px; border-radius: 5px;
@@ -853,7 +866,9 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 .chat-bubble.chat-optimistic.undelivered,
 .chat-bubble.chat-optimistic.failed { opacity: 1; border: 1px dashed var(--bg); }
 .chat-optimistic-flag { display: block; margin-top: 4px; font-size: 11px; font-weight: 600; color: var(--bg); }
-.chat-optimistic-actions { display: flex; gap: 8px; margin-top: 6px; }
+/* Toolbar, not prose: keeps Resend then Dismiss left-to-right even when the
+   bubble around it resolves RTL. */
+.chat-optimistic-actions { display: flex; gap: 8px; margin-top: 6px; direction: ltr; }
 .chat-optimistic-btn {
   font: inherit; font-size: 12px; font-weight: 600; color: var(--bg);
   background: transparent; border: 1px solid var(--bg); border-radius: 6px;
@@ -888,18 +903,22 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 .chat-md h3 { font-size: 1.05em; }
 .chat-md h4, .chat-md h5, .chat-md h6 { font-size: 1em; }
 .chat-md h6 { color: var(--text-dim); }
-.chat-md ul, .chat-md ol { padding-left: 1.4em; }
+.chat-md ul, .chat-md ol { padding-inline-start: 1.4em; }
 .chat-md li + li, .chat-md li > ul, .chat-md li > ol { margin-top: 0.2em; }
 .chat-md li > ul, .chat-md li > ol { margin-bottom: 0; }
 .chat-md li > p { margin: 0.25em 0; }
 .chat-md li.task-list-item { list-style: none; }
-.chat-md li.task-list-item input { margin: 0 0.4em 0 -1.2em; vertical-align: -0.1em; accent-color: var(--accent); }
+.chat-md li.task-list-item input {
+  margin: 0; margin-inline-start: -1.2em; margin-inline-end: 0.4em;
+  vertical-align: -0.1em; accent-color: var(--accent);
+}
 .chat-md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .chat-md .chat-md-img { color: var(--accent); font-size: 0.9em; }
 .chat-md span.chat-md-img { color: var(--text-dim); }
 .chat-md del { color: var(--text-dim); }
 .chat-md blockquote {
-  padding: 2px 0 2px 10px; border-left: 3px solid var(--line); color: var(--text-dim);
+  padding-block: 2px; padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--line); color: var(--text-dim);
 }
 .chat-md hr { margin: 0.75em 0; border: 0; border-top: 1px solid var(--line); }
 .chat-md code {
@@ -1204,7 +1223,7 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; line-clamp: 8; overflow: hidden;
   width: 100%; min-height: var(--tap); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-raised);
   color: var(--text-dim); font-family: var(--font-mono); font-size: 12px; line-height: 1.4;
-  text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
+  text-align: start; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .permission-bar-detail-toggle {
   min-height: var(--tap); padding: 0; background: none; border: 0; color: var(--accent);

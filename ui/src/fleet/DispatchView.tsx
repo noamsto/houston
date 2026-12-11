@@ -510,6 +510,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
             <input
               id="dispatch-title"
               type="text"
+              dir="auto"
               value={title}
               maxLength={200}
               disabled={submitting}

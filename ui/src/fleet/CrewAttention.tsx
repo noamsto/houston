@@ -65,7 +65,7 @@ function AttentionRow({ runId, item }: { runId: string; item: Item }) {
             if (text.trim()) void run({ text })
           }}
         >
-          <input type="text" value={text} disabled={pending} onChange={(e) => setText(e.target.value)} aria-label="Reply text" />
+          <input type="text" dir="auto" value={text} disabled={pending} onChange={(e) => setText(e.target.value)} aria-label="Reply text" />
           <button type="submit" className="crew-attention-btn" disabled={pending}>Send</button>
           <button type="button" className="crew-attention-btn" disabled={pending} onClick={() => setMode({ kind: 'idle' })}>Cancel</button>
         </form>

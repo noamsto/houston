@@ -225,7 +225,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         {active && error && stage !== 'failed' && <p className="chat-voice-error" role="alert">{error}</p>}
         {panel && (
           <div className="chat-voice-grace">
-            <p className="chat-voice-transcript">{text}</p>
+            <p className="chat-voice-transcript" dir="auto">{text}</p>
             {stage === 'grace' && <p className="chat-voice-count" aria-live="polite">Sending in {count}</p>}
             {stage === 'sending' && <p className="chat-voice-count" aria-live="polite">Sending…</p>}
             {stage === 'failed' && error && <p className="chat-voice-error" role="alert">{error}</p>}
