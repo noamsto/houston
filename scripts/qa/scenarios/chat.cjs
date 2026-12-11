@@ -124,16 +124,19 @@ exports.run = async (ctx) => {
         const used = claudeLive.context?.used
         const limit = claudeLive.context?.limit
         if (!used) throw new Error('no context usage reported by /api/runs')
-        const wantK = Math.round(used / 1000)
+        // Mirrors tokensLabel in ui/src/fleet/RunStatusStrip.tsx.
+        const tok = (n) => {
+          const k = Math.round(n / 1000)
+          return k >= 1000 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${k}k` : `${n}`
+        }
+        const want = limit ? `${tok(used)} / ${tok(limit)} ctx` : `${tok(used)} ctx`
+        if (label !== want) throw new Error(`strip says "${label}", want "${want}"`)
         if (!limit) {
-          // A window houston cannot settle is never divided: plain usage, no bar.
-          if (label !== `${wantK}k ctx`) throw new Error(`strip says "${label}", want "${wantK}k ctx" with no known limit`)
+          // A window houston cannot settle is never divided: no bar either.
           if (await page.$('.run-status-ctx-bar')) throw new Error('no context bar expected without a known limit')
           return { note: label, shot: await ctx.shot(page, 'chat-context-meter') }
         }
-        if (!/^\d+k \/ [\d.]+[kM] ctx$/.test(label)) throw new Error(`strip says "${label}", want "<n>k / <limit> ctx"`)
         if (!(await page.$('.run-status-ctx-bar[role="progressbar"]'))) throw new Error('no context progress bar')
-        if (Math.abs(wantK - parseInt(label, 10)) > 1) throw new Error(`strip "${label}" disagrees with /api/runs context.used=${used}`)
         return { note: label, shot: await ctx.shot(page, 'chat-context-meter') }
       })
 
