@@ -25,9 +25,10 @@ var contextLimits = []struct {
 // contextLimit returns the model's context window, or 0 when the id does not
 // settle it. A "[1m]" id is the 1M variant. A window smaller than the most the
 // session has used is wrong for that session (a 1M run reported under its base
-// id), so it is dropped too. Claude 5.x ids have no limit at all (the API id
-// cannot say which window), and a Claude 4.x run that actually uses the 1M
-// window still reads against 200k until its peak passes 200k.
+// id), so it is dropped too. A Claude 5.x base id has no limit (the API id
+// cannot say which window; an explicit "[1m]" id still reports 1M), and a
+// Claude 4.x run that actually uses the 1M window still reads against 200k
+// until its peak passes 200k.
 func contextLimit(model string, peak int) int {
 	limit := 0
 	switch {

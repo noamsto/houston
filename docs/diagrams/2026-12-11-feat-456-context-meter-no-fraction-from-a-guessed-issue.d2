@@ -9,7 +9,7 @@ title: "Issue #456 - the meter divides by a window it guessed" { near: top-cente
 
 transcript: "Claude transcript line\nmodel: claude-opus-5-5\n(no [1m] for a 1M run)" { class: extern }
 
-parse: "hub/transcript.go applyTranscriptEvent\npeak = max(peak, ContextTokens)"
+parse: "hub/transcript.go parseLine -> hub/hub.go\napplyTranscriptEvent: peak = max(peak, ContextTokens)"
 
 limit: "hub/context.go contextLimit(model, peak)\n\"claude-opus-\" -> 200_000"
 

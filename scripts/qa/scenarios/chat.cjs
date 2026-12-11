@@ -120,12 +120,21 @@ exports.run = async (ctx) => {
 
       // Context meter from the strip.
       await step(ctx, 'context-meter', async () => {
-        const label = await page.textContent('.run-status-ctx-label')
-        if (!/^\d+k \/ 200k ctx$/.test(label.trim())) throw new Error(`strip says "${label}", want "<n>k / 200k ctx"`)
-        if (!(await page.$('.run-status-ctx-bar[role="progressbar"]'))) throw new Error('no context progress bar')
+        const label = (await page.textContent('.run-status-ctx-label')).trim()
         const used = claudeLive.context?.used
-        if (!used || Math.abs(Math.round(used / 1000) - parseInt(label, 10)) > 1) throw new Error(`strip "${label}" disagrees with /api/runs context.used=${used}`)
-        return { note: label.trim(), shot: await ctx.shot(page, 'chat-context-meter') }
+        const limit = claudeLive.context?.limit
+        if (!used) throw new Error('no context usage reported by /api/runs')
+        const wantK = Math.round(used / 1000)
+        if (!limit) {
+          // A window houston cannot settle is never divided: plain usage, no bar.
+          if (label !== `${wantK}k ctx`) throw new Error(`strip says "${label}", want "${wantK}k ctx" with no known limit`)
+          if (await page.$('.run-status-ctx-bar')) throw new Error('no context bar expected without a known limit')
+          return { note: label, shot: await ctx.shot(page, 'chat-context-meter') }
+        }
+        if (!/^\d+k \/ [\d.]+[kM] ctx$/.test(label)) throw new Error(`strip says "${label}", want "<n>k / <limit> ctx"`)
+        if (!(await page.$('.run-status-ctx-bar[role="progressbar"]'))) throw new Error('no context progress bar')
+        if (Math.abs(wantK - parseInt(label, 10)) > 1) throw new Error(`strip "${label}" disagrees with /api/runs context.used=${used}`)
+        return { note: label, shot: await ctx.shot(page, 'chat-context-meter') }
       })
 
       // ---- tool row ----
