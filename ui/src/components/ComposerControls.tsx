@@ -30,6 +30,17 @@ export function VoiceButton({ listening, busy, onClick, disabled }: { listening:
   )
 }
 
+/** The clip is with the transcription backend and no transcript exists yet. The
+ *  mic button's own label is not enough: every composer path shows this. */
+export function TranscribingPanel() {
+  return (
+    <p className="composer-transcribing" role="status" aria-live="polite">
+      <span className="composer-spinner" aria-hidden="true" />
+      Transcribing…
+    </p>
+  )
+}
+
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" className="composer-btn composer-btn--send" style={tapSize} title="Send" aria-label="Send" disabled={disabled} onClick={onClick}>

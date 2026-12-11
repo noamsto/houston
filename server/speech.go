@@ -84,12 +84,13 @@ func chunkText(u chat.Update) string {
 	return b.String()
 }
 
-// handleSpeechInfo reports whether narration is configured.
+// handleSpeechInfo reports whether narration is configured and which
+// grammatical gender its voice speaks in.
 //
-//	GET /api/speech → {"enabled": bool}
+//	GET /api/speech → {"enabled": bool, "voice_gender": "f"|"m"|""}
 func (s *Server) handleSpeechInfo(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": s.speech != nil})
+	_ = json.NewEncoder(w).Encode(map[string]any{"enabled": s.speech != nil, "voice_gender": s.voiceGender})
 }
 
 // handleRunChatSpeech speaks one part of an assistant message named by its

@@ -1,3 +1,5 @@
+import type { VoiceGender } from '../fleet/voiceTalk'
+
 export type SpeechPart = { ok: true; blob: Blob; parts: number; truncated: boolean } | { ok: false; error: string }
 
 // Above the server's 60 s upstream timeout, so its 504 arrives before this fires.
@@ -6,27 +8,40 @@ const PART_TIMEOUT_MS = 70000
 // Longer bodies are not the server's short reason text.
 const MAX_ERROR_CHARS = 200
 
-let enabled: Promise<boolean> | null = null
+type SpeechInfo = { enabled: boolean; gender: VoiceGender | null }
 
-async function loadEnabled(): Promise<boolean> {
+let info: Promise<SpeechInfo> | null = null
+
+async function loadInfo(): Promise<SpeechInfo> {
   try {
     const res = await fetch('/api/speech')
-    if (!res.ok) return false
-    const body = (await res.json()) as { enabled?: unknown }
-    return body.enabled === true
+    if (!res.ok) return { enabled: false, gender: null }
+    const body = (await res.json()) as { enabled?: unknown; voice_gender?: unknown }
+    return { enabled: body.enabled === true, gender: body.voice_gender === 'f' || body.voice_gender === 'm' ? body.voice_gender : null }
   } catch {
-    return false
+    return { enabled: false, gender: null }
   }
+}
+
+/** Whether the server can narrate chat messages, and the gender its voice speaks
+ *  in. Asked once; any failure means no. */
+export function fetchSpeechInfo(): Promise<SpeechInfo> {
+  info ??= loadInfo()
+  return info
 }
 
 /** Whether the server can narrate chat messages. Asked once; any failure means no. */
 export function fetchSpeechEnabled(): Promise<boolean> {
-  enabled ??= loadEnabled()
-  return enabled
+  return fetchSpeechInfo().then((i) => i.enabled)
+}
+
+/** The speaking voice's grammatical gender, or null when unknown. */
+export async function fetchVoiceGender(): Promise<VoiceGender | null> {
+  return (await fetchSpeechInfo()).gender
 }
 
 export function resetSpeechEnabledForTest(): void {
-  enabled = null
+  info = null
 }
 
 function partCount(header: string | null): number {

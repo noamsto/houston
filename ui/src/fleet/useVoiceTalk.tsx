@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Run } from '../api/runs'
 import { readPendingInput } from '../api/terminal'
+import { TranscribingPanel } from '../components/ComposerControls'
 import { COMPOSER_TAP_PX, useVoiceInput } from '../components/composerHooks'
 import { appendDraft } from '../components/useComposerDraft'
 import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
+import { useVoiceGender } from '../hooks/useVoiceGender'
+import { cueReady, cueSent } from './voiceCues'
+import { graceSeconds, markVoice } from './voiceTalk'
 
 export interface VoiceTalkProps {
   run: Run
@@ -18,10 +22,15 @@ export interface VoiceTalkProps {
   onHold: (hold: boolean) => void
 }
 
-const GRACE_SECONDS = 3
 const tapSize = { minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }
+/** A press-to-talk button must not scroll, select or open the long-press menu under the finger. */
+const pressStyle = { ...tapSize, touchAction: 'none' as const, userSelect: 'none' as const, WebkitUserSelect: 'none' as const }
+/** Below this a press is a tap: start recording and keep it (today's toggle). */
+const TAP_MS = 300
+/** Sliding this far off the button before release cancels the recording. */
+const SLIDE_OFF_PX = 60
 
-type Phase = 'none' | 'checking' | 'grace' | 'sending' | 'failed' | 'handed-off'
+type Phase = 'none' | 'checking' | 'grace' | 'held' | 'sending' | 'failed' | 'handed-off'
 
 // One transcript's life; replacing or clearing the ref's value orphans every
 // timer and promise that still holds the old one.
@@ -42,18 +51,22 @@ export interface VoiceTalk {
 /** Listen toggle for narrating replies hands-free, and Talk to speak a message to the agent; the composer places the parts. */
 export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled, onSend, onHold }: VoiceTalkProps): VoiceTalk | null {
   const superName = useSuperName()
+  const gender = useVoiceGender()
   const [phase, setPhase] = useState<Phase>('none')
   const [text, setText] = useState('')
-  const [count, setCount] = useState(GRACE_SECONDS)
+  const [count, setCount] = useState(graceSeconds(''))
   const [error, setError] = useState<string | null>(null)
   const [reasonShown, setReasonShown] = useState(false)
   const current = useRef<Transcript | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Set once the recorder has reported activity for the current press; starting the microphone is asynchronous.
   const recorderSeen = useRef(false)
-  const latest = useRef({ onSend, onHold })
+  // The press in flight: a quick release keeps the toggle, a long one stops and
+  // transcribes, sliding off the button cancels.
+  const pressHold = useRef<{ id: number; x: number; y: number; at: number; wasRecording: boolean; cancelled: boolean } | null>(null)
+  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', gender })
   useEffect(() => {
-    latest.current = { onSend, onHold }
+    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', gender }
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
@@ -74,7 +87,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setError(null)
     clearTimeout(timer.current)
     setPhase('sending')
-    void latest.current.onSend(t.text).then((err) => {
+    void latest.current.onSend(markVoice(t.text, latest.current.gender)).then((err) => {
       if (current.current !== t) return
       if (err) {
         t.sending = false
@@ -82,6 +95,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         setPhase('failed')
         return
       }
+      // Eyes-off: the tone is the only confirmation that it left.
+      if (!latest.current.playing) cueSent()
       discard()
     })
   }
@@ -114,9 +129,12 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     void readPendingInput(address).then((pending) => {
       if (current.current !== t) return
       if (!pending.ok || pending.text !== '') return handOff()
-      setCount(GRACE_SECONDS)
+      const grace = graceSeconds(spoken)
+      setCount(grace)
       setPhase('grace')
-      countdown(t, GRACE_SECONDS)
+      // Eyes-off: the countdown is silent, so the transcript landing gets a tone.
+      if (!latest.current.playing) cueReady()
+      countdown(t, grace)
     }, handOff)
   }
 
@@ -166,13 +184,63 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     voice.toggle()
   }
 
+  // Hold-to-talk: the press starts the recording, so a release after more than
+  // TAP_MS stops it and the transcript follows; a quicker one keeps today's
+  // tap-to-start toggle.
+  const pressDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!voice.supported) return setReasonShown(true)
+    if (!run.caps.terminal || questionMode) return
+    pressHold.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now(), wasRecording: voice.listening, cancelled: false }
+    if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
+    narration.interrupt()
+    latest.current.onHold(true)
+    setError(null)
+    if (voice.listening) return
+    setPhase('none')
+    voice.toggle()
+  }
+
+  const pressMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const held = pressHold.current
+    if (!held || held.id !== e.pointerId || held.cancelled) return
+    if (Math.hypot(e.clientX - held.x, e.clientY - held.y) <= SLIDE_OFF_PX) return
+    // Slid off the button: the finger meant to cancel, so no transcript and no send.
+    held.cancelled = true
+    cancelVoice()
+    discard()
+  }
+
+  const pressUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const held = pressHold.current
+    pressHold.current = null
+    if (!held || held.id !== e.pointerId || held.cancelled) return
+    // A recording this press started stays on when the press was a tap.
+    if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
+    voice.toggle()
+  }
+
+  const pressCancel = () => {
+    const held = pressHold.current
+    pressHold.current = null
+    if (!held || held.cancelled) return
+    held.cancelled = true
+    cancelVoice()
+    discard()
+  }
+
+  const holdNow = () => {
+    if (!current.current) return
+    clearTimeout(timer.current)
+    setPhase('held')
+  }
+
   const editInDraft = () => {
     if (current.current) appendDraft(draftKey, current.current.text)
     discard()
   }
 
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase
-  const panel = stage === 'grace' || stage === 'sending' || stage === 'failed'
+  const panel = stage === 'grace' || stage === 'held' || stage === 'sending' || stage === 'failed'
   const busy = stage === 'transcribing' || stage === 'checking'
   const canTalk = run.caps.terminal && !questionMode && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
   const unavailable = voice.supported ? null : voice.unavailable
@@ -201,7 +269,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       <button
         type="button"
         className={`composer-btn${stage === 'recording' ? ' composer-btn--recording' : ''}`}
-        style={tapSize}
+        style={pressStyle}
         title={talkTitle}
         aria-label={talkLabel}
         aria-pressed={stage === 'recording'}
@@ -210,7 +278,14 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         disabled={!canTalk || busy}
         aria-describedby={showReason ? reasonId : undefined}
         data-unavailable={!voice.supported || undefined}
-        onClick={press}
+        // Press and hold records, release stops; the click is the keyboard's alone
+        // (a pointer click carries a detail count), so it keeps the old toggle.
+        onPointerDown={pressDown}
+        onPointerMove={pressMove}
+        onPointerUp={pressUp}
+        onPointerCancel={pressCancel}
+        onContextMenu={(e) => e.preventDefault()}
+        onClick={(e) => { if (e.detail === 0) press() }}
       >
         <span aria-hidden="true">🎤</span>
       </button>
@@ -221,15 +296,18 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         {active && stage === 'handed-off' && (
           <p className="chat-voice-note" role="status">The terminal already has typed text — review and send</p>
         )}
+        {active && stage === 'transcribing' && <TranscribingPanel />}
         {active && error && stage !== 'failed' && <p className="chat-voice-error" role="alert">{error}</p>}
         {panel && (
           <div className="chat-voice-grace">
-            <p className="chat-voice-transcript" dir="auto">{text}</p>
+            <button type="button" className="chat-voice-transcript" dir="auto" title="Hold the countdown" onClick={holdNow}>{text}</button>
             {stage === 'grace' && <p className="chat-voice-count" aria-live="polite">Sending in {count}</p>}
+            {stage === 'held' && <p className="chat-voice-count" aria-live="polite">Held — send when you are ready</p>}
             {stage === 'sending' && <p className="chat-voice-count" aria-live="polite">Sending…</p>}
             {stage === 'failed' && error && <p className="chat-voice-error" role="alert">{error}</p>}
             <div className="chat-voice-actions">
               <button type="button" disabled={stage === 'sending'} onClick={() => current.current && send(current.current)}>Send now</button>
+              {stage === 'grace' && <button type="button" onClick={holdNow}>Hold</button>}
               <button type="button" disabled={stage === 'sending'} onClick={editInDraft}>Edit</button>
               <button type="button" disabled={stage === 'sending'} onClick={discard}>Cancel</button>
             </div>

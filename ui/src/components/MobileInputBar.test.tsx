@@ -553,6 +553,10 @@ describe('MobileInputBar recorded dictation', () => {
 
     const busy = screen.getByTitle('Transcribing…') as HTMLButtonElement
     expect(busy.disabled).toBe(true)
+    // The mic button's label alone is not a sign anything is happening.
+    const panel = screen.getByText('Transcribing…')
+    expect(panel.getAttribute('aria-live')).toBe('polite')
+    expect(panel.closest('.composer-transcribing')).toBeTruthy()
     // Text typed now would be overwritten when the transcript lands.
     expect((screen.getByPlaceholderText('Send a message...') as HTMLTextAreaElement).readOnly).toBe(true)
   })

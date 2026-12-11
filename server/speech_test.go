@@ -108,12 +108,17 @@ func TestSpeechInfo(t *testing.T) {
 		s := newSpeechServer(t, &speechUpstream{}, newFakeChat(0), chatSID)
 		s.mode = m
 		rec := doChat(t, s, "/api/speech")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":true}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":true,"voice_gender":""}` {
 			t.Errorf("%s: got %d %q", m, rec.Code, rec.Body.String())
+		}
+		s.voiceGender = "f"
+		rec = doChat(t, s, "/api/speech")
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":true,"voice_gender":"f"}` {
+			t.Errorf("%s with a feminine voice: got %d %q", m, rec.Code, rec.Body.String())
 		}
 		s.speech = nil
 		rec = doChat(t, s, "/api/speech")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false,"voice_gender":"f"}` {
 			t.Errorf("%s without narrator: got %d %q", m, rec.Code, rec.Body.String())
 		}
 

@@ -18,9 +18,10 @@ vi.mock('../api/transcribe', () => ({
 }))
 
 // Narration capability and clips are scripted per test; off unless a test turns it on.
-const speech = vi.hoisted(() => ({ enabled: false, part: vi.fn() }))
+const speech = vi.hoisted(() => ({ enabled: false, gender: null as 'f' | 'm' | null, part: vi.fn() }))
 vi.mock('../api/speech', () => ({
   fetchSpeechEnabled: () => Promise.resolve(speech.enabled),
+  fetchVoiceGender: () => Promise.resolve(speech.gender),
   fetchSpeechPart: speech.part,
 }))
 
@@ -141,6 +142,7 @@ let fake: FakeEventSourceHandle
 beforeEach(() => {
   transcribe.enabled = false
   speech.enabled = false
+  speech.gender = null
   speech.part.mockReset()
   localStorage.clear()
   fake = installFakeEventSource()
@@ -1609,6 +1611,8 @@ describe('ChatTab', () => {
         fireEvent.click(await screen.findByTitle('Voice input'))
         fireEvent.click(await screen.findByTitle('Stop recording'))
         await screen.findByTitle('Transcribing…')
+        // The plain dictation path says it in words, not only on the mic button.
+        expect(screen.getByText('Transcribing…').getAttribute('aria-live')).toBe('polite')
         expect((message() as HTMLTextAreaElement).readOnly).toBe(true)
 
         act(() => {
@@ -2168,7 +2172,7 @@ describe('narration', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
       const posts = view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
       expect(posts).toHaveLength(1)
-      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: 'status please' })
+      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: '[voice] status please' })
     })
 
     it('marks the Listen toggle on and speaking while a clip plays', async () => {
@@ -2254,9 +2258,9 @@ describe('narration', () => {
       expect(posts()).toHaveLength(0)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull request')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('[voice] merge the pull request')
       expect(posts()).toHaveLength(1)
-      expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: 'merge the pull request' })
+      expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: '[voice] merge the pull request' })
       expect(speech.part).not.toHaveBeenCalled()
 
       await act(async () => { await vi.advanceTimersByTimeAsync(700) })
