@@ -187,7 +187,10 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   // Origin-class fold: whether the current turn answers the owner (narrated) or
   // a harness wake-up (silent), and the `entryId`s of the user chunks emitted in
   // it — what an injected chunk may be parented to. Starts owner, so a stream
-  // with no user chunk is narrated.
+  // with no user chunk is narrated. The fold is relative to the loaded window,
+  // which can start mid-turn: when no user chunk carrying an `entryId` has been
+  // seen yet there is nothing to parent to, so an injected chunk rides and the
+  // owner's own reply is never silenced.
   let turn: 'owner' | 'harness' = 'owner'
   let turnEntryIds = new Set<string>()
 
@@ -205,13 +208,19 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
       } else if (origin !== undefined && WAKE.has(origin)) {
         // A wake-up rides inside the current owner turn when the engine appended
         // it to a user entry emitted in that turn (a session-start reminder,
-        // hookyard's advisory); otherwise it starts a turn of its own.
-        const rides = turn === 'owner' && parentId !== undefined && turnEntryIds.has(parentId)
+        // hookyard's advisory); otherwise it starts a turn of its own. A window
+        // that starts mid-turn shows no user entry at all, so an injected chunk
+        // with nothing to parent to rides (fail open).
+        const rides =
+          turn === 'owner' && (turnEntryIds.size === 0 || (parentId !== undefined && turnEntryIds.has(parentId)))
         if (!rides) turn = 'harness'
       }
       // A NEUTRAL origin is a divider that continues the turn: nothing changes.
-      if (origin !== undefined && HIDDEN.has(origin)) continue
+      // Register the entry id before skipping a hidden-origin chunk: an engine
+      // chains injected chunks (the next one's parentId is the previous one's
+      // entryId), so a hidden chunk's own id is what the next chunk rides on.
       if (entryId !== undefined) turnEntryIds.add(entryId)
+      if (origin !== undefined && HIDDEN.has(origin)) continue
       const label = origin ? DIVIDER_LABELS.get(origin) : undefined
       if (label) {
         const summary = origin === 'task-notification' ? '' : textOf(u)

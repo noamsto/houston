@@ -1,2 +1,2 @@
-{"type":"user","uuid":"u5","parentUuid":null,"timestamp":"2024-01-01T00:01:00.000Z","isSidechain":false,"isMeta":false,"promptSource":"system","turnOrigin":"task_notification","message":{"role":"user","content":"<task-notification>build finished</task-notification>"}}
+{"type":"user","uuid":"u5","parentUuid":null,"timestamp":"2024-01-01T00:01:00.000Z","isSidechain":false,"isMeta":false,"promptSource":"system","turnOrigin":"task_notification","message":{"role":"user","content":"build finished"}}
 {"type":"assistant","uuid":"a5","parentUuid":"u5","timestamp":"2024-01-01T00:01:01.000Z","isSidechain":false,"message":{"role":"assistant","id":"m5","content":[{"type":"text","text":"Build is green."}]}}

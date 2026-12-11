@@ -61,10 +61,12 @@ conversation. Design and measured per-engine mapping:
   render as a divider, while `system-reminder` and `pi-custom` are the
   harness-injected origins that render no item at all (they still break an
   assistant/tool run, so a mid-turn reminder splits one reply into two bubbles),
-  `subagent` (on the Agent/Task call's update). `entryId` on an owner chunk and
-  `parentId` on an injected chunk are the raw transcript entry ids, and an
-  injected chunk whose `parentId` equals an `entryId` of the turn it lands in
-  continues that turn instead of starting one. The claude reader
+  `subagent` (on the Agent/Task call's update). `entryId` is the raw transcript
+  entry id of the record a user chunk came from (absent when unknown) and
+  `parentId` is the entry id of the record an injected chunk was appended to;
+  only the origin-less (owner) chunks' `entryId`s form the current turn's owner
+  ids, and an injected chunk whose `parentId` equals one of them continues that
+  turn instead of starting one. The claude reader
   never sets `phase`: the UI treats a text chunk as commentary when
   `_meta.phase == "commentary"` or a later `tool_call` shares its `messageId`.
   Tool input and output never ride the stream; the tool route serves them.

@@ -1,5 +1,5 @@
 {"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2024-01-01T00:00:00.000Z","isSidechain":false,"isMeta":false,"origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human","message":{"role":"user","content":"fix the failing test"}}
 {"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T00:00:01.000Z","isSidechain":false,"message":{"role":"assistant","id":"m1","content":[{"type":"text","text":"Looking at it."}]}}
 {"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2024-01-01T00:00:02.000Z","isSidechain":false,"subtype":"hook"}
-{"type":"user","uuid":"r1","parentUuid":"s1","timestamp":"2024-01-01T00:00:03.000Z","isSidechain":false,"message":{"role":"user","content":"<system-reminder>ignore me</system-reminder>"}}
+{"type":"user","uuid":"r1","parentUuid":"s1","timestamp":"2024-01-01T00:00:03.000Z","isSidechain":false,"isMeta":true,"message":{"role":"user","content":"<system-reminder>ignore me</system-reminder>"}}
 {"type":"assistant","uuid":"a2","parentUuid":"r1","timestamp":"2024-01-01T00:00:04.000Z","isSidechain":false,"message":{"role":"assistant","id":"m2","content":[{"type":"text","text":"Restarted the watch."}]}}

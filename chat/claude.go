@@ -138,12 +138,25 @@ func (c *claude) decodeLine(line []byte, lineOffset int64, dir, sid string) []Up
 }
 
 func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, dir, sid string) []Update {
-	if rec.IsMeta || rec.Message == nil {
+	if rec.Message == nil {
 		return nil
 	}
 
 	text, blocks, isArray, ok := decodeClaudeContent(rec.Message.Content)
 	if !ok {
+		return nil
+	}
+
+	// An isMeta record is never a prompt: the only shape it can emit is a
+	// harness envelope, and anything else is dropped.
+	if rec.IsMeta {
+		t, k := joinTextBlocks(text, blocks, isArray)
+		if !k {
+			return nil
+		}
+		if origin, harness := harnessEnvelope(rec, t); harness {
+			return []Update{userChunk(nextID(), ts, t, userMeta(origin, "", rec.ParentUUID))}
+		}
 		return nil
 	}
 
@@ -189,23 +202,46 @@ func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, di
 	}
 
 	// Older Claude Code writes no origin. A human prompt is then plain text not
-	// starting with "<"; a harness-injected record is either a
-	// <task-notification> block (or turnOrigin "task_notification", the same
-	// wake-up marked only there) or a <system-reminder> block. Any other
-	// "<"-prefixed text is a shape the reader doesn't know.
+	// starting with "<"; a harness-injected record is a harness envelope (see
+	// harnessEnvelope). Any other "<"-prefixed text is a shape the reader
+	// doesn't know.
 	t, ok := joinTextBlocks(text, blocks, isArray)
 	if !ok {
 		return nil
 	}
-	switch {
-	case rec.TurnOrigin == "task_notification" || strings.HasPrefix(t, "<task-notification"):
-		return []Update{userChunk(nextID(), ts, t, userMeta("task-notification", "", rec.ParentUUID))}
-	case strings.HasPrefix(t, "<system-reminder"):
-		return []Update{userChunk(nextID(), ts, t, userMeta("system-reminder", "", rec.ParentUUID))}
-	case strings.HasPrefix(t, "<"):
+	if origin, harness := harnessEnvelope(rec, t); harness {
+		return []Update{userChunk(nextID(), ts, t, userMeta(origin, "", rec.ParentUUID))}
+	}
+	if strings.HasPrefix(t, "<") {
+		c.logOnce("prefix:" + prefixTag(t))
 		return nil
 	}
 	return []Update{userChunk(nextID(), ts, t, userMeta("", rec.UUID, ""))}
+}
+
+// harnessEnvelope reports whether a record with no origin.kind is
+// harness-injected, and which origin names it. Only two shapes exist: a
+// <task-notification> block (or turnOrigin "task_notification", the same
+// wake-up marked only there) and a <system-reminder> block. It is shared by
+// the isMeta records and the legacy no-origin ones, so the two cannot drift.
+func harnessEnvelope(rec claudeRecord, t string) (origin string, harness bool) {
+	switch {
+	case rec.TurnOrigin == "task_notification" || strings.HasPrefix(t, "<task-notification"):
+		return "task-notification", true
+	case strings.HasPrefix(t, "<system-reminder"):
+		return "system-reminder", true
+	}
+	return "", false
+}
+
+// prefixTag names a "<"-prefixed text the reader doesn't know, for logOnce:
+// its leading tag, e.g. <some-tag> from "<some-tag>body".
+func prefixTag(t string) string {
+	tag, _, _ := strings.Cut(t, ">")
+	if i := strings.IndexAny(tag, " \t\n<"); i > 0 {
+		tag = tag[:i]
+	}
+	return tag
 }
 
 func (c *claude) toolResultUpdate(b claudeBlock, rec claudeRecord, ts int64, id string, dir, sid string) Update {

@@ -59,11 +59,13 @@
 // origin at all is the owner's own prompt.
 //
 // Two ids connect a chunk to the raw transcript: "entryId" is the raw
-// transcript entry id of a user chunk the owner wrote (a prompt or a queued
-// attachment), and "parentId" is the entry id of the record an injected chunk
-// was appended to. Neither key is ever written with an empty value. An
-// injected chunk whose parentId equals the entryId of a user chunk in the turn
-// it rides inside continues that turn rather than starting a new one.
-// "subagent" names the agent id a tool_call_update's result spawned, when that
-// subagent's transcript file is known to exist.
+// transcript entry id of the record a user chunk came from (absent when
+// unknown), and "parentId" is the entry id of the record an injected chunk
+// was appended to. Only the origin-less (owner) chunks' entryIds form the
+// current turn's owner ids, and an injected chunk whose parentId equals one of
+// them continues that turn rather than starting a new one. Neither key is ever
+// written with an empty value. "customType" (pi only) is the kind of the
+// extension that injected the message. "subagent" names the agent id a
+// tool_call_update's result spawned, when that subagent's transcript file is
+// known to exist.
 package chat

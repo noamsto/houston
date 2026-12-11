@@ -25,8 +25,7 @@ type piEntry struct {
 	ID         string          `json:"id"`
 	ParentID   string          `json:"parentId"`
 	Timestamp  string          `json:"timestamp"`
-	CustomType string          `json:"customType"` // custom_message
-	Display    bool            `json:"display"`    // custom_message
+	CustomType string          `json:"customType"` // custom_message: which extension injected it
 	Content    json.RawMessage `json:"content"`    // custom_message: string, or []piBlock
 	Message    *piMessage      `json:"message"`
 	Summary    string          `json:"summary"` // branch_summary, compaction
@@ -75,7 +74,6 @@ func decodePiLine(line []byte, lineOffset int64) []Update {
 		if e.CustomType != "" {
 			meta["customType"] = e.CustomType
 		}
-		meta["display"] = e.Display
 		return []Update{userChunk(fmt.Sprintf("%d:0", lineOffset), parseClaudeTS(e.Timestamp), text, meta)}
 	}
 	if e.Type != "message" || e.Message == nil {
