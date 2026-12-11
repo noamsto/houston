@@ -67,8 +67,14 @@ export function startPresence(): () => void {
     if (!stopped) post({ visible: false, id })
   }
 
-  beat()
-  startTimer()
+  // A page that opens in a background tab announces nothing: a `visible` stamp
+  // lasts 60s server-side, so an unseen tab would silence the phone with
+  // nothing on screen. The `visibilitychange` handler starts the heartbeat when
+  // the owner actually looks at it.
+  if (isVisible()) {
+    beat()
+    startTimer()
+  }
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('pagehide', onPageHide)
 

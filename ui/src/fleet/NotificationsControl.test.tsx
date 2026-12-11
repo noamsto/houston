@@ -14,6 +14,8 @@ const del = vi.mocked(unsubscribe)
 const ENDPOINT = 'https://web.push.apple.com/QGxhbXBsZQ'
 const KEYS = { p256dh: 'p256dh-key', auth: 'auth-key' }
 const DEFAULT_EVENTS = { reply: true, needsYou: true }
+// The per-endpoint key the control remembers the applied flags under.
+const EVENTS_KEY = `houston-push-events:${ENDPOINT}`
 
 const originalMatchMedia = window.matchMedia
 
@@ -75,6 +77,7 @@ const press = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const toggle = (name: string) => fireEvent.click(screen.getByLabelText(name))
 
 beforeEach(() => {
+  localStorage.clear()
   vapid.mockReset().mockResolvedValue('AQID') // base64url of [1, 2, 3]
   post.mockReset().mockResolvedValue(undefined)
   del.mockReset().mockResolvedValue(undefined)
@@ -84,6 +87,7 @@ afterEach(() => {
   cleanup()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
+  localStorage.clear()
   window.matchMedia = originalMatchMedia
   Reflect.deleteProperty(navigator, 'serviceWorker')
   Reflect.deleteProperty(navigator, 'standalone')
@@ -152,6 +156,7 @@ describe('NotificationsControl', () => {
     expect(init.applicationServerKey).toBeInstanceOf(Uint8Array)
     expect(Array.from(init.applicationServerKey as Uint8Array)).toEqual([1, 2, 3])
     expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: DEFAULT_EVENTS })
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(DEFAULT_EVENTS)
     expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
   })
@@ -216,6 +221,8 @@ describe('NotificationsControl', () => {
       expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } }),
     )
     expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    // The applied flags are remembered, so the next open shows them.
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
     await waitFor(() => expect((screen.getByLabelText('Needs me') as HTMLInputElement).disabled).toBe(false))
 
     toggle('Needs me')
@@ -223,6 +230,7 @@ describe('NotificationsControl', () => {
       expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: false } }),
     )
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: false })
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
   })
 
@@ -237,6 +245,7 @@ describe('NotificationsControl', () => {
     toggle('Reply finished')
     expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
     await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true))
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(DEFAULT_EVENTS)
     expect(screen.getByText('Notifications are on')).toBeTruthy()
   })
 
@@ -252,6 +261,7 @@ describe('NotificationsControl', () => {
     expect(del.mock.invocationCallOrder[0]).toBeLessThan(browser.browserSub.unsubscribe.mock.invocationCallOrder[0])
     expect(await screen.findByRole('button', { name: 'Enable notifications' })).toBeTruthy()
     expect(screen.queryByText('Notifications are on')).toBeNull()
+    expect(localStorage.getItem(EVENTS_KEY)).toBeNull()
     expect(post).toHaveBeenCalledTimes(1) // the mount heal only
   })
 
@@ -269,14 +279,39 @@ describe('NotificationsControl', () => {
   })
 
   // (6) mount-time heal of a pruned server entry
-  it('re-POSTs an existing subscription on mount', async () => {
+  it('re-POSTs an existing subscription on mount without re-arming any trigger', async () => {
     const browser = fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     render(<NotificationsControl />)
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: DEFAULT_EVENTS })
+    // No `events`: a known endpoint keeps the flags the server already stored.
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect(post.mock.calls[0][0]).not.toHaveProperty('events')
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
     expect(await screen.findByText('Notifications are on')).toBeTruthy()
+  })
+
+  it('shows the remembered flags on a later open and still heals without events', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: false, needsYou: true }))
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the defaults for an unusable remembered value', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    localStorage.setItem(EVENTS_KEY, 'not json')
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
   })
 
   it('offers to enable, without POSTing, when granted but no subscription exists', async () => {

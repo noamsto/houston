@@ -189,6 +189,41 @@ func (f *notifyFixture) stamp(id string) {
 	f.n.ownerAsked(id)
 }
 
+// startNoTick runs the notifier with a tick long enough that the timer never
+// fires during a test, so the test owns the tick: "before the first tick" and
+// "after it" are exact rather than a race with a 20 ms timer. tick() drives it.
+func (f *notifyFixture) startNoTick(t *testing.T) func() {
+	t.Helper()
+	f.n.tick = time.Hour
+	return f.start(t)
+}
+
+// armed waits until run has primed the baseline under the lock (ctx and
+// armPending are set in that section), so an update enqueued after it is read
+// after the prime.
+func (f *notifyFixture) armed(t *testing.T) {
+	t.Helper()
+	waitUntil(t, "the baseline arm", func() bool {
+		f.n.mu.Lock()
+		defer f.n.mu.Unlock()
+		return f.n.ctx != nil
+	})
+}
+
+// tick drives one ticker tick by hand.
+func (f *notifyFixture) tick() { f.n.onTick(f.src.ch) }
+
+// observed waits until the notifier has recorded id in st, so a test can assert
+// on what an update did before a tick that follows it.
+func (f *notifyFixture) observed(t *testing.T, id string, st runs.State) {
+	t.Helper()
+	waitUntil(t, "the observation of "+id, func() bool {
+		f.n.mu.Lock()
+		defer f.n.mu.Unlock()
+		return f.n.lastState[id] == st
+	})
+}
+
 // localRun is a run that is listed on this host.
 func localRun(id string, st runs.State) runs.Run {
 	return runs.Run{ID: id, Agent: "claude", State: st, UpdatedAt: 1}
@@ -406,6 +441,127 @@ func TestNotifyReplyStamp(t *testing.T) {
 		f.n.observe(localRun(id, runs.StateIdle))
 		if got := len(f.send.pushes()); got != 2 {
 			t.Fatalf("pushes across two asked turns = %d, want 2", got)
+		}
+	})
+}
+
+// TestNotifyReplyStampSurvivesRebroadcast covers the stamp's spend edge: only
+// the transition into settled spends it, never an observation that just reports
+// a settled state. The registry re-broadcasts an idle run whenever a field of
+// its signature changes, and a dirty resync replays a whole snapshot — spending
+// the stamp there would drop it before the run ever reached working.
+func TestNotifyReplyStampSurvivesRebroadcast(t *testing.T) {
+	const id = "sess-rebroadcast"
+
+	t.Run("an idle re-broadcast keeps the stamp and the turn still fires", func(t *testing.T) {
+		f := newNotifyFixture(t)
+		f.n.observe(localRun(id, runs.StateIdle)) // the run is idle when the owner writes
+		f.stamp(id)
+
+		// Every field the registry's signature carries, changed while idle.
+		rebroadcast := localRun(id, runs.StateIdle)
+		rebroadcast.Activity = runs.Activity{Message: "wrote the design note", Tool: "edit"}
+		rebroadcast.Tokens = runs.Tokens{Input: 1200, Output: 340}
+		rebroadcast.Context = &runs.Context{Used: 9000, Limit: 200000}
+		rebroadcast.DraftKey = "draft-2"
+		f.n.observe(rebroadcast)
+		f.n.observe(rebroadcast)
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes for an idle re-broadcast: %v", got)
+		}
+		f.n.mu.Lock()
+		_, stamped := f.n.stamps[id]
+		f.n.mu.Unlock()
+		if !stamped {
+			t.Fatal("an idle re-broadcast spent the stamp")
+		}
+
+		f.n.observe(localRun(id, runs.StateRunning))
+		f.n.observe(localRun(id, runs.StateIdle))
+		got := f.send.pushes()
+		if len(got) != 1 || got[0].event != push.EventReply {
+			t.Fatalf("pushes for the asked turn = %v, want one reply", got)
+		}
+	})
+
+	t.Run("idle → idle then a real turn fires once", func(t *testing.T) {
+		f := newNotifyFixture(t)
+		f.n.observe(localRun(id, runs.StateIdle))
+		f.stamp(id)
+		f.n.observe(localRun(id, runs.StateIdle))
+		f.n.observe(localRun(id, runs.StateRunning))
+		f.n.observe(localRun(id, runs.StateIdle))
+		if got := len(f.send.pushes()); got != 1 {
+			t.Fatalf("pushes = %d, want 1", got)
+		}
+		// Firing spent the stamp: the next unasked turn is silent.
+		f.n.observe(localRun(id, runs.StateRunning))
+		f.n.observe(localRun(id, runs.StateIdle))
+		if got := len(f.send.pushes()); got != 1 {
+			t.Fatalf("pushes after a second unasked turn = %d, want 1", got)
+		}
+	})
+
+	t.Run("a settle that never worked still spends the stamp", func(t *testing.T) {
+		f := newNotifyFixture(t)
+		// Text typed into an idle pane whose run was never seen working: the first
+		// observation of the run is the settle itself, which is the edge into
+		// settled and spends the stamp.
+		f.stamp(id)
+		f.n.observe(localRun(id, runs.StateIdle))
+		f.n.mu.Lock()
+		_, stamped := f.n.stamps[id]
+		f.n.mu.Unlock()
+		if stamped {
+			t.Fatal("the stamp survived a settle that never worked")
+		}
+		// A later unasked turn must not fire on it.
+		f.n.observe(localRun(id, runs.StateRunning))
+		f.n.observe(localRun(id, runs.StateIdle))
+		if got := len(f.send.pushes()); got != 0 {
+			t.Fatalf("pushes for a later unasked turn = %d, want 0", got)
+		}
+
+		// Same on a real transition: blocked → idle settles without working, so
+		// only the needs push went out and the stamp is gone.
+		f2 := newNotifyFixture(t)
+		f2.n.observe(localRun(id, runs.StateBlocked))
+		f2.stamp(id)
+		f2.n.observe(localRun(id, runs.StateIdle))
+		if got := f2.send.pushes(); len(got) != 1 || got[0].event != push.EventNeedsYou {
+			t.Fatalf("pushes = %v, want only the needs push", got)
+		}
+		f2.n.mu.Lock()
+		_, stamped = f2.n.stamps[id]
+		f2.n.mu.Unlock()
+		if stamped {
+			t.Fatal("the stamp survived a blocked → idle settle")
+		}
+	})
+
+	t.Run("a dirty resync does not spend the stamp", func(t *testing.T) {
+		f := newNotifyFixture(t)
+		f.n.observe(localRun(id, runs.StateIdle))
+		f.stamp(id)
+
+		// The fan-out dropped an update, so the tick replays the whole snapshot,
+		// idle run included.
+		f.src.setSnapshot(localRun(id, runs.StateIdle))
+		f.n.resync()
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes from a resync of an idle stamped run: %v", got)
+		}
+		f.n.mu.Lock()
+		_, stamped := f.n.stamps[id]
+		f.n.mu.Unlock()
+		if !stamped {
+			t.Fatal("a dirty resync spent the stamp")
+		}
+
+		f.n.observe(localRun(id, runs.StateRunning))
+		f.n.observe(localRun(id, runs.StateIdle))
+		if got := len(f.send.pushes()); got != 1 {
+			t.Fatalf("pushes after the resync = %d, want 1", got)
 		}
 	})
 }
@@ -676,8 +832,11 @@ func TestNotifyBaseline(t *testing.T) {
 	})
 
 	t.Run("a delta buffered before the prime fires", func(t *testing.T) {
-		f := newNotifyFixture(t) // empty baseline
-		f.src.ch <- blockedA     // arrives between Subscribe and Snapshot
+		// A populated baseline is a real one: a run that appears after it is an
+		// ordinary observation. Only the empty snapshot is the startup case, and
+		// that one arms instead (TestNotifyStartupArming).
+		f := newNotifyFixture(t, localRun("sess-other", runs.StateIdle))
+		f.src.ch <- blockedA // arrives between Subscribe and Snapshot
 		stop := f.start(t)
 		defer stop()
 
@@ -691,6 +850,88 @@ func TestNotifyBaseline(t *testing.T) {
 		if got[0].event != push.EventNeedsYou {
 			t.Errorf("event = %q, want %q", got[0].event, push.EventNeedsYou)
 		}
+	})
+}
+
+// TestNotifyStartupArming covers the empty-baseline startup: server.go starts
+// the notifier before the run sources, so the prime is empty while they are
+// still discovering the runs that already exist. Arming for the first tick
+// records those runs without pushing — a restart must not send one "needs you"
+// per already-blocked run — and edges after it fire normally.
+func TestNotifyStartupArming(t *testing.T) {
+	const idA = "sess-blocked-at-startup"
+
+	blocked := runs.Run{ID: idA, Agent: "claude", State: runs.StateBlocked, Crew: &runs.CrewRef{Title: "already waiting"}}
+
+	t.Run("a blocked run in the window sends nothing and stays baseline", func(t *testing.T) {
+		f := newNotifyFixture(t) // empty snapshot: the startup case
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.src.ch <- blocked
+		f.observed(t, idA, runs.StateBlocked)
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes inside the arming window: %v", got)
+		}
+
+		f.tick() // the first tick ends the window
+		// Still blocked after it: the run is baseline now, so a repeat is not an
+		// edge. A second run gates the assertion, since the repeat leaves the
+		// recorded state unchanged.
+		f.src.ch <- blocked
+		f.src.ch <- localRun("sess-fence", runs.StateIdle)
+		f.observed(t, "sess-fence", runs.StateIdle)
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes after the tick for a baseline run: %v", got)
+		}
+	})
+
+	t.Run("a run seen in the window still fires its blocked edge after it", func(t *testing.T) {
+		f := newNotifyFixture(t)
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		// The run was already working when houston started: recorded, not pushed.
+		f.src.ch <- localRun(idA, runs.StateRunning)
+		f.observed(t, idA, runs.StateRunning)
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes inside the arming window: %v", got)
+		}
+
+		f.tick()
+		f.src.ch <- blocked // working → blocked, after the window
+		waitUntil(t, "the needs push", func() bool {
+			return len(pushesFor(f.send.pushes(), idA)) > 0
+		})
+		got := f.send.pushes()
+		if len(got) != 1 {
+			t.Fatalf("pushes = %d, want 1: %v", len(got), got)
+		}
+		if got[0].event != push.EventNeedsYou {
+			t.Errorf("event = %q, want %q", got[0].event, push.EventNeedsYou)
+		}
+	})
+
+	t.Run("a non-empty snapshot is armed at once", func(t *testing.T) {
+		f := newNotifyFixture(t, localRun("sess-idle-baseline", runs.StateIdle))
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.n.mu.Lock()
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if arming {
+			t.Fatal("a non-empty baseline armed the startup window")
+		}
+
+		// No tick: a run that appears blocked after a real baseline fires.
+		f.src.ch <- blocked
+		waitUntil(t, "the needs push", func() bool {
+			return len(pushesFor(f.send.pushes(), idA)) > 0
+		})
 	})
 }
 
@@ -888,6 +1129,10 @@ func TestNotifyNewServerWiring(t *testing.T) {
 	rec := &fakeSender{}
 	s.notifier.mu.Lock()
 	s.notifier.sender = rec
+	// server.go starts the notifier before the run sources, so this registry's
+	// baseline can be empty and the startup window open; this test drives the
+	// steady state, which TestNotifyStartupArming covers.
+	s.notifier.armPending = false
 	s.notifier.mu.Unlock()
 
 	// Drive the real registry through its own Apply, so the wiring is proven end

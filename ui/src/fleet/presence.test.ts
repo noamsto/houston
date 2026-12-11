@@ -87,6 +87,37 @@ describe('startPresence', () => {
     stop()
   })
 
+  it('posts nothing and leaves no timer when the page starts hidden', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'page-9' })
+    const fetchMock = stubFetch()
+    setVisibility('hidden')
+
+    const stop = startPresence()
+
+    // Nothing is announced until the owner sees the page: a background tab must
+    // not suppress pushes for its first minute.
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    stop()
+    expect(bodies(fetchMock)).toEqual([{ visible: false, id: 'page-9' }])
+  })
+
+  it('posts visible once immediately when the page starts visible', () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'page-10' })
+    const fetchMock = stubFetch()
+
+    const stop = startPresence()
+
+    expect(bodies(fetchMock)).toEqual([{ visible: true, id: 'page-10' }])
+    expect(vi.getTimerCount()).toBe(1)
+
+    stop()
+  })
+
   it('skips the heartbeat while the document is hidden', async () => {
     vi.stubGlobal('crypto', { randomUUID: () => 'page-2' })
     const fetchMock = stubFetch()

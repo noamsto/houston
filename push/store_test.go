@@ -260,6 +260,65 @@ func TestStoreAddUpdatesInPlace(t *testing.T) {
 	}
 }
 
+// TestStoreAddKeepsEventsWhenNil is the app-open heal: the UI re-POSTs the
+// browser's subscription with no events object on every open, so a nil events
+// must not re-arm a trigger the owner turned off. An explicit events object is
+// still a replace.
+func TestStoreAddKeepsEventsWhenNil(t *testing.T) {
+	s := newStore(t)
+	sub := subAt(t, "one")
+
+	if err := s.Add(sub, &Events{Reply: false, NeedsYou: true}); err != nil {
+		t.Fatalf("Add with events: %v", err)
+	}
+	first := s.List()
+	if len(first) != 1 {
+		t.Fatalf("List returned %d entries after the first Add, want 1", len(first))
+	}
+
+	// The heal path: same endpoint, no events object, flags kept.
+	if err := s.Add(sub, nil); err != nil {
+		t.Fatalf("re-Add with nil events: %v", err)
+	}
+	got := s.List()
+	if len(got) != 1 {
+		t.Fatalf("re-Add with nil events left %d entries, want 1", len(got))
+	}
+	if got[0].Events != (Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("re-Add with nil events stored %+v, want {reply:false needsYou:true} kept", got[0].Events)
+	}
+	if got[0].CreatedAt != first[0].CreatedAt {
+		t.Fatalf("re-Add with nil events changed created_at from %d to %d", first[0].CreatedAt, got[0].CreatedAt)
+	}
+	if onDisk := decodeSubsFile(t, s); len(onDisk) != 1 || onDisk[0] != got[0] {
+		t.Fatalf("file holds %+v after a nil re-Add, want %+v", onDisk, got)
+	}
+
+	// An explicit events object still replaces the stored flags.
+	if err := s.Add(sub, &Events{Reply: true, NeedsYou: false}); err != nil {
+		t.Fatalf("re-Add with events: %v", err)
+	}
+	got = s.List()
+	if len(got) != 1 || got[0].Events != (Events{Reply: true, NeedsYou: false}) {
+		t.Fatalf("re-Add with events stored %+v, want {reply:true needsYou:false}", got)
+	}
+
+	// A new endpoint with nil events is the plain default: both triggers on.
+	other := subAt(t, "two")
+	if err := s.Add(other, nil); err != nil {
+		t.Fatalf("Add a new endpoint with nil events: %v", err)
+	}
+	listed := s.List()
+	if len(listed) != 2 {
+		t.Fatalf("List returned %d entries, want 2", len(listed))
+	}
+	for _, entry := range listed {
+		if entry.Endpoint == other.Endpoint && entry.Events != (Events{Reply: true, NeedsYou: true}) {
+			t.Fatalf("a new endpoint with nil events stored %+v, want both triggers on", entry.Events)
+		}
+	}
+}
+
 func TestStoreEventDefaults(t *testing.T) {
 	s := newStore(t)
 
@@ -357,6 +416,11 @@ func TestStoreCap(t *testing.T) {
 	if !strings.Contains(err.Error(), "cap") {
 		t.Fatalf("cap error %q does not mention the cap", err)
 	}
+	// The cap is a refusal the client can act on, so it is classified as one:
+	// the subscribe route answers 400 with the reason, not a generic 500.
+	if !errors.Is(err, ErrInvalidSubscription) {
+		t.Fatalf("cap error %q is not an ErrInvalidSubscription", err)
+	}
 	if got := len(s.List()); got != maxSubscriptions {
 		t.Fatalf("a refused Add left %d subscriptions, want %d", got, maxSubscriptions)
 	}
@@ -426,8 +490,12 @@ func TestStoreRejectsInvalidSubscription(t *testing.T) {
 
 	lan := subAt(t, "lan")
 	lan.Endpoint = "http://192.168.1.10/push"
-	if err := s.Add(lan, nil); err == nil {
+	err := s.Add(lan, nil)
+	if err == nil {
 		t.Fatal("Add stored a subscription on a LAN endpoint")
+	}
+	if !errors.Is(err, ErrInvalidSubscription) {
+		t.Fatalf("validation error %q is not an ErrInvalidSubscription", err)
 	}
 	if got := s.List(); len(got) != 0 {
 		t.Fatalf("a refused Add left %d subscriptions", len(got))

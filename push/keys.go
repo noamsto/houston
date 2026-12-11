@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -101,7 +102,10 @@ func parseVAPID(body []byte) (vapidKeys, error) {
 	return keys, nil
 }
 
-// createVAPID mints a pair and stores it, then returns it.
+// createVAPID mints a pair and stores it, then returns it. A missing key file is
+// never a reason to refuse startup, but when a subscription list is already on
+// disk it is a reason to say something: those entries are bound to the pair that
+// vanished, so every push to them is refused by the push service.
 func createVAPID(dir, path string) (vapidKeys, error) {
 	private, public, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
@@ -120,7 +124,34 @@ func createVAPID(dir, path string) (vapidKeys, error) {
 	if err := writeVAPID(dir, path, keys); err != nil {
 		return vapidKeys{}, err
 	}
+	warnStaleSubscriptions(dir)
 	return keys, nil
+}
+
+// warnStaleSubscriptions says, once, that the pair just minted replaced one the
+// stored subscriptions are bound to. vapid.json missing beside a live
+// push-subscriptions.json means every installed browser subscribed with a key
+// houston no longer signs with: each later push is refused with a non-404/410
+// error and the phone goes quiet with nothing to show for it. The line names no
+// endpoint and no key, and the owner has to re-create the subscriptions.
+func warnStaleSubscriptions(dir string) {
+	body, err := os.ReadFile(filepath.Join(dir, subsFileName)) //nolint:gosec // houston's own state file
+	if err != nil {
+		// No subscription list: nothing was bound to the key that was lost.
+		return
+	}
+	var doc subsFileWire
+	if err := json.Unmarshal(body, &doc); err != nil {
+		// A corrupt subscription list fails Open with its own message.
+		return
+	}
+	if len(doc.Subscriptions) == 0 {
+		return
+	}
+	slog.Warn("push: vapid.json was missing over stored subscriptions; generated a new VAPID pair",
+		"subscriptions", len(doc.Subscriptions),
+		"consequence", "the stored subscriptions carry the old key and every push to them is refused until the owner re-subscribes each device",
+	)
 }
 
 // writeVAPID stores keys at path atomically: a temp file in the same directory,

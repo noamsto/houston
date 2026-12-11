@@ -1,6 +1,9 @@
 # Phone app and notifications
 
-Read when changing the PWA manifest, service worker, push subscriptions or VAPID keys.
+Read when changing the PWA install (manifest, service worker, icons), Web Push (subscriptions,
+VAPID keys, payload, endpoint validation), the notifier's push triggers in `server/notify.go`, the
+owner-input stamps, presence suppression, the icon badge (`ui/src/fleet/useAppBadge.ts`) or the SPA
+cache headers.
 
 houston installs as a home-screen web app (manifest, icons, apple meta tags, a service worker
 with no `fetch` handler) and, once the owner enables notifications from a tap, it can push a
@@ -33,15 +36,16 @@ badge and no push to give. It is a state machine:
 | not a secure context | an explanation that push needs https or loopback | nothing else is offered |
 | installed? no | "Add to Home Screen, then enable notifications" | — |
 | installed, permission `default` | an "Enable notifications" button | `Notification.requestPermission()` runs **inside the tap handler**, then `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` and a `POST /api/push/subscribe` |
-| granted | "Notifications on", the two event checkboxes, an "off" action | a checkbox re-POSTs the same endpoint with its `events` flags; "off" sends `DELETE` and returns to the hint |
+| granted | "Notifications on", the two event checkboxes, an "off" action | the checkboxes are initialized from `localStorage` (`houston-push-events:<endpoint>`, written on every toggle); a toggle re-POSTs the same endpoint with its `events` flags and persists them; "off" sends `DELETE` and returns to the hint |
 | denied | "Notifications are off in Settings" (iOS: Settings → Notifications → houston) | iOS does not re-prompt, so only the OS settings can undo it |
 
 - **The tap is not optional on iOS.** A permission request outside a user gesture is refused, and
   `userVisibleOnly: true` is required or `pushManager.subscribe` rejects.
 - **Every app open re-POSTs an existing subscription.** When permission is already `granted` and
-  `pushManager.getSubscription()` returns one, the control sends the same subscription again; the
-  route is idempotent on `endpoint`, so this heals an entry the server pruned (below) without
-  duplicating it.
+  `pushManager.getSubscription()` returns one, the control re-POSTs it **without `events`**, so the
+  server keeps the per-subscription flags it already stored and opening the app never re-arms a
+  trigger the owner switched off. The route is idempotent on `endpoint`, so this heals an entry the
+  server pruned (below) without duplicating it.
 - **A failed subscribe is visible.** If `pushManager.subscribe` resolves but the `POST` fails, the
   control shows the error rather than "Notifications on" — a subscription the server never stored
   would be silence.
@@ -70,9 +74,11 @@ is an armed baseline and a restart cannot replay an episode that was already in 
   notification centre, not in delivery — the needs-you toggle is the answer for volume.
 
 Both are toggleable per subscription (`events: {reply, needsYou}`, both default on) through the
-two checkboxes in the control. A local run only (`Run.Host == ""`): a peer run is mirrored state
-whose push belongs to the host that owns it, and `/input`, `/answer` and `/reply` on a peer id are
-forwarded, so nothing stamps here and nothing pushes for it.
+two checkboxes in the control, which starts from the flags remembered in `localStorage`
+(`houston-push-events:<endpoint>`) and persists each POST as it goes. A local run only
+(`Run.Host == ""`): a peer run is mirrored state whose push belongs to the host that owns it, and
+`/input`, `/answer` and `/reply` on a peer id are forwarded, so nothing stamps here and nothing
+pushes for it.
 
 **Suppressed while any houston client is visible.** Each page load mints an opaque id
 (`crypto.randomUUID()`) and posts `POST /api/presence` `{visible: true, id}` every 20 s while
@@ -87,12 +93,13 @@ started from `ui/src/main.tsx` (`startPresence()`), alongside service-worker reg
 
 | Trigger | title | body | tag | url |
 |---|---|---|---|---|
-| (a) | `"<super name> replied"` when the run carries `crew.super`, else the run's short title | the run's activity text, first 120 runes; empty → a fixed sentence | `houston-run:<id>:reply` | `/#/fleet/<id>/chat` |
-| (b) | `"<run title> needs you"` | the question/attention text, first 120 runes; a block with no question text → `"waiting on you"` | `houston-run:<id>:needs` | `/#/fleet/<id>/chat` |
+| (a) | `"<super name> replied"` when the run carries `crew.super`, else the run's short title | the run's activity text, clipped to 120 runes; empty → a fixed sentence | `houston-run:<id>:reply` | `/#/fleet/<id>/chat` |
+| (b) | `"<run title> needs you"` | the question/attention text, clipped to 120 runes; a block with no question text → `"waiting on you"` | `houston-run:<id>:needs` | `/#/fleet/<id>/chat` |
 
 Tapping a notification focuses an existing client already on that path, else opens the window
-(`sw.js`'s `notificationclick`). No transcript text and no secret ever enters a payload: the body
-is a best-effort teaser (it may be a tool name), and the tap target is the real content.
+(`sw.js`'s `notificationclick`). The body is the run's own activity/question text, unredacted: a
+secret that appears in that text is sent to the push service, so the payload is a teaser for the
+content, not a sanitized copy of it.
 
 ## The icon badge
 
@@ -144,7 +151,15 @@ subscriptions.
 entry per endpoint, **cap 32** (a 33rd new endpoint is `400`; houston never evicts a live device to
 make room). One mutex owns every read-modify-write — subscribe, unsubscribe, the prune below and
 the cap check — so an atomic rename cannot lose a concurrent update. Subscribe is idempotent on
-`endpoint`, and a missing or partial `events` object normalizes to both triggers on.
+`endpoint`. A **missing** `events` object means both triggers on for a new endpoint, and on a known
+endpoint it keeps the flags already stored (that is the mount-time heal's POST). A **present**
+`events` object fills the defaults for every field it omits and the fields it carries win.
+
+**A lost VAPID key file is not a clean restart.** A corrupt or empty `vapid.json` fails startup (above),
+but a *missing* one is regenerated, and when subscriptions are already on disk one `slog.Warn` fires to
+say so. Those subscriptions still carry the old `applicationServerKey`, so their pushes fail with a
+non-404/410 error, the subscriptions are kept (see "Failed pushes"), and the phone silently stops
+receiving — only the owner re-enabling notifications on each device fixes it.
 
 **Sending** uses `webpush-go` (`Options{Subscriber, TTL: 300, VAPIDPublicKey, VAPIDPrivateKey,
 HTTPClient}`), one POST per subscription whose `events` enables that trigger, each under the
@@ -168,6 +183,9 @@ healthy device.
 
 ## Residuals
 
+- **The payload body is unredacted.** It is the first 120 runes of the run's own activity or
+  question text, so a secret that the agent wrote into that text is sent to the push service
+  (Apple/Google/Mozilla). Houston does not redact it and does not detect secrets in it.
 - **A rotated subscription is silent.** `sw.js` has no `pushsubscriptionchange` handler, so a
   browser that rotates its endpoint (storage cleared, a reinstall) gets no pushes until the owner
   re-enables. The app-open re-POST covers the *pruned* case, not a rotated one.

@@ -44,21 +44,32 @@ var pushDomains = []string{
 	"notify.windows.com",
 }
 
+// ErrInvalidSubscription marks a refusal the client can act on: the endpoint's
+// shape, host or port, the key lengths, or the subscription cap. Every error
+// Validate and Add report for those carries it, which is what the subscribe
+// route keys on to answer 400 with the reason. A store write failure is a
+// different class and is never wrapped with it.
+var ErrInvalidSubscription = errors.New("invalid subscription")
+
+// invalid wraps one client-facing reason so the caller can classify it by
+// errors.Is without matching text.
+func invalid(err error) error { return fmt.Errorf("%w: %w", ErrInvalidSubscription, err) }
+
 // Validate reports whether sub may be stored. It checks the endpoint's shape
 // and host and both key lengths; it never dials or resolves anything.
 //
 // Errors are written for the client: they name the reason and never echo key
-// material (the endpoint is a URL, so it may be quoted in diagnostics by the
-// caller, but the keys are not).
+// material, and never the endpoint either — the endpoint is a capability URL,
+// so at most its host may be named, and only by the allowlist refusal.
 func Validate(sub Subscription) error {
 	if err := validateEndpoint(sub.Endpoint); err != nil {
-		return err
+		return invalid(err)
 	}
 	if err := checkKeyBytes(sub.Keys.P256dh, "p256dh", p256dhBytes); err != nil {
-		return err
+		return invalid(err)
 	}
 	if err := checkKeyBytes(sub.Keys.Auth, "auth", authBytes); err != nil {
-		return err
+		return invalid(err)
 	}
 	return nil
 }
@@ -72,7 +83,9 @@ func validateEndpoint(endpoint string) error {
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return fmt.Errorf("endpoint is not a valid URL: %w", err)
+		// Deliberately not %w: url.Parse wraps a *url.Error whose text quotes the
+		// whole URL, and an endpoint is a capability URL.
+		return errors.New("endpoint is not a valid URL")
 	}
 	if !u.IsAbs() || u.Opaque != "" {
 		return errors.New("endpoint must be an absolute URL")

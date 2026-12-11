@@ -285,6 +285,70 @@ func TestVAPIDLoadedPairIsReturnedUnchanged(t *testing.T) {
 	}
 }
 
+// TestVAPIDRegeneratedOverLiveSubscriptionsWarns is the silent-outage case: a
+// vapid.json that vanished while push-subscriptions.json still lists devices
+// leaves every one of them subscribed with a key houston no longer signs with,
+// so each later push is refused and the phone goes quiet. houston still starts
+// (a missing file is not a corrupt one), but it says so once, without an
+// endpoint or a key.
+func TestVAPIDRegeneratedOverLiveSubscriptionsWarns(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := loadVAPID(dir); err != nil {
+		t.Fatalf("loadVAPID on empty dir: %v", err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	sub := subAt(t, "one")
+	if err := st.Add(sub, nil); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	// The key file is lost; the subscriptions are not.
+	if err := os.Remove(filepath.Join(dir, vapidTestFileName)); err != nil {
+		t.Fatalf("remove %s: %v", vapidTestFileName, err)
+	}
+
+	logs := captureSlog(t)
+	keys, err := loadVAPID(dir)
+	if err != nil {
+		t.Fatalf("loadVAPID with live subscriptions and no key file: %v", err)
+	}
+	if keys.Public == "" || keys.Private == "" {
+		t.Fatal("loadVAPID returned an unusable pair instead of regenerating")
+	}
+	// The pair a browser will be handed must be a coherent one, not two strings.
+	if _, err := parseVAPID(readVAPIDBody(t, dir)); err != nil {
+		t.Fatalf("the regenerated pair does not parse: %v", err)
+	}
+
+	logged := logs.String()
+	if !strings.Contains(logged, vapidTestFileName) {
+		t.Fatalf("regenerating over live subscriptions logged nothing about it: %q", logged)
+	}
+	if !strings.Contains(logged, "WARN") {
+		t.Fatalf("the stale-key line is not a warning: %q", logged)
+	}
+	if strings.Contains(logged, keys.Private) || strings.Contains(logged, keys.Public) {
+		t.Fatalf("the warning carries a key: %q", logged)
+	}
+	if strings.Contains(logged, sub.Endpoint) || strings.Contains(logged, "push.apple.com") {
+		t.Fatalf("the warning carries an endpoint: %q", logged)
+	}
+}
+
+// TestVAPIDFirstStartLogsNothing keeps the warning honest: a first start has no
+// stored subscription to bind to a lost key.
+func TestVAPIDFirstStartLogsNothing(t *testing.T) {
+	logs := captureSlog(t)
+	if _, err := loadVAPID(t.TempDir()); err != nil {
+		t.Fatalf("loadVAPID on empty dir: %v", err)
+	}
+	if got := logs.String(); got != "" {
+		t.Fatalf("a first start logged %q, want nothing", got)
+	}
+}
+
 func vapidDirEntries(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

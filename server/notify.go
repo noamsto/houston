@@ -69,6 +69,11 @@ type presenceSource interface {
 // before it reads the channel: a restart cannot replay an episode already in
 // progress, and a buffered update that arrived between Subscribe and the prime
 // is an ordinary observation that can fire.
+//
+// An empty baseline is not a real baseline but the startup case: server.go
+// starts the notifier before the run sources, so the prime can only be empty
+// while they are still discovering the runs they already have. arming closes
+// that window (see armPending).
 type notifier struct {
 	src       runsSource
 	sender    push.Sender
@@ -89,8 +94,18 @@ type notifier struct {
 	// lastState is the last state observed per run id — the edge detector.
 	lastState map[string]runs.State
 	// stamps holds the moment the owner last sent a run its own input, one per
-	// run id, cleared on fire, on a settle that never worked, and after stampTTL.
+	// run id, cleared on fire, on the edge into settled that never worked, and
+	// after stampTTL.
 	stamps map[string]time.Time
+	// armPending is set when the baseline snapshot was empty — the startup case,
+	// because server.go starts the notifier before the run sources. For the first
+	// tick after the prime, observations only record lastState: a run that is
+	// already blocked when houston starts must not send one "needs you" per
+	// restart, and a run already working must not lose its baseline. The first
+	// ticker tick ends the window, so an edge after it fires normally —
+	// absent → blocked included, which is trigger (b)'s case for a run that
+	// appears once the sources are running.
+	armPending bool
 }
 
 // newNotifier builds a notifier over src. sender may be nil (push unavailable),
@@ -111,7 +126,8 @@ func newNotifier(src runsSource, sender push.Sender, presence presenceSource, su
 // run follows the registry until ctx is cancelled. It subscribes first and
 // primes from the snapshot second, the order handleRunsStream uses: a delta
 // landing between the two is then a buffered observation instead of a lost one,
-// and the baseline it records never fires.
+// and the baseline it records never fires. An empty baseline arms for one tick
+// (armPending) instead of firing from a baseline it does not have.
 func (n *notifier) run(ctx context.Context) {
 	if n == nil || n.src == nil {
 		return
@@ -137,6 +153,10 @@ func (n *notifier) run(ctx context.Context) {
 		}
 		n.lastState[r.ID] = r.State
 	}
+	// An empty baseline cannot say which episodes were already in progress, so
+	// it arms: the first tick, by which the sources have fed the registry, is
+	// where a real baseline begins.
+	n.armPending = len(n.lastState) == 0
 	n.mu.Unlock()
 
 	tick := n.tick
@@ -156,10 +176,23 @@ func (n *notifier) run(ctx context.Context) {
 			}
 			n.observe(r)
 		case <-ticker.C:
-			if n.src.Dirty(ch) {
-				n.resync()
-			}
+			n.onTick(ch)
 		}
+	}
+}
+
+// onTick is the ticker's work: it ends the arming window, then replays the
+// snapshot when the registry reported a dropped update. It is a method rather
+// than a case body so a test can drive one tick without the timer.
+func (n *notifier) onTick(ch chan runs.Run) {
+	if n == nil || n.src == nil {
+		return
+	}
+	n.mu.Lock()
+	n.armPending = false
+	n.mu.Unlock()
+	if n.src.Dirty(ch) {
+		n.resync()
 	}
 }
 
@@ -196,6 +229,13 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 	prev := n.lastState[r.ID]
 	n.lastState[r.ID] = r.State
 
+	// Inside the arming window the state is only recorded: an empty baseline
+	// knows nothing about the episode in progress, so the very first observation
+	// of a run is not an edge and nothing is spent on it.
+	if n.armPending {
+		return nil
+	}
+
 	var pends []pendingPush
 	// (b) needs-you: the edge into blocked from anything else, including from
 	// the run being absent (a run that appears blocked for the first time after
@@ -212,16 +252,23 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 	// (a) a reply to the owner: only the working → settled edge after a stamp.
 	// blocked is not settled on purpose — (b) owns it — so a run that asks a
 	// question mid-turn does not also send a reply push.
+	//
+	// The stamp is spent only on the edge into settled, never by an observation
+	// that merely reports a settled state: the registry re-broadcasts an idle run
+	// whenever a field of its signature changes (activity, tokens, trail,
+	// context, draft key) and a dirty resync replays a whole snapshot, so
+	// "any settled observation spends it" would drop the stamp before the run
+	// ever reached working and the reply push would never fire.
 	if at, stamped := n.stamps[r.ID]; stamped {
-		if settled(r.State) {
+		if settled(r.State) && !settled(prev) {
 			if working(prev) && !n.staleStamp(at) {
 				pends = append(pends, pendingPush{
 					event:   push.EventReply,
 					payload: push.ReplyPayload(n.replyTitle(r), replyBodyOf(r), r.ID),
 				})
 			}
-			// The stamp is spent by any settle, fired or not: text typed into an
-			// idle pane must not fire on a later unasked turn.
+			// A settle that never worked still spends the stamp: text typed into
+			// an idle pane must not fire on a later unasked turn.
 			delete(n.stamps, r.ID)
 		}
 	}

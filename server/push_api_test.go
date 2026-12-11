@@ -217,6 +217,70 @@ func TestPushAPIRefusesEndpointsOutsidePushServices(t *testing.T) {
 	}
 }
 
+// TestPushAPIParseFailureDoesNotEchoEndpoint covers the refusal whose text is
+// not houston's: url.Parse's *url.Error quotes the whole URL, and an endpoint is
+// a capability URL — whoever holds one can push to that device.
+func TestPushAPIParseFailureDoesNotEchoEndpoint(t *testing.T) {
+	f := newPushAPIFixture(t)
+	logs := captureServerLogs(t)
+
+	endpoint := "https://web.push.apple.com/%zz"
+	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, endpoint, nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400 (body %q)", rec.Code, rec.Body.String())
+	}
+	if strings.TrimSpace(rec.Body.String()) == "" {
+		t.Fatal("the refusal carried no reason")
+	}
+	for name, text := range map[string]string{"body": rec.Body.String(), "log": logs.String()} {
+		if strings.Contains(text, endpoint) {
+			t.Fatalf("the %s echoes the endpoint: %q", name, text)
+		}
+		if strings.Contains(text, "push.apple.com") {
+			t.Fatalf("the %s echoes the endpoint's host: %q", name, text)
+		}
+	}
+	if got := f.s.pushes.List(); len(got) != 0 {
+		t.Fatalf("a refused parse stored %d subscriptions", len(got))
+	}
+}
+
+// TestPushAPISubscribeWriteFailureAnswers500 keeps the two error classes apart: a
+// status dir houston cannot write is not the client's fault, so the store's text
+// (which names the state dir) stays in the log and the browser gets a generic 500.
+func TestPushAPISubscribeWriteFailureAnswers500(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only directory does not stop root")
+	}
+	f := newPushAPIFixture(t)
+	logs := captureServerLogs(t)
+	if err := os.Chmod(f.dir, 0o500); err != nil {
+		t.Fatalf("make the status dir read-only: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(f.dir, 0o700); err != nil {
+			t.Errorf("restore the status dir mode: %v", err)
+		}
+	})
+
+	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != pushStoreFailed {
+		t.Fatalf("500 body %q, want the generic %q", got, pushStoreFailed)
+	}
+	if got := logs.String(); !strings.Contains(got, "push subscribe failed") {
+		t.Fatalf("the write failure was not logged: %q", got)
+	}
+	if strings.Contains(logs.String(), pushAppleURL) {
+		t.Fatalf("the log carries the endpoint: %q", logs.String())
+	}
+	if got := f.s.pushes.List(); len(got) != 0 {
+		t.Fatalf("a failed write left %d subscriptions in memory", len(got))
+	}
+}
+
 func TestPushAPIBodyLimits(t *testing.T) {
 	f := newPushAPIFixture(t)
 

@@ -19,6 +19,10 @@ const (
 	pushBadBody     = "malformed request body"
 	pushBodyLarge   = "request body too large"
 	pushNoEndpoint  = "endpoint is required"
+	// pushStoreFailed is the generic 500 body for a store write failure: the
+	// store's own text names the state dir, which is houston's to fix, not the
+	// browser's to read.
+	pushStoreFailed = "could not store the subscription"
 )
 
 // pushSubscribeRequest is the browser's PushSubscription.toJSON plus the two
@@ -58,7 +62,7 @@ func (s *Server) handlePushVapid(w http.ResponseWriter, _ *http.Request) {
 // endpoint in place — which is how a checkbox toggles one trigger and how the
 // UI heals an entry the sender pruned.
 //
-//	POST /api/push/subscribe {"endpoint","keys","events"?} → 204, or 400 with the reason
+//	POST /api/push/subscribe {"endpoint","keys","events"?} → 204, or 400 with the reason, or 500
 //
 // The store validates, so the endpoint's scheme, host and port and both key
 // lengths are checked here or not at all: a refused subscription stores
@@ -76,12 +80,20 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 
 	sub := push.Subscription{Endpoint: req.Endpoint, Keys: req.Keys}
 	if err := s.pushes.Add(sub, req.Events); err != nil {
-		// Add's errors are written for the client (it validates first and
-		// refuses past the cap) and never quote key material, so the reason is
-		// the answer. The log line is the same text, which names at most the
-		// endpoint's host — never the endpoint, a capability URL.
-		slog.Warn("push subscribe refused", "error", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		// Two classes of failure. A refusal — the endpoint's shape, host or port,
+		// the key lengths, the cap — is the client's to fix, and its text is
+		// written for it, naming at most the endpoint's host. A store write
+		// failure (a full disk, permissions) is houston's: the detail stays in
+		// the log, whose text names the state file and never the endpoint, and
+		// the browser gets a generic 500 rather than a client error it cannot
+		// act on.
+		if errors.Is(err, push.ErrInvalidSubscription) {
+			slog.Warn("push subscribe refused", "error", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		slog.Warn("push subscribe failed", "error", err)
+		http.Error(w, pushStoreFailed, http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

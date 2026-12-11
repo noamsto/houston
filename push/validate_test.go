@@ -2,6 +2,7 @@ package push
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -109,7 +110,8 @@ func TestValidate(t *testing.T) {
 			}
 			if err != nil {
 				// The message reaches the client as the 400 body, so it must
-				// name the reason and never echo key material.
+				// name the reason and never echo key material or the endpoint, a
+				// capability URL (only the allowlist refusal may name the host).
 				msg := err.Error()
 				if msg == "" {
 					t.Fatal("empty error message")
@@ -117,8 +119,43 @@ func TestValidate(t *testing.T) {
 				if strings.Contains(msg, tc.sub.Keys.P256dh) || strings.Contains(msg, tc.sub.Keys.Auth) {
 					t.Fatalf("error message leaks key material: %q", msg)
 				}
+				if tc.sub.Endpoint != "" && strings.Contains(msg, tc.sub.Endpoint) {
+					t.Fatalf("error message quotes the endpoint: %q", msg)
+				}
+				// Every refusal is the class the subscribe route answers 400 to.
+				if !errors.Is(err, ErrInvalidSubscription) {
+					t.Fatalf("Validate error %q is not an ErrInvalidSubscription", err)
+				}
 			}
 		})
+	}
+}
+
+// TestValidateParseFailureNamesNoEndpoint covers the one error whose source text
+// is not houston's: url.Parse wraps a *url.Error that quotes the whole URL, and
+// this URL is a capability URL — whoever holds one can push to that device. The
+// message must be a plain reason, with no endpoint and no host.
+func TestValidateParseFailureNamesNoEndpoint(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://push.apple.com/%zz",
+		"https://push.apple.com/\x7f",
+	} {
+		sub := validSub(t)
+		sub.Endpoint = endpoint
+		err := Validate(sub)
+		if err == nil {
+			t.Fatalf("Validate accepted %q", endpoint)
+		}
+		if !errors.Is(err, ErrInvalidSubscription) {
+			t.Fatalf("Validate(%q) error %q is not an ErrInvalidSubscription", endpoint, err)
+		}
+		msg := err.Error()
+		if strings.Contains(msg, endpoint) {
+			t.Fatalf("error message quotes the endpoint: %q", msg)
+		}
+		if strings.Contains(msg, "push.apple.com") {
+			t.Fatalf("a parse failure names the endpoint's host: %q", msg)
+		}
 	}
 }
 

@@ -59,7 +59,7 @@
             pname = "houston";
             version = "0.1.0";
             src = pkgs.lib.cleanSource ./.;
-            vendorHash = "sha256-s8H66dtlOdtsgDjS5H6JErCR0dtF8Lfvvvy/neJuF1w=";
+            vendorHash = "sha256-Dd0fRGuqGO0ngcKvjynIKGclO4DsVaFPU08mQYTYWEc=";
 
             # tmux/control_integration_test.go drives a real server;
             # server/workspace_repo_test.go shells out to git;

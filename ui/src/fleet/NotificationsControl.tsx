@@ -15,6 +15,47 @@ type Events = { reply: boolean; needsYou: boolean }
 
 const DEFAULT_EVENTS: Events = { reply: true, needsYou: true }
 
+// The flags last applied to this endpoint, per device. The server never echoes
+// them back, and the mount-time heal deliberately POSTs no `events` (so the
+// server keeps what it stored), so localStorage is the only thing that can tell
+// a reload whether the owner switched a trigger off.
+function eventsKey(endpoint: string): string {
+  return `houston-push-events:${endpoint}`
+}
+
+function isEvents(value: unknown): value is Events {
+  if (!value || typeof value !== 'object') return false
+  const flags = value as { reply?: unknown; needsYou?: unknown }
+  return typeof flags.reply === 'boolean' && typeof flags.needsYou === 'boolean'
+}
+
+function loadEvents(endpoint: string): Events {
+  try {
+    const raw = localStorage.getItem(eventsKey(endpoint))
+    if (!raw) return DEFAULT_EVENTS
+    const parsed: unknown = JSON.parse(raw)
+    return isEvents(parsed) ? { reply: parsed.reply, needsYou: parsed.needsYou } : DEFAULT_EVENTS
+  } catch {
+    return DEFAULT_EVENTS
+  }
+}
+
+function saveEvents(endpoint: string, events: Events): void {
+  try {
+    localStorage.setItem(eventsKey(endpoint), JSON.stringify({ reply: events.reply, needsYou: events.needsYou }))
+  } catch {
+    // A full or blocked localStorage only costs the remembered flags.
+  }
+}
+
+function forgetEvents(endpoint: string): void {
+  try {
+    localStorage.removeItem(eventsKey(endpoint))
+  } catch {
+    // As above.
+  }
+}
+
 interface StandaloneNavigator {
   standalone?: boolean
 }
@@ -84,8 +125,11 @@ export function NotificationsControl() {
 
   // On mount, if this browser already holds a subscription, re-POST it. The
   // server prunes an endpoint a push service rejected (404/410), and only the
-  // browser can tell it the endpoint is live again. The component's own state
-  // is deliberately not a dependency: enabling here must not re-POST twice.
+  // browser can tell it the endpoint is live again. The POST carries no
+  // `events`: the server keeps the flags it already stored for a known endpoint,
+  // so opening the app never re-arms a trigger the owner switched off. The
+  // component's own state is deliberately not a dependency: enabling here must
+  // not re-POST twice.
   useEffect(() => {
     if (!supportsPush() || window.isSecureContext === false) return
     if (Notification.permission !== 'granted') return
@@ -96,10 +140,10 @@ export function NotificationsControl() {
         if (!existing || cancelled) return
         const saved = subscriptionJSON(existing)
         if (!saved) return
-        await subscribe({ ...saved, events: DEFAULT_EVENTS })
+        await subscribe({ endpoint: saved.endpoint, keys: saved.keys })
         if (cancelled) return
         setActive({ endpoint: saved.endpoint, keys: saved.keys })
-        setEvents(DEFAULT_EVENTS)
+        setEvents(loadEvents(saved.endpoint))
       } catch (err) {
         if (!cancelled) setError(errorText(err))
       }
@@ -126,8 +170,12 @@ export function NotificationsControl() {
       })
       const saved = subscriptionJSON(created)
       if (!saved) throw new Error('the browser returned no endpoint or keys')
-      await subscribe({ endpoint: saved.endpoint, keys: saved.keys, events })
+      // A new subscription starts from the defaults, and says so on the device
+      // so the next open shows what the server actually holds.
+      await subscribe({ endpoint: saved.endpoint, keys: saved.keys, events: DEFAULT_EVENTS })
+      saveEvents(saved.endpoint, DEFAULT_EVENTS)
       setActive({ endpoint: saved.endpoint, keys: saved.keys })
+      setEvents(DEFAULT_EVENTS)
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -140,11 +188,13 @@ export function NotificationsControl() {
     const before = events
     const updated = { ...events, [name]: next }
     setEvents(updated)
+    saveEvents(active.endpoint, updated)
     setPending(true)
     setError(null)
     void subscribe({ endpoint: active.endpoint, keys: active.keys, events: updated })
       .catch((err: unknown) => {
         setEvents(before)
+        saveEvents(active.endpoint, before)
         setError(errorText(err))
       })
       .finally(() => setPending(false))
@@ -158,6 +208,9 @@ export function NotificationsControl() {
       await unsubscribe(active.endpoint)
       const existing = await currentSubscription()
       if (existing) await existing.unsubscribe()
+      // The server row is gone, so the remembered flags go with it; the next
+      // enable starts from the defaults.
+      forgetEvents(active.endpoint)
       setActive(null)
       setEvents(DEFAULT_EVENTS)
     } catch (err) {

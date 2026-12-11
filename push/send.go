@@ -119,14 +119,15 @@ func (s *webPushSender) Send(ctx context.Context, event string, p Payload) error
 // a 404/410 deletes the subscription and returns nil, because every other device
 // must still be pushed and a gone device is not an outage.
 func (s *webPushSender) sendOne(ctx context.Context, event string, sub StoredSubscription, message []byte) error {
+	public, private := s.st.signingKeys()
 	resp, err := webpush.SendNotificationWithContext(ctx, message, &webpush.Subscription{
 		Endpoint: sub.Endpoint,
 		Keys:     webpush.Keys{P256dh: sub.Keys.P256dh, Auth: sub.Keys.Auth},
 	}, &webpush.Options{
 		Subscriber:      subscriber,
 		TTL:             ttlSeconds,
-		VAPIDPublicKey:  s.st.vapid.Public,
-		VAPIDPrivateKey: s.st.vapid.Private,
+		VAPIDPublicKey:  public,
+		VAPIDPrivateKey: private,
 		HTTPClient:      s.client,
 		// No Topic: RFC 8030 caps it at 32 base64url characters and a rejected
 		// Topic would fail a push that is otherwise fine. The payload's tag
