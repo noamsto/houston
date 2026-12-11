@@ -1,0 +1,33 @@
+direction: down
+
+classes: {
+  svc:   { style: { stroke: "#1565C0"; stroke-width: 2 } }
+  ext:   { style: { stroke: "#E65100"; stroke-width: 2; stroke-dash: 3 } }
+  store: { shape: cylinder; style: { stroke: "#2E7D32"; stroke-width: 2 } }
+}
+
+title: "After: one timing line per request, and a short first clip that starts audio sooner"
+
+dictation: DICTATION (timed) {
+  handler: "server/transcribe.go\nhandleTranscribe\n+ transcribe line\nrecv, prompt, encode,\nupstream, total, status" { class: good }
+  gem: "speech/Gemini.Transcribe\nTranscribeTimed\nencode vs upstream" { class: good }
+  model: "Gemini\ngemini-4-hydrogen (unchanged)" { class: ext }
+}
+
+narration: NARRATION (timed, short first part) {
+  route: "server/speech.go\nhandleRunChatSpeech\n+ narration clip line" { class: good }
+  clip: "speech/narrator.go\nNarrator.Clip\nClip.Timing" { class: svc }
+  split: "splitFirstPart\npart 0 ≤ 200 runes\n(MaxParts+1 served)" { class: good }
+  cache: "speech/cache.go\nGetTimed: hit/miss,\nwait, synth, store, evict" { class: store; class: good }
+  tts: "Gemini TTS\nfirst clip = short head,\nso audio starts in seconds" { class: ext; class: good }
+  play: "narration.ts\nprefetch part N+1\nwhile part N plays"
+}
+
+handler -> gem: clip {style.animated: true}
+gem -> model: JSON {style.animated: true}
+
+route -> clip: part {style.animated: true}
+clip -> split: text
+clip -> cache: key
+cache -> tts: head text {style.animated: true}
+clip -> play: wav {style.animated: true}
