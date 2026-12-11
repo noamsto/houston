@@ -1,5 +1,6 @@
-/** The voice mode Driving sends with: its marker (`[voice:driving]`) and the
- *  stored per-run flag share this name. */
+/** The voice mode Driving sends with: the marker's `[voice:driving]`. The
+ *  storage key below is its own literal and the value it stores is `'true'` /
+ *  `'false'`, so neither follows this constant. */
 export const DRIVING_VOICE_MODE = 'driving'
 
 const KEY = 'houston-chat-driving:'

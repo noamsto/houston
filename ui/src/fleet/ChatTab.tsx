@@ -727,9 +727,10 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
           className="chat-driving-toggle"
           aria-pressed={drivingOn}
           ref={drivingToggle}
-          // `hold` is set while a press, a recording, a countdown or a send is in flight;
-          // switching modes unmounts the composer's useVoiceTalk, which cancels the
-          // recording and its timer, so the transcript would be lost silently.
+          // `hold` is set while a press, a recording, a countdown or a send is in flight:
+          // the capture itself lives in the dictation store (`components/dictation.ts`),
+          // keyed by the chat key, so it survives the layout switch and its transcript
+          // falls to the composer draft; the countdown and the send do not survive.
           title={hold ? 'Driving mode: finish the recording first' : `Driving mode: ${drivingOn ? 'on' : 'off'}`}
           disabled={hold}
           onClick={() => setDrivingMode(!drivingOn)}
