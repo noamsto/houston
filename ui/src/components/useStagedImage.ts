@@ -63,7 +63,25 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
 
   // Phone photos reach us as HEIC at full camera resolution; normalize first, so the
   // agent gets an image it can read and the size cap counts the bytes actually sent.
-  const stageFiles = useCallback(async (files: File[]): Promise<number> => stage(await normalizeImages(files)), [stage])
+  //
+  // One decode at a time, and a count of the attaches still in flight: two entry points
+  // (the file input and a drop or paste) can overlap, and a per-call flag would let the
+  // first one settle while the second is still decoding. The queue serializes the
+  // decodes; `staging` exists so the composer can disable Send while they run.
+  const inflight = useRef(0)
+  const [staging, setStaging] = useState(false)
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const stageFiles = useCallback((files: File[]): Promise<number> => {
+    inflight.current++
+    setStaging(true)
+    const job = queue.current.then(async () => stage(await normalizeImages(files)))
+    queue.current = job.catch(() => {})
+    return job.finally(() => {
+      if (--inflight.current === 0) setStaging(false)
+    })
+  }, [stage])
+  // Synchronous read for the send/prefill gates, which must not wait for a render.
+  const stagePending = useCallback(() => inflight.current > 0, [])
 
   const remove = useCallback((id: number) => {
     const gone = stagedRef.current.find((s) => s.id === id)
@@ -81,5 +99,5 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
     for (const s of stagedRef.current) revoke(s.previewUrl)
   }, [])
 
-  return { staged, stage, stageFiles, remove, clear }
+  return { staged, stage, stageFiles, stagePending, staging, remove, clear }
 }

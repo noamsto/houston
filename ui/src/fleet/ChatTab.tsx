@@ -11,7 +11,6 @@ import { StagedImageChip } from '../components/StagedImageChip'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
 import { useComposerDraft } from '../components/useComposerDraft'
 import { DROP_ZONE_ATTR, pastedFiles, stageDropped, useFileDrop } from '../components/useFileDrop'
-import { normalizeImages } from '../components/normalizeImage'
 import { readBase64, skippedMessage, useStagedImage } from '../components/useStagedImage'
 import { useNarration } from '../hooks/useNarration'
 import { useRunChat } from '../hooks/useRunChat'
@@ -334,7 +333,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   voiceTalk: Pick<VoiceTalkProps, 'narration' | 'narrationEnabled' | 'enabled' | 'onHold'>
 }) {
   const [text, setText, clearIf, appended] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
-  const { staged, stage, stageFiles, remove, clear } = useStagedImage()
+  const { staged, stageFiles, stagePending, staging, remove, clear } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -376,12 +375,9 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   // gate; only text/image sends do. A failure is shown until the next action
   // starts, and a success never clears another action's error.
   const sendingRef = useRef(false)
-  // An image pick is still decoding; a Send now would type a bare Enter into the
-  // agent's terminal and then wipe the images that land afterwards.
-  const normalizingRef = useRef(false)
 
   const prefill = (value: string) => {
-    if (text.trim() || staged.length > 0 || normalizingRef.current) return false
+    if (text.trim() || staged.length > 0 || stagePending()) return false
     setText(value)
     textareaRef.current?.focus()
     return true
@@ -417,7 +413,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   }
 
   const handleSend = () => {
-    if (normalizingRef.current) return
+    if (stagePending()) return
     const trimmed = text.trim()
     const opts = clearFirst && typedInTerminal ? { clearFirst: true } : undefined
     if (staged.length > 0) {
@@ -445,14 +441,11 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
       setError('busy — pick the file again')
       return
     }
-    normalizingRef.current = true
     try {
       const skipped = await stageFiles(files)
       if (skipped > 0) setError(skippedMessage(skipped))
     } catch {
       setError('could not attach that image')
-    } finally {
-      normalizingRef.current = false
     }
   }
 
@@ -462,15 +455,12 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
       setError('busy — attach the file again')
       return
     }
-    normalizingRef.current = true
     try {
-      setError(stageDropped(await normalizeImages(files), stage))
+      setError(await stageDropped(files, stageFiles))
     } catch {
       setError('could not attach that image')
-    } finally {
-      normalizingRef.current = false
     }
-  }, [stage])
+  }, [stageFiles])
   // A question hides the composer, so a drop has nowhere to land.
   const dropping = useFileDrop(composerRef, !questionMode && !disabled, attachFiles)
 
@@ -544,14 +534,14 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
             />
             <div className="composer-actions">
               <input ref={fileInputRef} type="file" multiple accept="image/*" style={{ display: 'none' }} onChange={(e) => void handleFile(e)} />
-              <AttachButton disabled={disabled || sending} onClick={() => fileInputRef.current?.click()} />
+              <AttachButton disabled={disabled || sending || staging} onClick={() => fileInputRef.current?.click()} />
               {!talk && voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} disabled={disabled} onClick={voice.toggle} />}
               {!disabled && commandsToggle}
               {escButton}
               {talk?.listen}
               <div className="composer-spacer" />
               {talk?.talk}
-              <SendButton disabled={disabled || sending} onClick={handleSend} />
+              <SendButton disabled={disabled || sending || staging} onClick={handleSend} />
             </div>
           </>
         )}

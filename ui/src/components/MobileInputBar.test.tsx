@@ -496,7 +496,8 @@ describe('MobileInputBar pick still normalizing', () => {
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['heic'], 'IMG_1234.HEIC', { type: 'image/heic' })] } })
-    expect(decode).toHaveBeenCalled()
+    // The decode goes through the stage queue, so it starts a tick after the pick.
+    await waitFor(() => expect(decode).toHaveBeenCalled())
 
     // No chip yet, and a Send now would type a bare Enter into the agent's terminal.
     await click(sendBtn())
@@ -508,6 +509,40 @@ describe('MobileInputBar pick still normalizing', () => {
       resolveBitmap({ width: 4000, height: 3000, close: () => {} } as unknown as ImageBitmap)
     })
     await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
+  })
+
+  it('keeps Send disabled while a second attach is still decoding after the first settles, then stages both', async () => {
+    const decodes: ((bitmap: ImageBitmap) => void)[] = []
+    const decode = vi.fn(() => new Promise<ImageBitmap>((r) => decodes.push(r)))
+    vi.stubGlobal('createImageBitmap', decode)
+    render(<MobileInputBar address={runAddress} />)
+    fireEvent.change(field(), { target: { value: 'look at this' } })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const pick = (name: string) =>
+      fireEvent.change(input, { target: { files: [new File(['heic'], name, { type: 'image/heic' })] } })
+    const send = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement
+    const bitmap = () => ({ width: 4000, height: 3000, close: () => {} }) as unknown as ImageBitmap
+
+    pick('IMG_1.HEIC')
+    await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+    // A second attach arrives while the first is still decoding; it queues behind it.
+    pick('IMG_2.HEIC')
+    await waitFor(() => expect(send().disabled).toBe(true))
+
+    // The first attach settling must not open the gate: the second is still decoding.
+    await act(async () => decodes[0](bitmap()))
+    expect(send().disabled).toBe(true)
+    fireEvent.click(send())
+    fireEvent.keyDown(field(), { key: 'Enter', ctrlKey: true })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('send-error')).toBeNull()
+
+    await act(async () => decodes[1](bitmap()))
+    await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
+    const chips = screen.getAllByTestId('staged-image')
+    expect(chips[0].textContent).toContain('IMG_1')
+    expect(chips[1].textContent).toContain('IMG_2')
+    expect(send().disabled).toBe(false)
   })
 })
 

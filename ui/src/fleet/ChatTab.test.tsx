@@ -796,6 +796,43 @@ describe('ChatTab', () => {
       await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
     }
 
+    it('keeps Send disabled while a second attach is still decoding after the first settles, then stages both', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', []) })
+      const decodes: ((bitmap: ImageBitmap) => void)[] = []
+      const decode = vi.fn(() => new Promise<ImageBitmap>((r) => decodes.push(r)))
+      vi.stubGlobal('createImageBitmap', decode)
+      const send = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement
+      const pick = (name: string) =>
+        fireEvent.change(input(), { target: { files: [new File(['heic'], name, { type: 'image/heic' })] } })
+      const bitmap = () => ({ width: 4000, height: 3000, close: () => {} }) as unknown as ImageBitmap
+
+      try {
+        fireEvent.change(textarea(), { target: { value: 'look at this' } })
+        pick('IMG_1.HEIC')
+        await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+        // A second attach arrives while the first is still decoding; it queues behind it.
+        pick('IMG_2.HEIC')
+        await waitFor(() => expect(send().disabled).toBe(true))
+
+        // The first attach settling must not open the gate: the second is still decoding.
+        await act(async () => decodes[0](bitmap()))
+        expect(send().disabled).toBe(true)
+        fireEvent.click(send())
+        fireEvent.keyDown(textarea(), { key: 'Enter', ctrlKey: true })
+        expect(inputCalls(fetchMock)).toHaveLength(0)
+        expect(screen.queryByRole('alert')).toBeNull()
+
+        await act(async () => decodes[1](bitmap()))
+        await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
+        const chips = screen.getAllByTestId('staged-image')
+        expect(chips[0].textContent).toContain('IMG_1')
+        expect(chips[1].textContent).toContain('IMG_2')
+        expect(send().disabled).toBe(false)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
     it('two files in one pick show two chips; one Send posts both in order with the text', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'both' } })

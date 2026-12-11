@@ -8,7 +8,6 @@ import { StagedImageChip } from './StagedImageChip'
 import { TerminalQuestionPanel } from './TerminalQuestionPanel'
 import { useComposerDraft } from './useComposerDraft'
 import { pastedFiles, stageDropped, useFileDrop } from './useFileDrop'
-import { normalizeImages } from './normalizeImage'
 import { readBase64, skippedMessage, useStagedImage } from './useStagedImage'
 
 interface Props {
@@ -71,23 +70,20 @@ const errorStyle: React.CSSProperties = {
 
 export function MobileInputBar({ address, choices, inputText, agent, runAgent, runState, suggestion, draftKey, question }: Props) {
   const [text, setText, clearIf] = useComposerDraft(draftKey !== undefined ? `run:${draftKey}` : terminalKey(address))
-  const { staged, stage, stageFiles, remove, clear: clearStaged } = useStagedImage()
+  const { staged, stageFiles, stagePending, staging, remove, clear: clearStaged } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
   const [confirmInterrupt, setConfirmInterrupt] = useState(false)
   const [interactive, setInteractive] = useState(false)
   const sendingRef = useRef(false)
-  // An image pick is still decoding; a Send now would fire a bare Enter into the
-  // agent's terminal and then wipe the images that land afterwards.
-  const normalizingRef = useRef(false)
   const keyErrorTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(keyErrorTimer.current), [])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleSend = async () => {
-    if (sendingRef.current || normalizingRef.current) return
+    if (sendingRef.current || stagePending()) return
     const sent = text
     const line = sent.trim()
     sendingRef.current = true
@@ -134,7 +130,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   }, [address, reportKeyError])
 
   const prefill = (value: string) => {
-    if (text.trim() || staged.length > 0 || normalizingRef.current) return false
+    if (text.trim() || staged.length > 0 || stagePending()) return false
     setText(value)
     textareaRef.current?.focus()
     return true
@@ -156,14 +152,11 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
       setSendError('busy — pick the file again')
       return
     }
-    normalizingRef.current = true
     try {
       const skipped = await stageFiles(files)
       if (skipped > 0) setSendError(skippedMessage(skipped))
     } catch {
       setSendError('could not attach that image')
-    } finally {
-      normalizingRef.current = false
     }
   }
 
@@ -173,15 +166,12 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
       setSendError('busy — attach the file again')
       return
     }
-    normalizingRef.current = true
     try {
-      setSendError(stageDropped(await normalizeImages(files), stage))
+      setSendError(await stageDropped(files, stageFiles))
     } catch {
       setSendError('could not attach that image')
-    } finally {
-      normalizingRef.current = false
     }
-  }, [stage])
+  }, [stageFiles])
   const dropping = useFileDrop(composerRef, true, attachFiles)
 
   return (
@@ -322,11 +312,11 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
 
               <div className="composer-actions">
                 <input ref={fileInputRef} type="file" multiple accept="image/*" onChange={(e) => void handleFileAttach(e)} style={{ display: 'none' }} />
-                <AttachButton onClick={() => fileInputRef.current?.click()} disabled={sending} />
+                <AttachButton onClick={() => fileInputRef.current?.click()} disabled={sending || staging} />
                 {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} onClick={voice.toggle} />}
                 {commandsToggle}
                 <div className="composer-spacer" />
-                <SendButton onClick={() => void handleSend()} disabled={sending} />
+                <SendButton onClick={() => void handleSend()} disabled={sending || staging} />
               </div>
             </>
           )}
