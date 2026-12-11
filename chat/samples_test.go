@@ -314,6 +314,12 @@ func checkPiSampleFile(t *testing.T, r Reader, path string) {
 		if json.Unmarshal(line, &e) != nil {
 			continue
 		}
+		if e.Type == "branch_summary" || e.Type == "compaction" {
+			// The reader also emits a divider chunk for both summary entries,
+			// whether or not the summary text is empty.
+			userMsgs++
+			continue
+		}
 		if e.Type == "custom_message" {
 			// The reader emits a hidden chunk for every custom_message entry,
 			// whether or not its text is empty.

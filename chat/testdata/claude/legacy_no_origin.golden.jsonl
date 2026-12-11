@@ -1,2 +1,3 @@
 {"id":"0:0","seq":0,"ts":1704067216000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"legacy plain message"}}],"_meta":{"entryId":"u30"}}
 {"id":"145:0","seq":0,"ts":1704067217000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"\u003csystem-reminder\u003eignore me\u003c/system-reminder\u003e"}}],"_meta":{"origin":"system-reminder","parentId":"u30"}}
+{"id":"315:0","seq":0,"ts":1704067218000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"build finished"}}],"_meta":{"origin":"task-notification","parentId":"u31"}}

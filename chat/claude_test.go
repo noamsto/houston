@@ -660,11 +660,13 @@ func TestClaudeSystemReminderOrigin(t *testing.T) {
 }
 
 // TestClaudeTaskNotificationTurnOrigin: older Claude Code writes the wake-up
-// notice with no origin at all, marking it only with turnOrigin. The fixture's
-// content is deliberately plain text, so the content-prefix clause of the same
-// case cannot match: only turnOrigin can produce the origin.
+// notice with no origin at all, marking it only with turnOrigin. It reads the
+// third record of the legacy_no_origin fixture, whose content is deliberately
+// plain text, so the content-prefix clause of the same case cannot match: only
+// turnOrigin can produce the origin. (task_notification_legacy keeps the real
+// <task-notification> envelope with no origin, which pins the prefix clause.)
 func TestClaudeTaskNotificationTurnOrigin(t *testing.T) {
-	raw, err := os.ReadFile(fixturePath("task_notification_legacy"))
+	raw, err := os.ReadFile(fixturePath("legacy_no_origin"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}

@@ -62,11 +62,15 @@ conversation. Design and measured per-engine mapping:
   harness-injected origins that render no item at all (they still break an
   assistant/tool run, so a mid-turn reminder splits one reply into two bubbles),
   `subagent` (on the Agent/Task call's update). `entryId` is the raw transcript
-  entry id of the record a user chunk came from (absent when unknown) and
-  `parentId` is the entry id of the record an injected chunk was appended to;
-  only the origin-less (owner) chunks' `entryId`s form the current turn's owner
-  ids, and an injected chunk whose `parentId` equals one of them continues that
-  turn instead of starting one. The claude reader
+  entry id of the record a user chunk came from (absent when the reader does
+  not know it) and `parentId` is the entry id of the record an injected chunk
+  was appended to; every user chunk's `entryId` is parentable, only an
+  origin-less chunk starts a new turn, and an injected chunk whose `parentId` is
+  one of those ids continues that turn instead of starting one. The fold
+  classifies over the loaded window of updates, so in a window that starts
+  mid-turn (Chat opened or reconnected inside a long turn) an injected chunk
+  with nothing to parent to continues the turn — that reply is narrated rather
+  than silenced. The claude reader
   never sets `phase`: the UI treats a text chunk as commentary when
   `_meta.phase == "commentary"` or a later `tool_call` shares its `messageId`.
   Tool input and output never ride the stream; the tool route serves them.
