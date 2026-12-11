@@ -63,11 +63,8 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
 
   // Phone photos reach us as HEIC at full camera resolution; normalize first, so the
   // agent gets an image it can read and the size cap counts the bytes actually sent.
-  //
-  // One decode at a time, and a count of the attaches still in flight: two entry points
-  // (the file input and a drop or paste) can overlap, and a per-call flag would let the
-  // first one settle while the second is still decoding. The queue serializes the
-  // decodes; `staging` exists so the composer can disable Send while they run.
+  // A pick and a drop or paste can overlap, so the queue serializes the decodes and
+  // `inflight` stays above zero until the last attach settles.
   const inflight = useRef(0)
   const [staging, setStaging] = useState(false)
   const queue = useRef<Promise<unknown>>(Promise.resolve())

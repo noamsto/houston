@@ -26,9 +26,8 @@ const decode = (file: File) =>
     ? createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null)
     : Promise.resolve(null)
 
-// Never rejects: a huge canvas allocation or a memory abort throws, and the callers
-// are fire-and-forget, so a throw would become an unhandled rejection that silently
-// drops the pick.
+// Never rejects: a huge canvas allocation or a memory abort throws, and an attach is
+// staged in the background, where a throw would drop the pick with no error.
 const encode = (bitmap: ImageBitmap, width: number, height: number, type: string) =>
   new Promise<Blob | null>((resolve) => {
     try {
