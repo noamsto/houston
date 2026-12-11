@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -52,7 +53,7 @@ func TestCache(t *testing.T) {
 
 		const n = 5
 		for i := range n {
-			path, ok := c.Resolve(f.o, diagram.ID, "light")
+			path, _, ok := c.Resolve(f.o, diagram.ID, "light")
 			if !ok || path != eval(t, f.light) {
 				t.Fatalf("resolve %d = %q, %v; want %q", i, path, ok, f.light)
 			}
@@ -70,7 +71,7 @@ func TestCache(t *testing.T) {
 			t.Fatalf("cached List = %v, want 4 entries", entryNames(entries))
 		}
 		for _, variant := range []string{"dark", "dark.svg", "light.svg"} {
-			if _, ok := c.Resolve(f.o, diagram.ID, variant); !ok {
+			if _, _, ok := c.Resolve(f.o, diagram.ID, variant); !ok {
 				t.Fatalf("cached resolve of %q failed", variant)
 			}
 		}
@@ -113,7 +114,7 @@ func TestCache(t *testing.T) {
 		if hits, misses := c.Stats(); hits != 0 || misses != 2 {
 			t.Fatalf("stats = %d hits, %d misses; want 0, 2", hits, misses)
 		}
-		if _, ok := c.Resolve(f.o, second[len(second)-1].ID, "dark"); !ok {
+		if _, _, ok := c.Resolve(f.o, second[len(second)-1].ID, "dark"); !ok {
 			t.Fatalf("the appended entry does not resolve")
 		}
 		if hits, misses := c.Stats(); hits != 1 || misses != 2 {
@@ -261,13 +262,87 @@ func TestCache(t *testing.T) {
 		}
 	})
 
+	t.Run("concurrent misses publish once", func(t *testing.T) {
+		f := newMergeFixture(t)
+		now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+		c := NewCache(time.Minute, 32, clockFunc(&now))
+		key := cacheKey(f.o)
+
+		// Every caller starts together, so most of them reach the publish lock
+		// with the key still absent: this is the branch where a loser builds its
+		// own listing, finds the winner's published key and returns without
+		// inserting a second entry.
+		const n = 8
+		got := make([][]row, n)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(n)
+		for i := range n {
+			go func() {
+				defer wg.Done()
+				<-start
+				got[i] = c.rows(f.o)
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		// Whichever parse won the publish, every caller was served the same
+		// listing.
+		for i, rows := range got {
+			if len(rows) != len(got[0]) {
+				t.Fatalf("caller %d got %d rows, caller 0 got %d", i, len(rows), len(got[0]))
+			}
+		}
+
+		c.mu.Lock()
+		_, cached := c.runs[key]
+		appended, used := 0, slices.Clone(c.used)
+		for _, k := range used {
+			if k == key {
+				appended++
+			}
+		}
+		hits, misses := c.hits, c.misses
+		c.mu.Unlock()
+
+		// Exactly one entry, and exactly one LRU slot for it: a duplicate
+		// insert would append a second key that a later eviction could strand.
+		if !cached || appended != 1 || len(used) != 1 {
+			t.Fatalf("key cached = %v, %d entries in runs, used = %v; want one entry", cached, appended, used)
+		}
+
+		// Each call counts exactly one outcome while holding the first lock, and
+		// a loser that finds the key already published still counts a miss (it
+		// did build): so hits+misses == n however the racers interleaved.
+		if hits+misses != n {
+			t.Fatalf("stats = %d hits, %d misses; want hits+misses == %d", hits, misses, n)
+		}
+		// Two misses prove the duplicate-publish branch ran: each of those two
+		// calls saw the key absent at the first lock, so of the two that reach
+		// the publish lock, whichever loses finds the key the winner inserted and
+		// returns without a second insert (which is why runs and used hold one
+		// entry each above).
+		if misses < 2 {
+			t.Fatalf("stats = %d hits, %d misses; want at least two misses so the duplicate-publish branch is exercised", hits, misses)
+		}
+
+		// The single published entry is the one served afterwards.
+		if rows := c.rows(f.o); len(rows) != len(got[0]) {
+			t.Fatalf("rows after the race = %d, want %d", len(rows), len(got[0]))
+		}
+		if after, _ := c.Stats(); after != hits+1 {
+			t.Fatalf("hits after the race = %d, want %d (a hit on the published entry)", after, hits+1)
+		}
+	})
+
 	t.Run("resolve re-checks the file", func(t *testing.T) {
 		f := newMergeFixture(t)
 		now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 		c := NewCache(time.Minute, 32, clockFunc(&now))
 
 		diagram := entryByName(t, mustList(t, c, f.o), "pipeline")
-		if _, ok := c.Resolve(f.o, diagram.ID, "light"); !ok {
+		if _, _, ok := c.Resolve(f.o, diagram.ID, "light"); !ok {
 			t.Fatalf("the light variant does not resolve before the swap")
 		}
 
@@ -280,10 +355,10 @@ func TestCache(t *testing.T) {
 		if err := os.Symlink(outside, f.light); err != nil {
 			t.Fatalf("symlink: %v", err)
 		}
-		if got, ok := c.Resolve(f.o, diagram.ID, "light"); ok {
+		if got, _, ok := c.Resolve(f.o, diagram.ID, "light"); ok {
 			t.Fatalf("a light variant that now symlinks outside the roots resolved to %q", got)
 		}
-		if _, ok := c.Resolve(f.o, diagram.ID, "dark"); !ok {
+		if _, _, ok := c.Resolve(f.o, diagram.ID, "dark"); !ok {
 			t.Fatalf("the dark variant stopped resolving")
 		}
 		// And the uncached listing rebuilds without the light variant at all.
@@ -314,11 +389,11 @@ func TestCache(t *testing.T) {
 		}
 
 		diagram := entryByName(t, want, "pipeline")
-		path, ok := c.Resolve(f.o, diagram.ID, "light")
+		path, _, ok := c.Resolve(f.o, diagram.ID, "light")
 		if !ok || path != eval(t, f.light) {
 			t.Fatalf("nil cache resolve = %q, %v; want %q", path, ok, f.light)
 		}
-		if got, ok := c.Resolve(f.o, diagram.ID, "medium"); ok {
+		if got, _, ok := c.Resolve(f.o, diagram.ID, "medium"); ok {
 			t.Fatalf("nil cache resolved an unlisted variant to %q", got)
 		}
 		if hits, misses := c.Stats(); hits != 0 || misses != 0 {

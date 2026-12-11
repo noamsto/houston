@@ -303,6 +303,46 @@ describe('MediaLightbox', () => {
     expect(transform()).toEqual({ x: 70, y: 40, scale: 2.5 })
   })
 
+  it('keeps the share button on the next item after a share fails', async () => {
+    const share = vi.fn<(data?: ShareData) => Promise<void>>(async () => undefined)
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/m1/')
+      ? { ok: false, status: 404, blob: async () => new Blob(['gone'], { type: 'text/plain' }) }
+      : { ok: true, status: 200, blob: async () => new Blob(['x'], { type: 'image/png' }) }) as unknown as Response))
+
+    open(two)
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+
+    // The reaped upload falls back to its own download link...
+    const link = await screen.findByRole('link', { name: 'Download' })
+    expect(link.getAttribute('href')).toBe('/api/runs/run-1/media/m1/dark')
+
+    // ...and the failure stays with it: one bad file must not take the share
+    // sheet off every image after it.
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1))
+    expect(share.mock.calls[0][0]?.files?.[0]?.name).toBe('second.png')
+  })
+
+  it('takes no cancelled pointer as the first half of a double tap', () => {
+    open(two)
+
+    // A long-press the system claimed: one stationary pointer, cancelled. Wiring
+    // the cancel through onPointerUp would have recorded it as a tap.
+    fireEvent.pointerDown(stage(), { pointerId: 1, clientX: 60, clientY: 60 })
+    fireEvent.pointerCancel(stage(), { pointerId: 1, clientX: 60, clientY: 60 })
+
+    // One real tap right after must not complete a pair the cancelled pointer
+    // started: that tap zooms nothing.
+    fireEvent.pointerDown(stage(), { pointerId: 1, clientX: 60, clientY: 60 })
+    fireEvent.pointerUp(stage(), { pointerId: 1, clientX: 60, clientY: 60 })
+
+    expect(transform().scale).toBe(1)
+    expect(document.querySelector('.media-lightbox')).not.toBeNull()
+  })
+
   it('does not close or swipe on a cancelled swipe-down', () => {
     open(two)
 

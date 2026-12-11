@@ -126,7 +126,7 @@ func rowFromManifest(m manifestRow, manifestPath string, rs []Root) (row, bool) 
 	if m.Source == "d2" {
 		return diagramRow(m, ts, rs)
 	}
-	resolved, ok := allowedPath(m.Path, rs)
+	resolved, _, ok := allowedPath(m.Path, rs)
 	if !ok {
 		return row{}, false
 	}
@@ -155,13 +155,13 @@ func rowFromManifest(m manifestRow, manifestPath string, rs []Root) (row, bool) 
 // (row.path is never empty, the invariant rowsFor's dedupe relies on), and the
 // vectors are variants of it.
 func diagramRow(m manifestRow, ts int64, rs []Root) (row, bool) {
-	dark, ok := allowedPath(m.Path, rs)
+	dark, _, ok := allowedPath(m.Path, rs)
 	if !ok {
 		return row{}, false
 	}
 	r := row{path: dark}
 	if m.Vector != "" && isImageExt(m.Vector) {
-		r.vector, _ = allowedPath(m.Vector, rs)
+		r.vector, _, _ = allowedPath(m.Vector, rs)
 	}
 	r.light = lightVariant(dark, rs)
 	r.lightSVG = lightVariant(r.vector, rs)
@@ -205,7 +205,7 @@ func lightVariant(dark string, rs []Root) string {
 	if !ok || !isImageExt(light) {
 		return ""
 	}
-	resolved, ok := allowedPath(light, rs)
+	resolved, _, ok := allowedPath(light, rs)
 	if !ok {
 		return ""
 	}

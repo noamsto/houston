@@ -90,6 +90,16 @@ describe('fetchMedia', () => {
     await expect(fetchMedia('r')).resolves.toEqual([good])
   })
 
+  it('throws when a non-empty listing drops every row', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, {
+      media: [{ id: 'a' }, { id: 'b', variants: 'dark' }, null],
+    }))))
+
+    // A peer whose listing shape changed wholesale is a broken listing, not an
+    // empty run: answering `[]` would render "no media" and hide the failure.
+    await expect(fetchMedia('peer-halo.abc')).rejects.toThrow('fetchMedia: 3 rows, none usable')
+  })
+
   it('fills the fields a listing row leaves out', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, {
       media: [{ id: 'x', variants: ['dark', 7], ts: 'later', name: null, kind: 'video', source: 3 }],

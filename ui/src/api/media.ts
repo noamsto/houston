@@ -41,18 +41,28 @@ function toMediaItem(value: unknown): MediaItem | null {
  * reader for its engine, no image) — not a failure. A body that is not
  * `{"media":[…]}` is no listing either: several test stubs answer every
  * non-chat URL with `{}`, and a caller must never be handed `undefined`.
+ *
+ * A non-empty array that drops every row is a failure, not an empty run: a peer
+ * whose listing shape changed wholesale would otherwise be indistinguishable
+ * from a run with no media, and the gallery would say "no media" instead of
+ * showing its error state.
  */
 export async function fetchMedia(runId: string): Promise<MediaItem[]> {
   const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/media`)
   if (res.status === 404) return []
   if (!res.ok) throw new Error(`fetchMedia: ${res.status} ${await res.text()}`)
+  let body: { media?: unknown }
   try {
-    const body = (await res.json()) as { media?: unknown }
-    if (!Array.isArray(body?.media)) return []
-    return body.media.map(toMediaItem).filter((item): item is MediaItem => item !== null)
+    body = (await res.json()) as { media?: unknown }
   } catch {
     return []
   }
+  if (!Array.isArray(body?.media)) return []
+  const items = body.media.map(toMediaItem).filter((item): item is MediaItem => item !== null)
+  if (items.length === 0 && body.media.length > 0) {
+    throw new Error(`fetchMedia: ${body.media.length} rows, none usable`)
+  }
+  return items
 }
 
 /**

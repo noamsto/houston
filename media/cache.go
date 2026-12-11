@@ -75,10 +75,11 @@ func (c *Cache) List(o Options) ([]Entry, error) {
 	return entriesOf(c.rows(o)), nil
 }
 
-// Resolve is Resolve(o, id, variant), served from the cached rows.
-func (c *Cache) Resolve(o Options, id, variant string) (path string, ok bool) {
+// Resolve is Resolve(o, id, variant), served from the cached rows. info is the
+// file the point-of-use judgement admitted; see Resolve.
+func (c *Cache) Resolve(o Options, id, variant string) (path string, info os.FileInfo, ok bool) {
 	if id == "" {
-		return "", false
+		return "", nil, false
 	}
 	return resolveRows(c.rows(o), roots(o), id, variant)
 }

@@ -27,9 +27,12 @@ export function MediaStrip({ items, runId }: { items: MediaItem[]; runId: string
   // this list, and an index would silently swap the file under the viewer or
   // point past the end.
   const [openId, setOpenId] = useState<string | null>(null)
-  if (items.length === 0) return null
-  // A reaped entry leaves nothing to show, so the viewer closes with it.
+  // A reaped entry leaves nothing to show, so the viewer closes with it — and
+  // the id is dropped before the empty check, or a strip that empties and later
+  // refills with the same entry would remount the viewer with no tap.
   const openIndex = openId === null ? -1 : items.findIndex((item) => item.id === openId)
+  if (openId !== null && openIndex < 0) setOpenId(null)
+  if (items.length === 0) return null
   return (
     <>
       <div className="media-strip">

@@ -193,6 +193,11 @@ type Server struct {
 	// package, so a gallery of N thumbnails parses one transcript once. It lives
 	// as long as the Server; a nil cache serves no media at all.
 	mediaCache *media.Cache
+	// mediaBeforeOpen is nil in production. A test sets it to swap the file
+	// between media.Resolve's judgement and the open, proving that the open
+	// judges the descriptor it holds — identity included — rather than a path
+	// that was judged a moment earlier.
+	mediaBeforeOpen func(path string)
 	// launchSlot caps in-flight dispatcher launches at one, separately from
 	// dispatchSlot so a 120 s worker dispatch doesn't block a launch.
 	launchSlot  chan struct{}

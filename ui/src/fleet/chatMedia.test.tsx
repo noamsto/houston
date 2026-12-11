@@ -206,6 +206,23 @@ describe('MediaStrip', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('does not reopen the viewer when a strip empties and refills with the same entry', () => {
+    const { rerender } = render(<MediaStrip items={[shot, diagram]} runId="r1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open shot.png' }))
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('shot.png')
+
+    // The listing goes empty — a run reloading, a refetch that answers nothing.
+    rerender(<MediaStrip items={[]} runId="r1" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // It comes back with the same content-hash id: the viewer the user closed
+    // must stay closed, or a full-screen image pops up with no tap and pins the
+    // body scroll.
+    rerender(<MediaStrip items={[shot, diagram]} runId="r1" />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.style.overflow).toBe('')
+  })
+
   it('pages the viewer over the refetched order after a refetch', () => {
     const before = [shot, media({ id: 'new-1', name: 'newer.png', kind: 'image', ts: 5000 })]
     const { rerender } = render(<MediaStrip items={before} runId="r1" />)

@@ -49,23 +49,32 @@ func TestAllowedPath(t *testing.T) {
 	rs := []Root{{Path: root}}
 
 	t.Run("inside", func(t *testing.T) {
-		got, ok := allowedPath(inside, rs)
+		got, info, ok := allowedPath(inside, rs)
 		if !ok {
 			t.Fatalf("a file inside the root was refused")
 		}
 		if want := eval(t, inside); got != want {
 			t.Fatalf("resolved = %q, want %q", got, want)
 		}
+		// The identity is the file that was admitted: what a serving caller
+		// compares with the descriptor it opens.
+		admitted, err := os.Lstat(got)
+		if err != nil {
+			t.Fatalf("lstat %s: %v", got, err)
+		}
+		if !os.SameFile(info, admitted) {
+			t.Fatalf("allowedPath admitted %v, want the file at %q", info, got)
+		}
 	})
 
 	t.Run("nested inside", func(t *testing.T) {
-		if _, ok := allowedPath(nested, rs); !ok {
+		if _, _, ok := allowedPath(nested, rs); !ok {
 			t.Fatalf("a nested file inside the root was refused")
 		}
 	})
 
 	t.Run("outside every root", func(t *testing.T) {
-		got, ok := allowedPath(outside, rs)
+		got, _, ok := allowedPath(outside, rs)
 		if ok || got != "" {
 			t.Fatalf("a path outside the root was accepted: %q", got)
 		}
@@ -73,7 +82,7 @@ func TestAllowedPath(t *testing.T) {
 
 	t.Run("dotdot outside", func(t *testing.T) {
 		escaped := filepath.Join(root, "..", "elsewhere", "shot.png")
-		if got, ok := allowedPath(escaped, rs); ok {
+		if got, _, ok := allowedPath(escaped, rs); ok {
 			t.Fatalf("a path escaping through .. was accepted: %q", got)
 		}
 	})
@@ -83,7 +92,7 @@ func TestAllowedPath(t *testing.T) {
 		if err := os.Symlink(filepath.Join("..", "elsewhere", "shot.png"), link); err != nil {
 			t.Fatalf("symlink: %v", err)
 		}
-		if got, ok := allowedPath(link, rs); ok {
+		if got, _, ok := allowedPath(link, rs); ok {
 			t.Fatalf("a symlink leaving the root was accepted: %q", got)
 		}
 	})
@@ -93,7 +102,7 @@ func TestAllowedPath(t *testing.T) {
 		if err := os.Symlink("shot.png", link); err != nil {
 			t.Fatalf("symlink: %v", err)
 		}
-		got, ok := allowedPath(link, rs)
+		got, _, ok := allowedPath(link, rs)
 		if !ok {
 			t.Fatalf("a symlink to a file inside the root was refused")
 		}
@@ -107,7 +116,7 @@ func TestAllowedPath(t *testing.T) {
 		if err := os.Symlink(root, rootLink); err != nil {
 			t.Fatalf("symlink: %v", err)
 		}
-		if _, ok := allowedPath(inside, []Root{{Path: rootLink}}); !ok {
+		if _, _, ok := allowedPath(inside, []Root{{Path: rootLink}}); !ok {
 			t.Fatalf("a file under a symlinked root was refused")
 		}
 	})
@@ -116,44 +125,44 @@ func TestAllowedPath(t *testing.T) {
 		prefixed := writeFile(t, filepath.Join(root, "houston-up.png"), "png")
 		other := writeFile(t, filepath.Join(root, "something-else.png"), "png")
 		withPrefix := []Root{{Path: root, BasePrefix: "houston-"}}
-		if _, ok := allowedPath(prefixed, withPrefix); !ok {
+		if _, _, ok := allowedPath(prefixed, withPrefix); !ok {
 			t.Fatalf("a houston- upload under the root was refused")
 		}
-		if got, ok := allowedPath(other, withPrefix); ok {
+		if got, _, ok := allowedPath(other, withPrefix); ok {
 			t.Fatalf("a file without the base prefix was accepted: %q", got)
 		}
-		if _, ok := allowedPath(other, rs); !ok {
+		if _, _, ok := allowedPath(other, rs); !ok {
 			t.Fatalf("the same file without a base prefix was refused")
 		}
 	})
 
 	t.Run("directory is not a file", func(t *testing.T) {
-		if got, ok := allowedPath(dirEntry, rs); ok {
+		if got, _, ok := allowedPath(dirEntry, rs); ok {
 			t.Fatalf("a directory was accepted: %q", got)
 		}
 	})
 
 	t.Run("missing file", func(t *testing.T) {
-		if got, ok := allowedPath(filepath.Join(root, "missing.png"), rs); ok {
+		if got, _, ok := allowedPath(filepath.Join(root, "missing.png"), rs); ok {
 			t.Fatalf("a missing file was accepted: %q", got)
 		}
 	})
 
 	t.Run("no roots", func(t *testing.T) {
-		if got, ok := allowedPath(inside, nil); ok {
+		if got, _, ok := allowedPath(inside, nil); ok {
 			t.Fatalf("a path with no roots was accepted: %q", got)
 		}
 	})
 
 	t.Run("empty path", func(t *testing.T) {
-		if got, ok := allowedPath("", rs); ok {
+		if got, _, ok := allowedPath("", rs); ok {
 			t.Fatalf("an empty path was accepted: %q", got)
 		}
 	})
 
 	t.Run("root does not exist", func(t *testing.T) {
 		missingRoot := []Root{{Path: filepath.Join(t.TempDir(), "gone")}}
-		if got, ok := allowedPath(inside, missingRoot); ok {
+		if got, _, ok := allowedPath(inside, missingRoot); ok {
 			t.Fatalf("a nonexistent root admitted a file: %q", got)
 		}
 	})
@@ -255,11 +264,11 @@ func TestVariantPath(t *testing.T) {
 	})
 
 	t.Run("EntryID", func(t *testing.T) {
-		first, ok := allowedPath(files["dark"], []Root{{Path: dir}})
+		first, _, ok := allowedPath(files["dark"], []Root{{Path: dir}})
 		if !ok {
 			t.Fatalf("dark file refused")
 		}
-		second, ok := allowedPath(files["light"], []Root{{Path: dir}})
+		second, _, ok := allowedPath(files["light"], []Root{{Path: dir}})
 		if !ok {
 			t.Fatalf("light file refused")
 		}
@@ -645,12 +654,21 @@ func TestResolve(t *testing.T) {
 		}
 		paths := map[string]bool{}
 		for variant, w := range want {
-			path, ok := Resolve(f.o, diagram.ID, variant)
+			path, info, ok := Resolve(f.o, diagram.ID, variant)
 			if !ok {
 				t.Fatalf("variant %q was refused although it is listed", variant)
 			}
 			if path != eval(t, w.file) {
 				t.Fatalf("variant %q = %q, want %q", variant, path, w.file)
+			}
+			// The identity handed out is the file at that path: the comparison a
+			// serving caller makes against the descriptor it opens.
+			admitted, err := os.Lstat(path)
+			if err != nil {
+				t.Fatalf("lstat %q: %v", path, err)
+			}
+			if !os.SameFile(info, admitted) {
+				t.Fatalf("variant %q resolved to an identity other than %q", variant, path)
 			}
 			body, err := os.ReadFile(path)
 			if err != nil {
@@ -665,8 +683,8 @@ func TestResolve(t *testing.T) {
 			t.Fatalf("the four variants resolved to %d files, want 4", len(paths))
 		}
 		// light is its own file, not a fallback to the dark render
-		light, _ := Resolve(f.o, diagram.ID, "light")
-		dark, _ := Resolve(f.o, diagram.ID, "dark")
+		light, _, _ := Resolve(f.o, diagram.ID, "light")
+		dark, _, _ := Resolve(f.o, diagram.ID, "dark")
 		if light == dark {
 			t.Fatalf("light resolved to the dark file %q", dark)
 		}
@@ -684,12 +702,19 @@ func TestResolve(t *testing.T) {
 		if !ok {
 			t.Fatalf("the manifest image is not listed")
 		}
-		path, ok := Resolve(f.o, shot.ID, "dark")
+		path, admitted, ok := Resolve(f.o, shot.ID, "dark")
 		if !ok || path != eval(t, f.shot) {
 			t.Fatalf("dark = %q, %v; want %q", path, ok, f.shot)
 		}
+		admittedStat, err := os.Lstat(path)
+		if err != nil {
+			t.Fatalf("lstat %q: %v", path, err)
+		}
+		if !os.SameFile(admitted, admittedStat) {
+			t.Fatalf("dark resolved to an identity other than %q", path)
+		}
 		for _, variant := range []string{"light", "light.svg", "dark.svg"} {
-			if got, ok := Resolve(f.o, shot.ID, variant); ok {
+			if got, _, ok := Resolve(f.o, shot.ID, variant); ok {
 				t.Fatalf("a non-diagram served variant %q as %q", variant, got)
 			}
 		}
@@ -701,7 +726,7 @@ func TestResolve(t *testing.T) {
 			t.Fatalf("the diagram is not listed")
 		}
 		for _, variant := range []string{"", "medium", "DARK", "dark.webp"} {
-			if got, ok := Resolve(f.o, diagram.ID, variant); ok {
+			if got, _, ok := Resolve(f.o, diagram.ID, variant); ok {
 				t.Fatalf("unlisted variant %q resolved to %q", variant, got)
 			}
 		}
@@ -711,7 +736,7 @@ func TestResolve(t *testing.T) {
 		outside := writeFile(t, filepath.Join(t.TempDir(), "elsewhere.png"), "png")
 		ids := []string{"", "0123456789abcdef", mediaID(eval(t, outside))}
 		for _, id := range ids {
-			if got, ok := Resolve(f.o, id, "dark"); ok {
+			if got, _, ok := Resolve(f.o, id, "dark"); ok {
 				t.Fatalf("unlisted id %q resolved to %q", id, got)
 			}
 		}
@@ -724,7 +749,7 @@ func TestResolve(t *testing.T) {
 		if !ok {
 			t.Fatalf("the upload is not listed")
 		}
-		if got, ok := Resolve(o, upload.ID, "dark"); ok {
+		if got, _, ok := Resolve(o, upload.ID, "dark"); ok {
 			t.Fatalf("an entry older than the cap resolved to %q", got)
 		}
 	})

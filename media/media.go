@@ -102,14 +102,20 @@ func roots(o Options) []Root {
 // not split an upload from its root. Containment is filepath.Rel, which refuses
 // an escape as ".." or "../…"; a directory is not a regular file, and a root that
 // does not exist admits nothing.
-func allowedPath(p string, rs []Root) (string, bool) {
+//
+// info is the file that was admitted, identity and all: the caller that opens
+// path can compare it with the descriptor's own stat (os.SameFile) and prove the
+// bytes it holds are the file this judgement admitted. That is what closes the
+// window in which an intermediate directory of path is swapped for a symlink
+// leaving the roots: the name still resolves, but to another inode.
+func allowedPath(p string, rs []Root) (resolved string, info os.FileInfo, ok bool) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	resolved, err = filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	for _, r := range rs {
 		root, err := filepath.EvalSymlinks(r.Path)
@@ -130,9 +136,9 @@ func allowedPath(p string, rs []Root) (string, bool) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		return resolved, true
+		return resolved, info, true
 	}
-	return "", false
+	return "", nil, false
 }
 
 // variantPath maps one listed variant of r to its file. The table is fixed:
@@ -210,9 +216,15 @@ func List(o Options) ([]Entry, error) {
 // The file is judged again at this point of use (allowedPath over the run's
 // roots): a path that has become a symlink leaving them, or is no longer a
 // regular file, is refused rather than opened.
-func Resolve(o Options, id, variant string) (path string, ok bool) {
+//
+// info is the file that judgement admitted, so a caller that opens path can
+// compare it with the descriptor's own stat (os.SameFile) before serving: a
+// swap between this resolve and that open — of the final component or of an
+// intermediate directory — then opens a different inode and is refused. Callers
+// treat info as read-only: only os.SameFile compares it.
+func Resolve(o Options, id, variant string) (path string, info os.FileInfo, ok bool) {
 	if id == "" {
-		return "", false
+		return "", nil, false
 	}
 	return resolveRows(rowsFor(o), roots(o), id, variant)
 }
@@ -280,23 +292,24 @@ func entriesOf(rows []row) []Entry {
 }
 
 // resolveRows finds id among rows and maps variant onto its file. rs are the
-// roots the path is judged against once more.
-func resolveRows(rows []row, rs []Root, id, variant string) (string, bool) {
+// roots the path is judged against once more, and info is the file that
+// judgement admitted.
+func resolveRows(rows []row, rs []Root, id, variant string) (string, os.FileInfo, bool) {
 	for _, r := range rows {
 		if r.ID != id {
 			continue
 		}
 		p, ok := variantPath(r, variant)
 		if !ok || !isImageExt(p) {
-			return "", false
+			return "", nil, false
 		}
-		resolved, ok := allowedPath(p, rs)
+		resolved, info, ok := allowedPath(p, rs)
 		if !ok {
-			return "", false
+			return "", nil, false
 		}
-		return resolved, true
+		return resolved, info, true
 	}
-	return "", false
+	return "", nil, false
 }
 
 // mediaID is Entry.ID: the first 16 hex digits of sha256 over the resolved path,

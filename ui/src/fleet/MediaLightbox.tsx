@@ -111,11 +111,16 @@ function Stage({ src, alt, onSwipe, onClose }: StageProps) {
 
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>): void {
     const g = gesture.current
-    // Capture keeps a drag whose finger leaves the stage delivering its moves
-    // and its pointerup here: without it the id would stay in the gesture and
-    // the next one-finger drag would read as a pinch.
-    e.currentTarget.setPointerCapture?.(e.pointerId)
     g.points.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    // Capture is an optimisation — it keeps a drag whose finger leaves the stage
+    // delivering its moves and its pointerup here — so a browser that refuses it
+    // must not cost the pointer its pinch, pan and swipe: the point is recorded
+    // first, and only the capture is guarded.
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+    } catch {
+      // No capture: the gesture still runs from the pointers it sees.
+    }
     const points = [...g.points.values()]
     if (points.length === 2) {
       g.startDist = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
@@ -248,7 +253,9 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
   const openerRef = useRef<Element | null>(null)
   // Once a share fails or offers nothing, the download link takes its place:
   // the requirement is share *or* download, and a swallowed error is neither.
-  const [shareFailed, setShareFailed] = useState(false)
+  // The latch is the item's id, not a boolean: one reaped upload must not take
+  // the share button off every later image in the same viewer.
+  const [failedId, setFailedId] = useState<string | null>(null)
   const item = items[index]
 
   const navigate = useCallback(
@@ -296,7 +303,7 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
   const url = mediaURL(runId, item, variantFor(item, light))
   // The share sheet is the phone's own; without one, saving the file is the
   // same gesture done by the browser.
-  const canShare = !shareFailed && shareSheetAvailable()
+  const canShare = failedId !== item.id && shareSheetAvailable()
 
   async function share(): Promise<void> {
     try {
@@ -306,7 +313,7 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
       // A 404 here is a reaped upload or an unreachable peer, and sharing the
       // error text under the image's name would be worse than nothing.
       if (!res.ok) {
-        setShareFailed(true)
+        setFailedId(item.id)
         return
       }
       const blob = await res.blob()
@@ -315,7 +322,7 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
       // Backing out of the sheet is the user's choice, not a failure.
       if (err instanceof DOMException && err.name === 'AbortError') return
       // Anything else (no bytes, a type the sheet refuses) leaves the download.
-      setShareFailed(true)
+      setFailedId(item.id)
     }
   }
 

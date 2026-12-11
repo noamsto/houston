@@ -50,11 +50,6 @@ const (
 	mediaShortCache = "private, max-age=60"
 )
 
-// mediaBeforeOpen is nil in production. A test sets it to swap the file
-// between Resolve's judgement and the open, proving that the open judges the
-// descriptor it holds rather than a path that was judged a moment earlier.
-var mediaBeforeOpen func(path string)
-
 // mediaContentTypes is the extension → Content-Type allowlist of a served file.
 // It mirrors media's image extensions; an extension outside it is not served,
 // so a listed path can never arrive with a type the browser would interpret.
@@ -215,11 +210,15 @@ func (s *Server) mediaEntries(o media.Options) ([]media.Entry, error) {
 // regular-file rule), so a path that has become a symlink leaving the roots
 // since the listing is refused rather than opened.
 //
-// The open itself is judged too, because the descriptor is what gets served:
-// it refuses to follow a symlink (O_NOFOLLOW) and refuses to block on a FIFO
-// (O_NONBLOCK), and then re-checks the regular-file rule and the size cap on
-// the file it actually opened. A path that becomes a symlink or a FIFO between
-// Resolve and this open is therefore refused instead of served or waited on.
+// The open itself is judged too, and judged for identity: it refuses to follow
+// a symlink (O_NOFOLLOW) and refuses to block on a FIFO (O_NONBLOCK), then
+// re-checks the regular-file rule and the size cap on the file it actually
+// opened — and compares that descriptor's stat with the os.FileInfo
+// media.Resolve admitted (os.SameFile). Containment was decided on the path
+// Resolve resolved, so a swap in the window before the open — of the final
+// component, which the flags already refuse, or of an intermediate directory
+// of the path, which they cannot — must not serve bytes from another inode:
+// the file that is served is the very file that was admitted.
 func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 	run, o, ok := s.mediaRun(w, r)
 	if !ok {
@@ -234,7 +233,7 @@ func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 		mediaRefusal(w, run.ID, http.StatusNotFound, "no such media")
 		return
 	}
-	path, ok := s.mediaCache.Resolve(o, mediaID, variant)
+	path, admitted, ok := s.mediaCache.Resolve(o, mediaID, variant)
 	if !ok {
 		mediaRefusal(w, run.ID, http.StatusNotFound, "no such media")
 		return
@@ -248,8 +247,8 @@ func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 	// See the flags' comment: no symlink is followed and nothing can block.
 	// An open that fails — including ELOOP, a symlink where the file was — is
 	// the same refusal as an unlisted id.
-	if mediaBeforeOpen != nil {
-		mediaBeforeOpen(path) // test seam: swaps the file after Resolve judged it
+	if s.mediaBeforeOpen != nil {
+		s.mediaBeforeOpen(path) // test seam: swaps the file after Resolve judged it
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|mediaOpenFlags(), 0) //nolint:gosec // path is an entry media.Resolve admitted, never a request value
 	if err != nil {
@@ -261,6 +260,13 @@ func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 	// fails here, and so does a socket or a device.
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
+		mediaRefusal(w, run.ID, http.StatusNotFound, "no such media")
+		return
+	}
+	// And it is the file media.Resolve admitted, not merely a regular file at
+	// the same name: an intermediate directory of path swapped for a symlink
+	// while the request was in flight opens another inode, which this refuses.
+	if admitted == nil || !os.SameFile(admitted, info) {
 		mediaRefusal(w, run.ID, http.StatusNotFound, "no such media")
 		return
 	}

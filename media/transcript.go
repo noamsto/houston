@@ -67,7 +67,7 @@ func transcriptRows(o Options) []row {
 		if p == "" || !filepath.IsAbs(p) || !hasImageExt(p) {
 			return
 		}
-		resolved, ok := allowedPath(p, rs)
+		resolved, _, ok := allowedPath(p, rs)
 		if !ok || seen[resolved] {
 			return
 		}
