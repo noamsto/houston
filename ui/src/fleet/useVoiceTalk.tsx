@@ -80,9 +80,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (latest.current.playing) return
     try {
       play()
-    } catch {
-      // Silent is fine; a wedged send is not.
-    }
+    } catch { /* a broken cue is silent, never a failed send */ }
   }
 
   // Everything that ends a transcript without sending it goes through here.

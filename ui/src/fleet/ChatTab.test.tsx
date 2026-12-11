@@ -1630,7 +1630,6 @@ describe('ChatTab', () => {
 
         expect(transcribeClip).toHaveBeenCalledTimes(1)
         expect(localStorage.getItem(draftKey)).toBe(stored)
-        // Plain dictation: no cue anywhere on the way.
         expect(cues.ready).not.toHaveBeenCalled()
         expect(cues.sent).not.toHaveBeenCalled()
       })

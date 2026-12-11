@@ -13,8 +13,8 @@ func VoiceGender(voice string) string {
 }
 
 // voiceGenders holds houston's own list of the Gemini prebuilt voices it knows
-// the gender of, not Gemini's catalogue: -gemini-tts-voice-gender overrides
-// the lookup, and a voice outside the table stays unknown.
+// the gender of: -gemini-tts-voice-gender overrides the lookup, and a voice
+// outside the table stays unknown.
 var voiceGenders = map[string]string{
 	"sulafat":   "f",
 	"kore":      "f",

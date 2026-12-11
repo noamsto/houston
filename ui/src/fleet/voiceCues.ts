@@ -12,19 +12,23 @@ const VOLUME = 0.05
 
 let shared: AudioContext | null | undefined
 
+// Safari ships the prefixed constructor too (iOS included).
+declare global {
+  interface Window {
+    webkitAudioContext?: typeof AudioContext
+  }
+}
+
 function audioContext(): AudioContext | null {
   if (shared !== undefined) return shared
-  const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }
-  const Ctor = w.AudioContext ?? w.webkitAudioContext
+  const Ctor = window.AudioContext ?? window.webkitAudioContext
   shared = Ctor ? new Ctor() : null
   return shared
 }
 
 function ensureRunning(ctx: AudioContext): void {
   if (ctx.state === 'running') return
-  void ctx.resume().catch(() => {
-    // A refused resume just means a silent cue.
-  })
+  void ctx.resume().catch(() => {})
 }
 
 /** Called from the button's own gesture: iOS Safari only starts or resumes an
@@ -34,13 +38,10 @@ export function primeVoiceCues(): void {
   try {
     const ctx = audioContext()
     if (ctx) ensureRunning(ctx)
-  } catch {
-    // A blocked cue must never fail the press.
-  }
+  } catch { /* a blocked cue is silent, never a failed press */ }
 }
 
 function play(tone: Tone): void {
-  // A cue must never fail the send it announces.
   try {
     const ctx = audioContext()
     if (!ctx) return
