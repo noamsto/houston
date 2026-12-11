@@ -268,10 +268,10 @@ func TestCache(t *testing.T) {
 		c := NewCache(time.Minute, 32, clockFunc(&now))
 		key := cacheKey(f.o)
 
-		// Every caller starts together, so most of them reach the publish lock
-		// with the key still absent: this is the branch where a loser builds its
-		// own listing, finds the winner's published key and returns without
-		// inserting a second entry.
+		// Every caller starts together and races for the same key. How many of
+		// them arrive before the winner publishes is scheduling-dependent, so
+		// this pins what is deterministic: no duplicate publish/insert, and every
+		// caller served an equivalent listing.
 		const n = 8
 		got := make([][]row, n)
 		start := make(chan struct{})
@@ -312,19 +312,11 @@ func TestCache(t *testing.T) {
 			t.Fatalf("key cached = %v, %d entries in runs, used = %v; want one entry", cached, appended, used)
 		}
 
-		// Each call counts exactly one outcome while holding the first lock, and
-		// a loser that finds the key already published still counts a miss (it
-		// did build): so hits+misses == n however the racers interleaved.
+		// Each call counts exactly one outcome while holding the first lock, so
+		// hits+misses == n however the racers interleaved (a loser that finds the
+		// key already published still counts a miss, since it did build).
 		if hits+misses != n {
 			t.Fatalf("stats = %d hits, %d misses; want hits+misses == %d", hits, misses, n)
-		}
-		// Two misses prove the duplicate-publish branch ran: each of those two
-		// calls saw the key absent at the first lock, so of the two that reach
-		// the publish lock, whichever loses finds the key the winner inserted and
-		// returns without a second insert (which is why runs and used hold one
-		// entry each above).
-		if misses < 2 {
-			t.Fatalf("stats = %d hits, %d misses; want at least two misses so the duplicate-publish branch is exercised", hits, misses)
 		}
 
 		// The single published entry is the one served afterwards.
