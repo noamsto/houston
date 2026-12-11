@@ -13,7 +13,7 @@ routes already call.
 
 | file | purpose |
 | --- | --- |
-| `server/chat_chain.go` | new: scan the live transcript's directory, classify each file's first user turn against the handoff prompt for a crew id, cache older files by size/mtime and the live file by hub epoch || `server/chat_thread.go` | new: the composite `chatSource` — segments, global seq, markers, hidden flag, id namespacing, epoch, paging/since/tool |
+| `server/chat_chain.go` | new: scan the live transcript's directory, classify each file's first user turn against the handoff prompt for a crew id, cache older files by size/mtime (negatives included), a file's head only from a positive classification, and the live file by hub epoch || `server/chat_thread.go` | new: the composite `chatSource` — segments, global seq, markers, hidden flag, id namespacing, epoch, paging/since/tool |
 | `server/runs_chat.go` | `chatRun` returns the run's source; `chatStart` takes it; page/stream/tool use it; comment on the epoch check |
 | `server/speech.go` | speech folds over the run's source (thread for a super run) |
 | `hub/chat.go` | one accessor: a hub session's transcript path |
@@ -47,20 +47,32 @@ touched: #445/#446/#447 own them.
   classified; (d) a pi-shaped file (`{"type":"session"}`,
   `{"type":"message","message":{"role":"user",…}}`) is matched with its count and start; (e) a
   live file whose only records are non-user bookkeeping lines → `live.crew == ""`, then append the
-  handoff line and re-scan → matched (proves the negative result is not latched); (f) a chain file
+  handoff line and re-scan → matched (proves the live file's negative is not latched); (f) a chain file
   with a garbage line → skipped, `err == nil`, the other files still classified; (g) a missing
   directory → empty older list, zero live, `err == nil`; (h) the same file reachable twice → deduped
-  once. Then write `server/chat_chain.go`: `scanChain(dir, agent, crewID, livePath) (older
+  once; and (i) an older segment whose first-user-turn time cannot be parsed (`startTS == 0`) sorts
+  **last**, after every timed segment, never first; (j) a neighbour session whose head names another
+  crew is answered from the head cache, so its version entry is unchanged after it grows a turn
+  with the same first line (no re-decode); (k) a file whose first line is rewritten is re-classified
+  both ways (no stale match, no stale non-match); (l) an older transcript whose head is bookkeeping
+  gets no head entry but a version-keyed negative, is re-decoded when it grows, and becomes a
+  segment once its prompt lands (the same for pi's `session` header). Then write
+  `server/chat_chain.go`: `scanChain(dir, agent, crewID, livePath) (older
   []segment, live inviteInfo, err error)` where `live` carries `{path, firstID, startTS, crew}` for
   the live file even when it does not match (its start time and first-turn identity still place the
-  marker and hide the prompt). **Two caches, one mutex, package-level** in `server/chat_chain.go` (no
-  `*Server` field, so no `server/server.go` edit): `fileInfo → (size, mtime) → {count, startTS,
-  firstID, crew}` for **older** files only, and a `live → (path, hub epoch) → {firstID, startTS,
-  crew}` entry that is never re-read while the key holds (a live transcript grows on every append,
-  so a size/mtime key would re-decode it per poll); a negative result is recomputed, never latched;
-  each test case uses its own `t.TempDir()` so entries cannot collide. `chat.For(agent) == nil`, a
+  marker and hide the prompt). **Three caches, one mutex, package-level** in
+  `server/chat_chain.go` (no `*Server` field, so no `server/server.go` edit): `older → (size,
+  mtime) → {count, startTS, firstID, crew}` for **older** files only, which also holds the negative
+  "no first user turn yet", so that file is decoded once per version and re-decoded as soon as it
+  grows — never latched; a `head → first-line hash → {crew, startTS, firstID}` entry written
+  **only** from a positive classification and answering only a file whose head names another crew,
+  so a growing neighbour session with a stable first line is not re-decoded; and a `live → (path,
+  hub epoch) → {firstID, startTS, crew}` entry that is never re-read while the key holds (a live
+  transcript grows on every append, so a size/mtime key would re-decode it per poll), whose
+  negative lives in no cache at all and is recomputed per request until it turns positive; each
+  test case uses its own `t.TempDir()` so entries cannot collide. `chat.For(agent) == nil`, a
   missing dir, or a file that fails to parse degrades (nil reader / skipped file), never a panic.
-  Prove: `nix develop -c go test ./server -run TestScanChain -v` → 8 PASS; `go vet ./server`.
+  Prove: `nix develop -c go test ./server -run TestScanChain -v` → 12 PASS; `go vet ./server`.
 
 - [ ] **Step 2: the transcript-path seam** — add `TestChatPathAccessor` to `hub/chat_test.go` first
   (an existing hub in that file's style: a known session's path is returned, an unknown session is
@@ -121,15 +133,22 @@ touched: #445/#446/#447 own them.
   `no chat`. Then change `server/runs_chat.go`: `chatRun` returns `(runs.Run, chatSource, bool)`
   and resolves the thread via `scanChain` when `run.Crew != nil && run.Crew.Super &&
   run.Crew.Name != "" && run.Session != ""` (nil thread → `s.chat`); `chatStart(src chatSource,
-  sessionID string)`; the four handlers pass `src, run.Session`; the 2 s stream check keeps
-  `run.Session` and adds the source's epoch; `server/speech.go`'s `chatRun` call site is updated in
+  sessionID string)`; the four handlers pass `src, run.Session`; the 2 s stream check keeps the
+  `run.Session` test and re-resolves the run's source every tick, comparing **that source's** epoch
+  with the cursor's and resetting on a mismatch or an error (which covers a new session, a thread
+  appearing when the handoff prompt lands, a thread going away, and a chain move — no separate
+  chain-moved probe); `server/speech.go`'s `chatRun` call site is updated in
   this step so the package still compiles (its two `s.chat.ChatPage` reads move in step 5). Emit the
-  degradation line here: on a super run whose chain has one segment, one **`Info`** line per run id
+  degradation line here: on a super run whose chain degrades to the plain hub for a real reason (one
+  segment, or a scan that failed), one **`Info`** line per run id
   per process (`super chat chain`, `run`, `crew`, `segments`, `matched`, `err` — the empty string
-  when there is no error — counts only, no transcript text), pinned by a slog-capture test via
-  `captureServerLogs` (`server/pane_ws_partial_input_test.go:36`) asserting the line appears once
-  and holds no prompt text; the same assertion covers the broken-file (f) and missing-dir (g)
-  shapes as well as the one-segment run. Prove:
+  when there is no error — counts only, no transcript text), `segments`/`matched` describing the
+  chain the scan found (older + 1 and the older count, 0/0 when the scan itself failed), pinned by
+  a slog-capture test via `captureServerLogs` (`server/pane_ws_partial_input_test.go:36`) asserting
+  the line appears once and holds no prompt text; the same assertion covers the broken-file (f) and
+  missing-dir (g) shapes as well as the one-segment run, while the transient window in which the
+  live transcript has no first user turn yet is **not logged at all** (not a degradation — the next
+  request builds the thread). Prove:
   `nix develop -c go test ./server -run 'TestRunChat|TestScanChain' -v` →
   PASS (old and new cases); `nix develop -c go build ./...`.
 

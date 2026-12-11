@@ -1240,7 +1240,7 @@ func newSuperChatServer(t *testing.T, fx *superChatFixture, src chatSource, tune
 // its epoch and its counts instead of restating the hash.
 func superChatThread(t *testing.T, src chatSource, fx *superChatFixture) *chatThread {
 	t.Helper()
-	th, err := buildThread(src, fx.session, superChatCrew, "claude")
+	th, _, err := buildThread(src, fx.session, superChatCrew, "claude")
 	if err != nil {
 		t.Fatalf("buildThread: %v", err)
 	}
@@ -1413,6 +1413,35 @@ func TestRunChatSuperCrewStreamResetsWhenTheChainMoves(t *testing.T) {
 	c.wantReset(t)
 }
 
+// TestRunChatSuperCrewStreamResetsWhenTheThreadAppears pins the check tick's
+// reset for the source a stream was pinned to. Right after a handoff the new live
+// transcript holds only bookkeeping lines, so the run's chat resolves to the
+// plain hub even though the chain has an older segment: the run's Session is
+// already the new one and the hub's epoch is the one the client may hold, so
+// neither the session check nor the epoch check could fire. The tick re-resolves
+// the source, so the handoff prompt landing under a live stream resets the client
+// instead of leaving the tab on the hub for the stream's whole life.
+func TestRunChatSuperCrewStreamResetsWhenTheThreadAppears(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	// The live transcript's bookkeeping lines only: the handoff prompt has not
+	// landed, so buildThread declines and the chat is the hub's.
+	writeTranscript(t, fx.livePath,
+		claudeSystemLine("2026-12-02T09:00:00Z"),
+		claudePermissionModeLine("2026-12-02T09:00:00Z"),
+	)
+	_, ts, base := newSuperChatServer(t, fx, fx.src, func(s *Server) { s.chatCheck = 20 * time.Millisecond })
+
+	c := openChatStream(t, ts, base+"/stream", "")
+	// The hub's own ring under the hub's own epoch: the source is not a thread.
+	liveN := uint64(len(fx.liveIDs))
+	wantSeqs(t, frameSeqs(t, c.next(t)), 1, liveN)
+
+	// The handoff prompt lands: the chain is composable now, under an epoch of
+	// its own, so the cursor this stream holds is no longer servable.
+	appendTranscript(t, fx.livePath, claudeUserLine("2026-12-02T09:00:00Z", claudeHandoff(superChatCrew)))
+	c.wantReset(t)
+}
+
 func TestRunChatSuperCrewToolFromAnEarlierSession(t *testing.T) {
 	fx := newSuperChatFixture(t, superChatPane)
 	s, _, base := newSuperChatServer(t, fx, fx.src)
@@ -1513,6 +1542,64 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 			}
 		})
 	}
+
+	// A transient decline is not a degradation and must not spend the
+	// once-per-run guard: the chain is a chain, only the new live transcript's
+	// handoff prompt has not landed yet, and the next request builds the thread. The
+	// line describes what the scan found once the chain is really gone.
+	t.Run("a pending live prompt logs nothing", func(t *testing.T) {
+		const pane = "%48"
+		fx := newSuperChatFixture(t, pane)
+		// The live transcript's bookkeeping lines only: the handoff prompt is not
+		// in the file, so there is no live turn to place the last marker at.
+		writeTranscript(t, fx.livePath,
+			claudeSystemLine("2026-12-02T09:00:00Z"),
+			claudePermissionModeLine("2026-12-02T09:00:00Z"),
+		)
+		logs := captureServerLogs(t)
+		s, _, base := newSuperChatServer(t, fx, fx.src)
+		if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != chatEpoch {
+			t.Fatalf("page epoch = %q, want the hub's %q while the prompt is pending", page.Epoch, chatEpoch)
+		}
+		if got := logs.String(); strings.Contains(got, "super chat chain") {
+			t.Fatalf("a pending live prompt logged a degradation: %q", got)
+		}
+
+		// The chain then loses its older segment: a real no-chain, which logs once,
+		// with the counts the scan found.
+		writeTranscript(t, fx.oldPath,
+			claudeUserLine("2026-12-01T09:00:00Z", "fix the bug"),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		for range 2 {
+			if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != chatEpoch {
+				t.Fatalf("page epoch = %q, want the hub's %q for a chain with no older segment", page.Epoch, chatEpoch)
+			}
+		}
+		got := logs.String()
+		if n := strings.Count(got, "super chat chain"); n != 1 {
+			t.Fatalf("super chat chain logged %d times, want once for the real no-chain: %q", n, got)
+		}
+		for _, want := range []string{"run=" + runs.PaneRunID(pane), "crew=" + superChatCrew, "segments=1", "matched=0", `err=""`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the degradation line lacks %q: %q", want, got)
+			}
+		}
+	})
+
+	// A two-segment chain is a thread: nothing to degrade, nothing to log.
+	t.Run("a two-segment chain logs nothing", func(t *testing.T) {
+		fx := newSuperChatFixture(t, "%49")
+		logs := captureServerLogs(t)
+		s, _, base := newSuperChatServer(t, fx, fx.src)
+		th := superChatThread(t, fx.src, fx)
+		if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != th.epoch {
+			t.Fatalf("page epoch = %q, want the thread's %q", page.Epoch, th.epoch)
+		}
+		if got := logs.String(); strings.Contains(got, "super chat chain") {
+			t.Fatalf("a composed chain logged a degradation: %q", got)
+		}
+	})
 }
 
 func TestRunChatSuperCrewWithoutAHubSessionIsNoChat(t *testing.T) {

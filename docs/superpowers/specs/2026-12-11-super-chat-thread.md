@@ -28,7 +28,8 @@ starts.
 - **Routes.** `server/runs_chat.go` `chatRun` resolves the run and requires `run.Session`;
   `handleRunChat` (`GET /api/runs/{id}/chat?before=&limit=`), `handleRunChatStream`
   (`/chat/stream?after=<epoch>.<seq>`, resets on epoch mismatch, on a page the ring can't serve,
-  and every 2 s when the run's `Session` changes or the epoch changed), `handleRunChatTool`
+  and every 2 s when the run's `Session` changes or the source the run re-resolves to names a
+  different epoch than the cursor's), `handleRunChatTool`
   (`/chat/tool/{callId}`). `server/speech.go` `handleRunChatSpeech`
   (`/chat/speech?epoch=&seq=&part=`) maps a message's first-chunk `(epoch, seq)` back to text via
   two `ChatPage` windows around `seq`. All of them go through `s.chat` (`chatSource` interface,
@@ -85,7 +86,9 @@ invariant and let the server compose the chain behind it, so paging (`before`), 
    the server builds an ordered list of segments: every chain transcript older than the current
    session's file, ascending by start time, then the current session (the live segment). Each
    segment carries `path`, `sessionID` (the file's identity), `count` (number of chat updates) and
-   `startTS` (ms of its first user turn).
+   `startTS` (ms of its first user turn). A segment whose `startTS` cannot be parsed (`0`) sorts
+   **last**, never first: 0 is no time, not the oldest time, and the front of the chain is where
+   the conversation starts.
 1a. **Where the path and the live segment's classification come from.** `chatSource` gains one
    accessor, `ChatPath(sessionID) (string, error)`, implemented by the hub from
    `Session.transcriptPath` (`hub/chat.go` already owns it; nothing else in the hub changes). The
@@ -157,8 +160,12 @@ invariant and let the server compose the chain behind it, so paging (`before`), 
    its tick and its subscribers are untouched. Older segments are immutable files, re-read with
    `chat.Reader.Read` for the page that needs them (`≤ 100` updates, the hub's own precedent for
    pages older than its ring); a per-file `(size, mtime) → count/startTS` cache bounds the scan and
-   the counts. `count` for an older segment is computed once per file version, in a *single* pass
-   that also classifies its first user turn.
+   the counts, and it holds the negative classification of a file with no first user turn yet as
+   well as the positive one — so a file that gains its prompt later is re-decoded when it grows and
+   never latches. A separate first-line-head cache answers only a *positive* classification of a
+   file whose head names another crew, so a neighbour session still growing beside the chain with
+   an unchanged first line is not re-decoded. `count` for an older segment is computed once per
+   file version, in a *single* pass that also classifies its first user turn.
 8. **The chatSource methods** for a thread: `ChatPage` walks segments backwards to fill the page
    and computes `More` on the global axis (the page's oldest seq is not 1), never inheriting it
    from the hub page, which reports `ups[0].Seq > 1` for the live segment alone;
@@ -176,7 +183,11 @@ invariant and let the server compose the chain behind it, so paging (`before`), 
    thread re-reads the chain identity after assembling a page and, if it moved (an older file
    changed under the read), returns the newest page for the *new* epoch instead of a page whose
    numbering no longer matches its epoch — the guard `hub.ChatPage` already keeps for a restarted
-   stream.
+   stream. The 2 s stream tick re-resolves the run's source and compares **that source's** epoch
+   with the cursor's, resetting on a mismatch or an error: the one comparison covers a new session,
+   a super thread appearing (hub → thread, when the handoff prompt lands) or going away (thread →
+   hub), and a chain move inside the thread. It is not a `Session`-and-thread-epoch comparison and
+   there is no separate chain-moved probe — the freshly resolved epoch already names all three.
 9. **Speech.** `handleRunChatSpeech` uses the thread source for a super run, so
    `foldAssistantMessage` runs over the global axis and a message from an earlier session can be
    read aloud. Nothing else in `speech/` changes.
@@ -196,7 +207,7 @@ invariant and let the server compose the chain behind it, so paging (`before`), 
 | validator | `server/runs_chat.go` `parseChatCursor` | unchanged (cursor shape is `<epoch>.<seq>`) |
 | validator | `server/runs_chat.go` `chatStart` | changed by signature only: it takes the run's resolved `chatSource` instead of reading `s.chat`, so a cursorless super-run stream asks the thread |
 | consumer | `GET /api/runs/{id}/chat` | changed for super runs: global pages; identical shape |
-| consumer | `GET /api/runs/{id}/chat/stream` | changed for super runs: the 2 s check compares the run's `Session` **and** the thread epoch; `reset` semantics kept |
+| consumer | `GET /api/runs/{id}/chat/stream` | changed for super runs: the 2 s check re-resolves the run's source every tick and compares that source's epoch with the cursor's (mismatch or error → `reset`), which covers a new session, a thread appearing or going away and a chain move; `reset` semantics kept |
 | consumer | `GET /api/runs/{id}/chat/tool/{callId}` | changed for super runs: searches the whole chain |
 | consumer | `GET /api/runs/{id}/chat/speech` | changed for super runs: the thread source; `epoch` is the thread epoch |
 | consumer | `POST /api/runs/{id}/answer`, `runs_answer.go` `ChatTool` | unchanged, deliberately: a pending question is on the live pane/session |
@@ -215,8 +226,9 @@ dropped, not an error; a chain scan on a missing directory → no thread; a live
 updates → the newest page is the marker plus the previous segment's tail; a page sub-range that
 ends on the marker, or falls inside it alone → answered by the thread (never a local `before` of 0
 to the hub); a non-zero cursor below the live marker, or under any other epoch → not-ok → `reset`;
-the same file reachable twice → deduped; a segment whose classification is not yet positive (live,
-just started) → recomputed, never latched.
+the same file reachable twice → deduped; a live segment whose classification is not yet positive
+(just started) → recomputed on the next request, never latched, while an older file's negative is
+kept on its version and re-decoded as soon as it grows.
 
 ## Requirements
 
@@ -231,7 +243,10 @@ In scope (item 1, 2, 3; item 4 cut as "skip if it adds risk"):
 - Bounded cost: no full re-read of old transcripts on each poll (size/mtime cached counts); old
   pages read on demand; measured 1.7 s / 178 MB for this crew's whole history, once. A full scroll
   through 22 428 updates costs ~224 one-file decodes — the hub's own precedent for pages past its
-  ring, and the task allows paging older sessions on scroll.
+  ring, and the task allows paging older sessions on scroll. A 2 s tick per open stream costs one
+  source re-resolution: the cached chain scan (a `stat` and one cached classification per older
+  file, plus the live classification cached on `(path, hub epoch)`) and one hub page for the live
+  segment's count; a hub-served run pays a single mode check.
 
 **Files this branch may touch** (and nothing else): `server/chat_chain.go`,
 `server/chat_thread.go`, `server/runs_chat.go`, `server/speech.go`, `hub/chat.go` (the accessor),
@@ -274,11 +289,16 @@ gated on `crew.super`, and widening it later is a one-line predicate.
   purpose, and a stale card cannot type into the new session (it fails closed).
 - pi's chain is proven by a hand-written pi transcript fixture, not by a live host sample: this host
   has no pi dispatcher history (`~/.pi/dispatcher-worker/sessions` holds none; the owner routes
-  dispatchers to another engine). A super run whose chain is one segment long logs once at
+  dispatchers to another engine). A super run whose chain degrades to the plain hub logs once at
   **`Info`, counts only** (`super chat chain`, `run`, `crew`, `segments`, `matched`, `err` — the
   empty string when there is no error) — one line per run id per houston process, and no transcript
   text — so drift in either engine's prompt or directory shape is observable at the default log
-  level rather than silent.
+  level rather than silent. `segments` and `matched` describe the chain *the scan found*: the older
+  segments plus one (`segments`) and the older ones alone (`matched`), and 0/0 when the scan itself
+  failed (an unreadable directory, no reader for the agent). The transient window in which the live
+  transcript holds only bookkeeping lines and the handoff prompt has not landed yet is **not logged
+  at all**: it is not a degradation — the next request builds the thread — and a line there would
+  describe the chain as one segment and burn the once-per-run guard.
 - Nodes: a chain file that changes after its session ended (rewritten by the engine) renumbers the
   global axis and bumps the epoch once; the client reloads once.
 - A thread page's tool rows resolve through the chain; `/chat/tool` for an id that exists in two

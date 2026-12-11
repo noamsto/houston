@@ -427,6 +427,83 @@ func TestScanChain(t *testing.T) {
 			t.Fatalf("older = %+v, want the stale match dropped", older)
 		}
 	})
+
+	// (l) an older transcript whose head is bookkeeping is no segment, and its
+	// negative is never latched on the head. A head is the file's FIRST line, so a
+	// negative keyed there would hold for the file's whole life: the handoff prompt
+	// that lands a moment later could never make the file a segment. The negative
+	// lives on the version instead — decoded once per version, and again as soon as
+	// the file grows.
+	t.Run("l bookkeeping head never latches", func(t *testing.T) {
+		dir := t.TempDir()
+		pendingF := filepath.Join(dir, "pending.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+
+		// The session is open; its handoff prompt has not been written yet.
+		writeTranscript(t, pendingF,
+			claudeSystemLine("2026-12-01T09:00:00Z"),
+			claudePermissionModeLine("2026-12-01T09:00:00Z"),
+		)
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("first scanChain: %v", err)
+		}
+		if len(older) != 0 {
+			t.Fatalf("older = %+v, want no segment before the prompt lands", older)
+		}
+		if head, ok := chainHeadEntry(pendingF); ok {
+			t.Fatalf("head cache = %+v, want no entry for a bookkeeping head", head)
+		}
+		if neg, ok := chainOlderEntry(pendingF); !ok || neg.firstID != "" || neg.crew != "" {
+			t.Fatalf("version cache = %+v ok %v, want the no-turn negative keyed on the version", neg, ok)
+		}
+
+		// One more bookkeeping line: the version moves, so the negative is
+		// re-decoded and re-stored on the new version.
+		appendTranscript(t, pendingF, claudeSystemLine("2026-12-01T09:00:01Z"))
+		if _, _, err := scanChain(dir, "claude", crew, liveF); err != nil {
+			t.Fatalf("second scanChain: %v", err)
+		}
+		info, statErr := os.Stat(pendingF)
+		if statErr != nil {
+			t.Fatalf("stat %s: %v", pendingF, statErr)
+		}
+		if neg, ok := chainOlderEntry(pendingF); !ok || neg.size != info.Size() || neg.mtime != info.ModTime().UnixNano() {
+			t.Fatalf("version cache = %+v ok %v, want the grown version's negative", neg, ok)
+		}
+
+		// And the handoff prompt lands: the next scan makes the file a segment.
+		appendTranscript(t, pendingF, claudeUserLine("2026-12-01T09:00:02Z", claudeHandoff(crew)))
+		older, _, err = scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("third scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: pendingF, count: 1, startTS: tsMillis(t, "2026-12-01T09:00:02Z")},
+		})
+
+		// The same rule for pi, whose bookkeeping head is its `session` header.
+		piDir := t.TempDir()
+		piPendingF := filepath.Join(piDir, "pending.jsonl")
+		piLiveF := filepath.Join(piDir, "live.jsonl")
+		writeTranscript(t, piLiveF, piUserLine("2026-12-03T09:00:00Z", "carry on"))
+		writeTranscript(t, piPendingF, piSessionLine("2026-12-01T09:00:00Z"))
+		if piOlder, _, err := scanChain(piDir, "pi", crew, piLiveF); err != nil || len(piOlder) != 0 {
+			t.Fatalf("pi scan = %+v err %v, want no segment before the prompt lands", piOlder, err)
+		}
+		if head, ok := chainHeadEntry(piPendingF); ok {
+			t.Fatalf("pi head cache = %+v, want no entry for a session header", head)
+		}
+		appendTranscript(t, piPendingF, piUserLine("2026-12-01T09:00:01Z", claudeHandoff(crew)))
+		piOlder, _, err := scanChain(piDir, "pi", crew, piLiveF)
+		if err != nil {
+			t.Fatalf("pi second scanChain: %v", err)
+		}
+		wantSegments(t, piOlder, []segment{
+			{path: piPendingF, count: 1, startTS: tsMillis(t, "2026-12-01T09:00:01Z")},
+		})
+	})
 }
 
 // chainOlderEntry and chainHeadEntry read the two classification caches under
@@ -492,6 +569,19 @@ func piUserLine(ts, text string) string {
 
 func piAssistantLine(ts, text string) string {
 	return fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`, ts, text)
+}
+
+// claudeSystemLine is claude's bookkeeping session line: neither a user nor an
+// assistant turn, so a transcript holding only these decodes to nothing and has
+// no first user turn.
+func claudeSystemLine(ts string) string {
+	return fmt.Sprintf(`{"type":"system","subtype":"init","uuid":"s0","timestamp":%q}`, ts)
+}
+
+// claudePermissionModeLine is the other bookkeeping line claude writes when a
+// session opens, and the one that most often lands first.
+func claudePermissionModeLine(ts string) string {
+	return fmt.Sprintf(`{"type":"permission-mode","permissionMode":"default","uuid":"s0","timestamp":%q}`, ts)
 }
 
 func writeTranscript(t *testing.T, path string, lines ...string) {

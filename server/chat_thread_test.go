@@ -176,7 +176,7 @@ func wantRangeSeqs(from, to uint64) string {
 
 func mustBuildThread(t *testing.T, src *fakeChat, crewID string) *chatThread {
 	t.Helper()
-	th, err := buildThread(src, chatSID, crewID, "claude")
+	th, _, err := buildThread(src, chatSID, crewID, "claude")
 	if err != nil {
 		t.Fatalf("buildThread: %v", err)
 	}
@@ -543,8 +543,14 @@ func TestChatThread(t *testing.T) {
 		)
 		f := newFakeChat(0)
 		f.path = livePath
-		if th, err := buildThread(f, chatSID, threadCrew, "claude"); err != nil || th != nil {
+		th, shape, err := buildThread(f, chatSID, threadCrew, "claude")
+		if err != nil || th != nil {
 			t.Fatalf("buildThread = %+v err %v, want (nil, nil) while the live session has no prompt", th, err)
+		}
+		// The shape is what tells this window from a chain that is really gone:
+		// one older segment matched, and no live turn to place the marker at.
+		if shape.older != 1 || shape.prompt {
+			t.Fatalf("shape = %+v, want 1 older segment and no live prompt", shape)
 		}
 
 		// The prompt lands: the thread is built, with the live segment's start.
@@ -553,15 +559,15 @@ func TestChatThread(t *testing.T) {
 			claudeAssistantLine("2026-12-02T09:00:05Z", "carrying on"),
 		)
 		f.appendN(2)
-		th := mustBuildThread(t, f, threadCrew)
-		if th.live.firstID == "" {
-			t.Fatalf("live classification = %+v, want the appended prompt", th.live)
+		built := mustBuildThread(t, f, threadCrew)
+		if built.live.firstID == "" {
+			t.Fatalf("live classification = %+v, want the appended prompt", built.live)
 		}
-		if want := tsMillis(t, "2026-12-02T09:00:00Z"); th.live.startTS != want {
-			t.Errorf("live.startTS = %d, want %d", th.live.startTS, want)
+		if want := tsMillis(t, "2026-12-02T09:00:00Z"); built.live.startTS != want {
+			t.Errorf("live.startTS = %d, want %d", built.live.startTS, want)
 		}
-		if th.total != 5 {
-			t.Errorf("thread total = %d, want 5 (old 2, marker, live 2)", th.total)
+		if built.total != 5 {
+			t.Errorf("thread total = %d, want 5 (old 2, marker, live 2)", built.total)
 		}
 	})
 
@@ -610,12 +616,16 @@ func TestChatThread(t *testing.T) {
 		)
 		f := newFakeChat(2)
 		f.path = livePath
-		if th, err := buildThread(f, chatSID, threadCrew, "claude"); err != nil || th != nil {
+		th, shape, err := buildThread(f, chatSID, threadCrew, "claude")
+		if err != nil || th != nil {
 			t.Fatalf("buildThread = %+v err %v, want (nil, nil) for today's behavior", th, err)
+		}
+		if shape.older != 0 || !shape.prompt {
+			t.Fatalf("shape = %+v, want the live session alone with its prompt", shape)
 		}
 		// A crew id the files do not name is the same answer.
 		fx := newThreadFixture(t)
-		if th, err := buildThread(fx.src, chatSID, "other-crew", "claude"); err != nil || th != nil {
+		if th, _, err := buildThread(fx.src, chatSID, "other-crew", "claude"); err != nil || th != nil {
 			t.Fatalf("buildThread for another crew = %+v err %v, want (nil, nil)", th, err)
 		}
 	})

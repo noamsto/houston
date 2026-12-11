@@ -76,6 +76,18 @@ type chatThread struct {
 
 var _ chatSource = (*chatThread)(nil)
 
+// threadShape is what a build saw in the chain, whether or not it could compose
+// one: the older segments the scan matched, and whether the live transcript
+// already had a first user turn to classify. A thread needs both, so the shape
+// is the whole reason a build declined — and the chat route reports it, because
+// a decline with no older segment is drift (no chain at all) while a decline
+// with one is only the window between a handoff writing its bookkeeping lines and
+// the handoff prompt landing.
+type threadShape struct {
+	older  int  // older transcripts that are segments of this chain
+	prompt bool // the live transcript's first user turn is in the file
+}
+
 // buildThread composes the chain of the live session liveSID into a thread, or
 // answers nil when there is nothing to compose: a chain with no older segment
 // is served by the hub alone, exactly as today.
@@ -85,33 +97,36 @@ var _ chatSource = (*chatThread)(nil)
 // places its last boundary marker at that turn's time, so building one before
 // the prompt landed would ship a fabricated ts and leave the handoff turn
 // visible; the next request builds the thread once the prompt is in the file.
+// The shape it returns says which of the two it saw, so a caller can tell that
+// transient window from a chain that is really gone.
 //
 // A real failure (no transcript path, no hub epoch, an unreadable hub page, a
 // transcript directory that cannot be listed) is returned; the caller degrades
 // to today's behavior.
-func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThread, error) {
+func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThread, threadShape, error) {
 	path, err := hubSource.ChatPath(liveSID)
 	if err != nil {
-		return nil, err
+		return nil, threadShape{}, err
 	}
 	liveEpoch, err := hubSource.ChatEpoch(liveSID)
 	if err != nil {
-		return nil, err
+		return nil, threadShape{}, err
 	}
 	reader := chat.For(agent)
 	if reader == nil {
-		return nil, nil
+		return nil, threadShape{}, nil
 	}
 	older, live, err := scanChainEpoch(filepath.Dir(path), agent, crewID, path, liveEpoch)
 	if err != nil {
-		return nil, err
+		return nil, threadShape{}, err // a directory that cannot be listed is no shape at all
 	}
+	shape := threadShape{older: len(older), prompt: live.firstID != ""}
 	if len(older) == 0 || live.firstID == "" {
-		return nil, nil
+		return nil, shape, nil
 	}
 	liveCount, err := liveChatTotal(hubSource, liveSID)
 	if err != nil {
-		return nil, err
+		return nil, shape, err
 	}
 
 	t := &chatThread{
@@ -146,7 +161,7 @@ func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThre
 	}
 	t.total = total
 	t.epoch = chainEpoch(older, liveEpoch)
-	return t, nil
+	return t, shape, nil
 }
 
 // liveChatTotal is the live segment's count: the seq of the hub's newest
@@ -184,7 +199,7 @@ func (t *chatThread) ChatPage(sid string, before uint64, limit int) (hub.ChatPag
 	// Rebuild once, never in a loop: the fresh thread's numbering is the one
 	// the fresh epoch names. A rebuild that cannot be made (the chain lost its
 	// older segments under the read) leaves the assembled page as the answer.
-	if fresh, err := buildThread(t.hub, t.liveSID, t.crewID, t.agent); err == nil && fresh != nil {
+	if fresh, _, err := buildThread(t.hub, t.liveSID, t.crewID, t.agent); err == nil && fresh != nil {
 		return fresh.page(0, limit)
 	}
 	return page, nil

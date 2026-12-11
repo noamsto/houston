@@ -87,13 +87,17 @@ type liveClass struct {
 // A second, head-keyed entry answers the files that are not segments of this
 // chain without decoding them: the head (first line) is fixed for a file's
 // whole life, so a file whose head names another crew — or no crew at all — can
-// never become one, however much its body grows.
+// never become one, however much its body grows. A head entry is written ONLY
+// from a positive first-user-turn classification.
 //
-// A negative result for the LIVE file (no user turn in it yet) is never cached:
-// a brand-new session's head holds only bookkeeping lines, and the
-// (path, epoch) key would otherwise latch that emptiness for the session's whole
-// life. An older file's negative is safe to keep in the head cache: it cannot be
-// the live session any more.
+// A no-user-turn negative is never cached on the head, for the live file or for
+// an older one: a session that has just opened holds only bookkeeping lines, and
+// its head is the FIRST of them, so a head entry would latch that emptiness for
+// the file's whole life — the handoff prompt appended a moment later could never
+// make the file a segment. The live file's negative lives in no cache at all
+// (recomputed per request until it turns positive); an older file's lives on its
+// version, so the file is decoded once per version and re-decoded as soon as it
+// grows.
 var (
 	chainMu    sync.Mutex
 	chainOlder = map[string]fileClass{}
@@ -202,7 +206,8 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 // of this chain, so it is answered without decoding — a growing neighbour
 // session changes its size every turn but never its first line. Anything else
 // is decoded once, which is one pass over the whole file counting the updates
-// and reading the first user turn at once, and both entries are stored.
+// and reading the first user turn at once, and both entries are stored. A
+// decode that finds no user turn at all stores the version entry only.
 func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool) {
 	info, statErr := os.Stat(path)
 	if statErr != nil || info.IsDir() {
@@ -215,7 +220,11 @@ func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool
 	byHead, headHit := chainHead[path]
 	chainMu.Unlock()
 	if hit && cached.size == size && cached.mtime == mtime {
-		return cached, true
+		// A cached version is either a decode that found the first user turn
+		// (firstID is that turn's id) or the no-turn negative stored below. The
+		// latter is not a classification: answering it as one would let a file
+		// with no user turn read as a segment when the crew id is empty.
+		return cached, cached.firstID != ""
 	}
 
 	head := chainHeadHash(path)
@@ -227,13 +236,17 @@ func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool
 
 	class, ok := readFirstUserTurn(reader, path)
 	if !ok {
-		// No user turn yet: not a segment, and the head keys that negative so
-		// the next scan does not decode the file again.
-		if head != "" {
-			chainMu.Lock()
-			chainHead[path] = headClass{head: head}
-			chainMu.Unlock()
-		}
+		// No user turn yet: not a segment, and the negative goes on the version,
+		// never on the head. A head is the file's FIRST line, so a session that
+		// opened with bookkeeping (a pi `session` header, a claude `system` or
+		// `permission-mode` line) would latch "no such crew" for its whole life
+		// and could never become a segment once its handoff prompt lands — the
+		// same no-latch rule the live file keeps. On the version it is decoded
+		// once per version and re-decoded when the file grows, which is exactly
+		// when the prompt arrives.
+		chainMu.Lock()
+		chainOlder[path] = fileClass{size: size, mtime: mtime}
+		chainMu.Unlock()
 		return fileClass{}, false
 	}
 	if class.count == 0 {
