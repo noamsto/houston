@@ -407,3 +407,19 @@ func (h *Hub) ChatTool(sessionID, toolCallID string) (*chat.Update, error) {
 	}
 	return reader.Tool(path, toolCallID)
 }
+
+// Transcript names the file a session's chat reads and the engine whose reader
+// parses it. A caller outside the hub (the media listing) needs both to map a
+// tool call's path to a file, and it must not build chat state to find them, so
+// this only reads what the session already holds: a session houston has never
+// seen, or one whose transcript is unknown yet, has no chat to mirror and no
+// media to list.
+func (h *Hub) Transcript(sessionID string) (engine, path string, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	sess, ok := h.sessions[sessionID]
+	if !ok || sess.transcriptPath == "" {
+		return "", "", false
+	}
+	return sess.view.Agent, sess.transcriptPath, true
+}

@@ -12,7 +12,7 @@ import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
 import { RecordingElsewhere } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
-import { BackIcon, ChatIcon, CrewIcon, DispatchIcon, FleetIcon, TerminalIcon, WorkspaceIcon } from './TabIcons'
+import { BackIcon, ChatIcon, CrewIcon, DispatchIcon, FleetIcon, MediaIcon, TerminalIcon, WorkspaceIcon } from './TabIcons'
 
 export interface ShellData {
   runs: Run[]
@@ -22,7 +22,7 @@ export interface ShellData {
   mode: Mode | null
 }
 
-const RUN_TAB_ICON = { crew: CrewIcon, chat: ChatIcon, terminal: TerminalIcon } as const
+const RUN_TAB_ICON = { crew: CrewIcon, chat: ChatIcon, media: MediaIcon, terminal: TerminalIcon } as const
 const LONG_PRESS_MS = 500
 
 /** The bottom bar's Back, in thumb reach; a long press pops to the root. */

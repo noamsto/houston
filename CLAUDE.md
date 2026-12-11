@@ -44,6 +44,8 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `POST /api/runs/:id/answer`, `GET /api/runs/:id/prompt` | Answer a question/permission dialog; read the dialog |
 | `GET /api/runs/:id/chat*` | Chat page, SSE stream, tool detail |
 | `GET /api/runs/:id/chat/speech` | Spoken clip (`audio/wav`) of one assistant message, by `epoch`+`seq`+`part` (both modes; local runs only, never forwarded) |
+| `GET /api/runs/:id/media` | Run media listing, `{"media":[…]}` oldest first (both modes; forwarded to peers) |
+| `GET /api/runs/:id/media/:mediaId/:variant` | One listed file's bytes, `variant` ∈ `dark`/`light` (`dark.svg`/`light.svg` for diagrams) (both modes; forwarded to peers) |
 | `POST /api/runs/:id/reply` (D) | Reply to a crew worker's question |
 | `POST /api/runs/:id/restart` (D) | Restart a dispatcher |
 | `POST /api/runs/:id/close` (D) | Close a dispatcher for good (workers keep running) |

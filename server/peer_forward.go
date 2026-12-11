@@ -40,6 +40,7 @@ const (
 	forwardPlain forwardKind = iota
 	forwardSSE
 	forwardWS
+	forwardRaw // bytes streamed as they arrive, Content-Type allowlisted
 )
 
 // peerRoute is how one run- or host-addressed route crosses to a peer:
@@ -53,6 +54,7 @@ type peerRoute struct {
 	limit    int64 // body cap; 0 sends no body
 	kind     forwardKind
 	toolCall bool      // suffix is followed by the escaped {callId}
+	media    bool      // suffix is followed by the escaped {mediaId} and {variant}
 	mode     peer.Mode // Fast unless the peer's handler can outlast the header timeout
 	mapRunID bool      // the answer's run_id is a peer-local id to map to this houston's
 }
@@ -69,8 +71,12 @@ var (
 	fwdReply          = peerRoute{suffix: "reply", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxReplyBody}
 	fwdCrewFeed       = peerRoute{suffix: "crew/feed", method: http.MethodGet, query: []string{"before", "limit"}}
 	fwdCrewFeedStream = peerRoute{suffix: "crew/feed/stream", method: http.MethodGet, query: []string{"after", "from"}, headers: []string{"Last-Event-ID"}, kind: forwardSSE}
-	fwdRestart        = peerRoute{suffix: "restart", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchBody, mode: peer.Detached, mapRunID: true}
-	fwdClose          = peerRoute{suffix: "close", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchBody, mode: peer.Detached}
+	// Media is listed as JSON and served as bytes, so the file route carries a
+	// second path element: the entry id and its variant, each one segment.
+	fwdMedia     = peerRoute{suffix: "media", method: http.MethodGet}
+	fwdMediaFile = peerRoute{suffix: "media", method: http.MethodGet, media: true, kind: forwardRaw}
+	fwdRestart   = peerRoute{suffix: "restart", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchBody, mode: peer.Detached, mapRunID: true}
+	fwdClose     = peerRoute{suffix: "close", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchBody, mode: peer.Detached}
 
 	fwdHostOptions     = peerRoute{suffix: "dispatch/options", method: http.MethodGet, mode: peer.Long}
 	fwdHostDispatch    = peerRoute{suffix: "dispatch", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxDispatchUploadBody, mode: peer.Detached}
@@ -170,6 +176,17 @@ func validCallID(id string) bool {
 	})
 }
 
+// mediaVariant is the closed set of variant names a media entry can serve. A
+// variant outside it names no file, so it is refused here rather than sent to
+// the peer as a path segment the peer would only reject.
+func mediaVariant(variant string) bool {
+	switch variant {
+	case "dark", "light", "dark.svg", "light.svg":
+		return true
+	}
+	return false
+}
+
 func (s *Server) forwardPeer(w http.ResponseWriter, r *http.Request, rt peerRoute) {
 	src, peerID, ok := s.peerTarget(w, r)
 	if !ok {
@@ -187,6 +204,14 @@ func (s *Server) forwardPeer(w http.ResponseWriter, r *http.Request, rt peerRout
 			return
 		}
 		suffix += "/" + url.PathEscape(callID)
+	}
+	if rt.media {
+		mediaID, variant := r.PathValue("mediaId"), r.PathValue("variant")
+		if !validCallID(mediaID) || !mediaVariant(variant) {
+			http.Error(w, "no such media", http.StatusNotFound)
+			return
+		}
+		suffix += "/" + url.PathEscape(mediaID) + "/" + url.PathEscape(variant)
 	}
 
 	query, header, body, ok := forwardParts(w, r, rt)
@@ -306,6 +331,11 @@ func relayForward(w http.ResponseWriter, r *http.Request, src *peer.Source, rt p
 		slog.Debug("peer forward", "peer", src.Host(), "route", rt.suffix, "status", http.StatusBadGateway)
 		return
 	}
+	if rt.kind == forwardRaw {
+		code := relayPeerMedia(w, resp)
+		slog.Log(r.Context(), forwardLogLevel(rt), "peer forward", "peer", src.Host(), "route", rt.suffix, "status", code)
+		return
+	}
 	var rewrite func([]byte) []byte
 	if rt.mapRunID {
 		rewrite = rewriteRunID(src.Host())
@@ -387,6 +417,53 @@ func relayPeerResponse(w http.ResponseWriter, resp *http.Response, rewrite func(
 func relayContentType(ct string) string {
 	if mt, _, err := mime.ParseMediaType(ct); err == nil && (mt == "application/json" || mt == "text/plain") {
 		return ct
+	}
+	return "text/plain; charset=utf-8"
+}
+
+// relayMediaTypes is what the raw relay passes through as bytes the browser may
+// render. Everything else is served as inert text, like relayPeerResponse's
+// JSON, so a peer cannot use a media file to render a document here.
+var relayMediaTypes = map[string]bool{
+	"image/png":     true,
+	"image/jpeg":    true,
+	"image/gif":     true,
+	"image/webp":    true,
+	"image/bmp":     true,
+	"image/svg+xml": true,
+}
+
+// relayMediaSVGCSP lets a d2 render keep its inline <style> and its font/img data
+// URLs, while script stays impossible: script-src falls back to default-src
+// 'none' and the empty sandbox withholds allow-scripts.
+const relayMediaSVGCSP = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox"
+
+// relayPeerMedia answers a media file forward with the peer's status, an
+// allowlisted image type and its Cache-Control, streaming the body as it
+// arrives: a file is not a JSON answer, so it is neither buffered through
+// maxForwardBody nor judged here (the peer's own media route already caps it).
+// No other peer header is relayed, so no Set-Cookie and no Location; the bytes
+// are served on this origin, hence nosniff, the inert fallback type and the
+// SVG CSP.
+func relayPeerMedia(w http.ResponseWriter, resp *http.Response) int {
+	ct := relayMediaContentType(resp.Header.Get("Content-Type"))
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("X-Content-Type-Options", "nosniff")
+	if cc := resp.Header.Get("Cache-Control"); cc != "" {
+		h.Set("Cache-Control", cc)
+	}
+	if ct == "image/svg+xml" {
+		h.Set("Content-Security-Policy", relayMediaSVGCSP)
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+	return resp.StatusCode
+}
+
+func relayMediaContentType(ct string) string {
+	if mt, _, err := mime.ParseMediaType(ct); err == nil && relayMediaTypes[mt] {
+		return mt
 	}
 	return "text/plain; charset=utf-8"
 }

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  dispatchHash, parseDetailRoute, parseDispatchRoute, parseTabRoute, tabHash, tabsFor, useDetailRoute, useDispatchRoute, useShellTab,
+  dispatchHash, parseDetailRoute, parseDispatchRoute, parseTabRoute, runHash, tabHash, tabsFor, useDetailRoute, useDispatchRoute, useShellTab,
 } from './routes'
 
 afterEach(() => {
@@ -15,6 +15,7 @@ describe('parseDetailRoute', () => {
     ['#/fleet/', null],
     ['#/fleet/pane-1', { id: 'pane-1' }],
     ['#/fleet/pane-1/chat', { id: 'pane-1', tab: 'chat' }],
+    ['#/fleet/pane-1/media', { id: 'pane-1', tab: 'media' }],
     ['#/fleet/pane-1/activity', { id: 'pane-1', tab: 'chat' }],
     ['#/fleet/pane-1/terminal', { id: 'pane-1', tab: 'terminal' }],
     ['#/fleet/pane-1/crew', { id: 'pane-1', tab: 'crew' }],
@@ -157,6 +158,13 @@ describe('tabHash', () => {
   it('builds the hash for a tab', () => {
     expect(tabHash('fleet')).toBe('#/fleet')
     expect(tabHash('workspace')).toBe('#/workspace')
+  })
+})
+
+describe('runHash', () => {
+  it('interpolates a detail tab, media included', () => {
+    expect(runHash('pane-1')).toBe('#/fleet/pane-1')
+    expect(runHash('pane-1', 'media')).toBe('#/fleet/pane-1/media')
   })
 })
 

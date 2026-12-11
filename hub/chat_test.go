@@ -917,6 +917,35 @@ func TestChatPrimedBeforeTheTranscriptExists(t *testing.T) {
 	wantSeqs(t, "since 0", ups, 1, 2)
 }
 
+// The media listing asks the hub for a session's engine and transcript to read
+// image paths out of its tool calls. A session houston knows nothing about has
+// nothing to list, and neither has one whose transcript is not named yet (the
+// hook state can arrive before the file does).
+func TestTranscript(t *testing.T) {
+	f := newChatFixture(t, "chat-tr", "", claudeHuman("hi"))
+	f.waitNewest(1)
+
+	engine, path, ok := f.h.Transcript("chat-tr")
+	if !ok || engine != hook.AgentClaude || path != f.transcript {
+		t.Errorf("Transcript = %q, %q, %v; want %q, %q, true", engine, path, ok, hook.AgentClaude, f.transcript)
+	}
+
+	if _, _, ok := f.h.Transcript("chat-tr-nope"); ok {
+		t.Error("Transcript of an unknown session = ok, want false")
+	}
+
+	// An empty path is not "the chat's path unknown": it is no transcript at
+	// all, so the caller must get nothing to read.
+	f.h.mu.Lock()
+	if sess := f.h.sessions["chat-tr"]; sess != nil {
+		sess.transcriptPath = ""
+	}
+	f.h.mu.Unlock()
+	if e, p, ok := f.h.Transcript("chat-tr"); ok || e != "" || p != "" {
+		t.Errorf("Transcript with no path = %q, %q, %v; want \"\", \"\", false", e, p, ok)
+	}
+}
+
 func appendLines(t *testing.T, path, lines string) {
 	t.Helper()
 	fh, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)

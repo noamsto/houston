@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Mode } from '../api/mode'
 
-export type DetailTab = 'chat' | 'terminal' | 'crew'
+export type DetailTab = 'chat' | 'terminal' | 'crew' | 'media'
 
 export interface DetailRoute {
   id: string
@@ -11,7 +11,7 @@ export interface DetailRoute {
 export function parseDetailRoute(hash: string): DetailRoute | null {
   const m = hash.match(/^#\/fleet\/([^/]+)(?:\/([^/]*))?$/)
   if (!m) return null
-  if (m[2] === 'chat' || m[2] === 'terminal' || m[2] === 'crew') return { id: m[1], tab: m[2] }
+  if (m[2] === 'chat' || m[2] === 'terminal' || m[2] === 'crew' || m[2] === 'media') return { id: m[1], tab: m[2] }
   // The activity tab was folded into chat; old bookmarks and history still name it.
   if (m[2] === 'activity') return { id: m[1], tab: 'chat' }
   return { id: m[1] }

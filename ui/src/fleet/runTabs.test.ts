@@ -15,20 +15,25 @@ function run(p: Partial<Run> = {}): Run {
 describe('offeredTabs', () => {
   const peerCaps = { terminal: true, chat: true, reply: false, kill: false }
 
-  it('offers a peer run Chat and Terminal from its forwarded caps, no tmux needed', () => {
+  it('offers a peer run Chat, Media and Terminal from its forwarded caps, no tmux needed', () => {
     const peer = run({ host: 'b', caps: peerCaps })
-    expect(offeredTabs(peer, 'dispatcher')).toEqual(['chat', 'terminal'])
+    expect(offeredTabs(peer, 'dispatcher')).toEqual(['chat', 'media', 'terminal'])
   })
 
   it('offers a peer dispatcher its Crew tab in dispatcher mode only', () => {
     const peerDispatcher = run({ host: 'b', role: 'dispatcher', crew: { name: '1700-1' }, caps: peerCaps })
-    expect(offeredTabs(peerDispatcher, 'dispatcher')).toEqual(['crew', 'chat', 'terminal'])
-    expect(offeredTabs(peerDispatcher, 'tmux')).toEqual(['chat', 'terminal'])
+    expect(offeredTabs(peerDispatcher, 'dispatcher')).toEqual(['crew', 'chat', 'media', 'terminal'])
+    expect(offeredTabs(peerDispatcher, 'tmux')).toEqual(['chat', 'media', 'terminal'])
   })
 
-  it('offers a stale peer run (caps cleared) no Chat or Terminal tab', () => {
+  it('offers a stale peer run (caps cleared) no Chat, Media or Terminal tab', () => {
     const stale = run({ host: 'b', stale: true, caps: { terminal: false, chat: false, reply: false, kill: false } })
     expect(offeredTabs(stale, 'dispatcher')).toEqual([])
+  })
+
+  it('offers Media from the chat cap, so no caps.chat means no Media', () => {
+    expect(offeredTabs(run({ caps: { terminal: true, chat: true, reply: false, kill: false } }), null)).toEqual(['chat', 'media', 'terminal'])
+    expect(offeredTabs(run({ caps: { terminal: true, chat: false, reply: false, kill: false } }), null)).toEqual(['terminal'])
   })
 
   it('still offers a local dispatcher its Crew tab', () => {
@@ -60,6 +65,12 @@ describe('activeTab: super agent', () => {
   it('honours an explicit crew tab', () => {
     const r = superRun({ terminal: true, chat: true, reply: false, kill: false })
     expect(activeTab(r, 'dispatcher', 'crew')).toBe('crew')
+  })
+
+  it('honours an explicit media tab when chat is offered', () => {
+    expect(activeTab(superRun({ terminal: true, chat: true, reply: false, kill: false }), 'dispatcher', 'media')).toBe('media')
+    // A chatless run degrades like the terminal case: Chat, not an empty gallery.
+    expect(activeTab(superRun({ terminal: true, reply: false, kill: false }), 'dispatcher', 'media')).toBe('chat')
   })
 
   it('leaves an ordinary dispatcher on Crew', () => {
