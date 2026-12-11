@@ -13,25 +13,21 @@ import (
 	"github.com/noamsto/houston/hub"
 )
 
-// A super crew is one conversation spread over several engine sessions: every
-// handoff opens a fresh transcript, and the owner expects to scroll back
-// through all of them as one thread. chatThread is the composite chatSource
-// that composes them, keeping the single monotone seq axis, one epoch and one
-// id space that the chat routes, the SSE stream and the UI already speak —
-// while the live segment stays served by the hub ring (its tick, its
-// subscribers and its file re-read are untouched).
+// chatThread composes a super crew's chain of engine sessions into one
+// conversation: one monotone seq axis, one epoch and one id space, while the live
+// segment stays served by the hub ring (its tick, subscribers and file re-read
+// untouched).
 //
-// The numbering: the chain is a list of segments, the older transcripts oldest
-// first and the live session last. prefix[i] is the global seq of segment i's
-// boundary marker — 0 for the first segment, which has none — so segment i's
-// own updates take prefix[i]+1 … prefix[i]+count[i] and the thread ends at
-// prefix[n-1]+count[n-1]. A marker sits before every segment after the first;
-// appending a live update, or a whole handoff segment, never moves an existing
-// seq.
+// The chain is a list of segments, the older transcripts oldest first and the live
+// session last. prefix[i] is the global seq of segment i's boundary marker — 0 for
+// the first segment, which has none — so segment i's updates take prefix[i]+1 …
+// prefix[i]+count[i] and the thread ends at prefix[n-1]+count[n-1]. A marker sits
+// before every segment after the first; appending a live update, or a whole handoff
+// segment, never moves an existing seq.
 //
-// Every emitted update's Seq is on that global axis and its ID is namespaced
-// by a key derived from the segment's path, because a reader mints ids from the
-// transcript's byte offset and those repeat across files.
+// Every update's Seq is on that global axis and its ID is namespaced by a key
+// derived from the segment's path, because a reader mints ids from the transcript's
+// byte offset and those repeat across files.
 const (
 	// threadEpochSalt separates the thread epoch from the hub's own, so the two
 	// 12-hex namespaces can never be mistaken for each other.
@@ -54,9 +50,8 @@ const (
 	threadMarkerOrigin = "session-start"
 )
 
-// chatThread composes a super crew's chain into one chatSource. It is built
-// once per request (buildThread is cheap: the chain's cheap classification
-// hangs off chat_chain.go's version caches) and is immutable afterwards.
+// chatThread composes a super crew's chain into one chatSource, built once per
+// request and immutable afterwards.
 type chatThread struct {
 	hub     chatSource // the live segment's source, and the delegating target
 	liveSID string
@@ -77,42 +72,28 @@ type chatThread struct {
 var _ chatSource = (*chatThread)(nil)
 
 // threadShape is what a build saw in the chain, whether or not it could compose
-// one: the older segments the scan matched, whether the live transcript already had
-// a first user turn to classify, and whether a scan ran at all. A thread needs the
-// first two, so the shape is the whole reason a build declined — and the chat route
-// reports it, because a decline with no older segment is drift (no chain at all)
-// while a decline with no live prompt is only the window between a handoff writing
-// its bookkeeping lines and the handoff prompt landing.
+// one: the older segments the scan matched, whether the live transcript had a first
+// user turn to classify, and whether a scan ran at all. A thread needs the first
+// two, so the shape is the whole reason a build declined — an older segment with no
+// live prompt is the window between a handoff writing its bookkeeping lines and its
+// prompt landing, while no older segment is drift.
 //
-// scanned is what keeps those two apart from an engine houston cannot read: with no
-// chat reader, or a transcript directory that does not exist, nothing was scanned,
-// so older and prompt carry no information and the counts a caller derives from
-// them must be 0 rather than "the live session alone".
+// scanned keeps both apart from an engine houston cannot read: with no chat reader,
+// or no transcript directory, nothing was scanned and the counts a caller derives
+// from older and prompt must be 0 rather than "the live session alone".
 type threadShape struct {
 	older   int  // older transcripts that are segments of this chain
 	prompt  bool // the live transcript's first user turn is in the file
 	scanned bool // scanChainEpoch listed the directory: older and prompt describe a real scan
 }
 
-// buildThread composes the chain of the live session liveSID into a thread, or
-// answers nil when there is nothing to compose: a chain with no older segment
-// is served by the hub alone, exactly as today.
-//
-// It answers nil while the live transcript has no classifiable first user turn
-// yet — a brand-new session whose head holds only bookkeeping lines. The thread
-// places its last boundary marker at that turn's time, so building one before
-// the prompt landed would ship a fabricated ts and leave the handoff turn
-// visible; the next request builds the thread once the prompt is in the file.
-// The shape it returns says which of those it saw, so a caller can tell that
-// transient window from a chain that is really gone.
-//
-// An engine with no chat reader (chat.For answers nil) is no shape at all: nothing
-// was scanned, and the build says so rather than answering an empty chain that
-// reads exactly like one real segment.
-//
-// A real failure (no transcript path, no hub epoch, an unreadable hub page, a
-// transcript directory that cannot be listed, a live transcript the reader cannot
-// read) is returned; the caller degrades to today's behavior.
+// buildThread composes the live session's chain into a thread, or nil when there is
+// nothing to compose: no older segment is a chain the hub serves alone, and no live
+// first user turn yet is a brand-new session — the thread places its last marker at
+// that turn's time, so building one before the handoff prompt lands would ship a
+// fabricated ts and leave that turn visible, and the next request builds it. The
+// shape says which the build saw. A real failure (no chat path or epoch, an
+// unreadable hub page or transcript) is returned.
 func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThread, threadShape, error) {
 	path, err := hubSource.ChatPath(liveSID)
 	if err != nil {
@@ -159,7 +140,6 @@ func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThre
 	counts = append(counts, liveCount)
 	t.keys = append(t.keys, segmentKey(live.path))
 
-	// prefix[i] = prefix[i-1] + count[i-1] + 1: one marker between segments.
 	t.prefix = make([]uint64, len(counts))
 	var total uint64
 	for i, count := range counts {
@@ -174,10 +154,10 @@ func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThre
 	return t, shape, nil
 }
 
-// liveChatTotal is the live segment's count: the seq of the hub's newest
-// update. A page is exact for any ring state — it always ends at the newest
-// update, trimmed or not — where ChatSince(epoch, 0) answers not-ok on a
-// trimmed ring and would leave the count to be guessed from a page length.
+// liveChatTotal is the live segment's count: the seq of the hub's newest update. A
+// page ends at the newest update whatever the ring's trim, where ChatSince(epoch,
+// 0) answers not-ok on a trimmed ring and would leave the count to be guessed from
+// a page length.
 func liveChatTotal(src chatSource, liveSID string) (uint64, error) {
 	page, err := src.ChatPage(liveSID, 0, threadPageLimit)
 	if err != nil {
@@ -190,13 +170,13 @@ func liveChatTotal(src chatSource, liveSID string) (uint64, error) {
 }
 
 // ChatPage returns up to limit updates with global seq < before, oldest first,
-// walking the segments in chain order and intersecting each one's global range
-// with the page's.
+// walking the segments in chain order and intersecting each one's global range with
+// the page's. before 0, or past the thread, means the newest page.
 //
-// before 0 (or past the thread) means the newest page. A page is stamped with
-// the epoch it was built under: the chain identity is re-read afterwards, and
-// when it moved under the read — an older file rewritten, the live stream
-// restarted — the newest page under the new epoch is answered instead, once.
+// The page is stamped with the epoch it was built under, and the chain identity is
+// re-read afterwards: when it moved under the read (an older file rewritten, the
+// live stream restarted) the newest page under the new epoch is answered instead,
+// once.
 func (t *chatThread) ChatPage(sid string, before uint64, limit int) (hub.ChatPage, error) {
 	limit = clampChatLimit(limit)
 	page, err := t.page(before, limit)
@@ -206,9 +186,9 @@ func (t *chatThread) ChatPage(sid string, before uint64, limit int) (hub.ChatPag
 	if !t.chainMoved() {
 		return page, nil
 	}
-	// Rebuild once, never in a loop: the fresh thread's numbering is the one
-	// the fresh epoch names. A rebuild that cannot be made (the chain lost its
-	// older segments under the read) leaves the assembled page as the answer.
+	// Rebuild once, not in a loop: the fresh thread's numbering is the one the
+	// fresh epoch names, and a rebuild that cannot be made (the chain lost its older
+	// segments under the read) leaves the assembled page as the answer.
 	if fresh, _, err := buildThread(t.hub, t.liveSID, t.crewID, t.agent); err == nil && fresh != nil {
 		return fresh.page(0, limit)
 	}
@@ -258,10 +238,9 @@ func (t *chatThread) segmentSlice(i int, from, to uint64) ([]chat.Update, error)
 	want := int(to - from + 1) //nolint:gosec // the page is clamped to [1, 100]
 
 	if i == len(t.olders) {
-		// The live segment: the hub owns it, so ask it in its own (local)
-		// numbers. A local before of 0 means "the newest page" there, so it is
-		// never passed down: this range starts at local 1 at the earliest and
-		// ends at local liveCount.
+		// The live segment: the hub owns it, so ask it in its own (local) numbers. A
+		// local before of 0 means "the newest page" there, so it is never passed down:
+		// this range starts at local 1 and ends at local liveCount.
 		page, err := t.hub.ChatPage(t.liveSID, to-prefix+1, want)
 		if err != nil {
 			return nil, err
@@ -297,19 +276,17 @@ func (t *chatThread) segmentSlice(i int, from, to uint64) ([]chat.Update, error)
 	return out, nil
 }
 
-// ChatSince serves the stream. The cursor's epoch is compared with the thread's
-// — never with the hub's, which a stale pre-handoff cursor would sail past.
+// ChatSince serves the stream. The cursor's epoch is compared with the thread's —
+// never with the hub's, which a stale pre-handoff cursor would sail past.
 //
-// after 0 is a cursorless pull: it gets the live segment's whole held region,
-// its marker plus every update the hub can serve from now on. Older segments
-// are a page's job (replaying them into one batch is not a catch-up). Any
-// non-zero after below the live marker is not-ok: the client reloads, the same
+// after 0 is a cursorless pull: the live segment's whole held region, its marker
+// plus every update the hub can serve from now on (older segments are a page's job).
+// Any non-zero after below the live marker is not-ok, and the client reloads — the
 // contract the ring already has.
 //
-// A cursor past the thread is NOT checked here: t.total is frozen at build time
-// and the live segment appends past it on every hub tick, so a cursor that
-// outran the build is exactly the normal live case. The hub refuses a cursor
-// past its own total, which is the only cursor that is really unservable.
+// A cursor past the thread is not checked here: t.total is frozen at build time and
+// the live segment appends past it on every tick, so that cursor is the normal live
+// case. The hub refuses a cursor past its own total, the only really unservable one.
 func (t *chatThread) ChatSince(sid, epoch string, after uint64) ([]chat.Update, bool, error) {
 	if epoch != t.epoch {
 		return nil, false, nil
@@ -349,12 +326,10 @@ func (t *chatThread) ChatSince(sid, epoch string, after uint64) ([]chat.Update, 
 }
 
 // liveHeld is the smallest local cursor the hub can serve from: one before the
-// oldest update its ring still holds, and 0 for an untrimmed ring.
-//
-// The hub's servability is monotone in after (ok iff the epoch matches and
-// first-1 <= after <= total), so a binary search over [0, liveCount] finds it.
-// A page walk cannot: a page older than the ring is re-read from the transcript
-// and keeps reporting seq 1 long after the ring dropped it.
+// oldest update its ring still holds, 0 for an untrimmed ring. Servability is
+// monotone in after (ok iff the epoch matches and first-1 <= after <= total), so a
+// binary search over [0, liveCount] finds it — a page walk cannot, since a page
+// older than the ring is re-read from the transcript and keeps reporting seq 1.
 func (t *chatThread) liveHeld() (uint64, error) {
 	lo, hi := uint64(0), t.liveCount
 	for lo < hi {
@@ -420,10 +395,10 @@ func (t *chatThread) ChatTool(sid, callID string) (*chat.Update, error) {
 	return nil, chat.ErrToolNotFound
 }
 
-// marker synthesizes segment i's boundary marker: an empty user message chunk
-// at the segment's marker seq, carrying the handoff origin and the segment's
-// own start time. It is not decorated — its seq is already global and its id
-// names the segment by key, never by index.
+// marker synthesizes segment i's boundary marker: an empty user message chunk at
+// the marker seq, carrying the session-start origin and the segment's own start
+// time. It is not decorated — its seq is already global and its id names the
+// segment by key, never by index.
 func (t *chatThread) marker(i int) chat.Update {
 	return chat.Update{
 		ID:            threadMarkerOrigin + ":" + t.keys[i],
@@ -464,10 +439,9 @@ func (t *chatThread) segmentHiddenID(i int) string {
 	return t.olders[i].firstID // an older segment matched the crew to be here
 }
 
-// chainMoved reports whether the chain identity moved since the thread was
-// built: an older segment's version changed, or the live stream restarted. A
-// failing hub probe counts as unmoved — the assembled page is the best answer
-// there is.
+// chainMoved reports whether the chain identity moved since the build: an older
+// segment's version changed, or the live stream restarted. A failing hub probe
+// counts as unmoved.
 func (t *chatThread) chainMoved() bool {
 	liveEpoch, err := t.hub.ChatEpoch(t.liveSID)
 	if err != nil {
@@ -476,13 +450,11 @@ func (t *chatThread) chainMoved() bool {
 	return chainEpoch(t.olders, liveEpoch) != t.epoch
 }
 
-// chainEpoch names the thread: the salt, each older segment's canonical path,
-// size and mtime, then the live session's hub epoch.
-//
-// A live append never changes it — the live file is not part of the identity,
-// only its hub epoch is — so a client's cursor survives the whole session. A
-// handoff adds a segment and bumps it, and a rewritten or truncated live
-// transcript bumps it through the hub epoch.
+// chainEpoch names the thread: the salt, each older segment's canonical path, size
+// and mtime, then the live session's hub epoch. A live append never changes it —
+// the live file is not part of the identity, only its hub epoch is — so a client's
+// cursor survives the whole session; a handoff adds a segment and bumps it, and a
+// rewritten or truncated live transcript bumps it through the hub epoch.
 func chainEpoch(older []segment, liveEpoch string) string {
 	h := sha256.New()
 	h.Write([]byte(threadEpochSalt))
@@ -513,14 +485,12 @@ func segmentKey(path string) string {
 	return hex.EncodeToString(sum[:])[:segmentKeyLen]
 }
 
-// decorate rewrites one segment's update onto the thread's global axis: its Seq
-// becomes offset plus its local seq, its ID is namespaced by the segment key,
-// and the segment's opening turn — the update whose ID is that turn's — is
-// flagged hidden when the segment matched the crew.
+// decorate rewrites one segment's update onto the thread's global axis: Seq becomes
+// offset plus its local seq, ID is namespaced by the segment key, and the segment's
+// opening turn is flagged hidden when the segment matched the crew.
 //
-// Meta is copied before the key is added, never written in place: the hub's
-// ring handed out the map itself, and every reader of the same session shares
-// it.
+// Meta is cloned before the key is added, never written in place: the hub's ring
+// handed out the map itself, and every reader of the same session shares it.
 func decorate(u chat.Update, key string, offset uint64, hiddenID string) chat.Update {
 	hidden := hiddenID != "" && u.ID == hiddenID
 	u.ID = key + ":" + u.ID

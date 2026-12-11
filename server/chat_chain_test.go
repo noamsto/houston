@@ -9,12 +9,10 @@ import (
 	"time"
 )
 
-// TestScanChain pins chain classification: a super crew's chain is the set of
-// transcripts in the live session's directory whose FIRST user turn opens with
-// the handoff prompt for this crew id, ordered by that turn's time.
-//
-// Every fixture is hand-written JSONL (both the claude and the pi shape) in a
-// fresh t.TempDir(); no real transcript is ever read.
+// TestScanChain pins chain classification: the transcripts in the live session's
+// directory whose FIRST user turn opens with the crew's handoff prompt, ordered by
+// that turn's time. Every fixture is hand-written JSONL, claude and pi shapes; no
+// real transcript is ever read.
 func TestScanChain(t *testing.T) {
 	const crew = "1-2"
 
@@ -332,10 +330,8 @@ func TestScanChain(t *testing.T) {
 		})
 	})
 
-	// (j) an older transcript that never matches is decoded once, however much
-	// its body grows: the head cache answers the changed version without reading
-	// it, so the neighbour session in the same project directory costs nothing
-	// per request.
+	// (j) an older transcript that never matches is decoded once, however much its
+	// body grows: the head cache answers a changed version without reading it.
 	t.Run("j non-matching file decoded once", func(t *testing.T) {
 		dir := t.TempDir()
 		neighbourF := filepath.Join(dir, "neighbour.jsonl")
@@ -362,10 +358,9 @@ func TestScanChain(t *testing.T) {
 			t.Fatalf("head cache = %+v ok %v, want the file's first line hashed", head, ok)
 		}
 
-		// One more turn in the neighbour: a new size and mtime, the same first
-		// line. A re-decode would overwrite the cached version (its result is
-		// positive — it finds a user turn), so the unchanged entry is the proof
-		// that the file was answered from the head cache.
+		// One more turn in the neighbour: a new size and mtime, the same first line. A
+		// re-decode would overwrite the cached version, so the unchanged entry proves it
+		// was answered from the head cache.
 		appendTranscript(t, neighbourF, claudeAssistantLine("2026-12-01T09:00:06Z", "still going"))
 		for range 2 {
 			older, _, err = scanChain(dir, "claude", crew, liveF)
@@ -429,11 +424,8 @@ func TestScanChain(t *testing.T) {
 	})
 
 	// (l) an older transcript whose head is bookkeeping is no segment, and its
-	// negative is never latched on the head. A head is the file's FIRST line, so a
-	// negative keyed there would hold for the file's whole life: the handoff prompt
-	// that lands a moment later could never make the file a segment. The negative
-	// lives on the version instead — decoded once per version, and again as soon as
-	// the file grows.
+	// negative is never latched on the head: a head is the file's FIRST line, so the
+	// handoff prompt landing a moment later could never make the file a segment.
 	t.Run("l bookkeeping head never latches", func(t *testing.T) {
 		dir := t.TempDir()
 		pendingF := filepath.Join(dir, "pending.jsonl")

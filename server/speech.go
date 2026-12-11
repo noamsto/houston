@@ -121,8 +121,8 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 
 	// ChatPage serves at most speechWindow updates, so the updates before seq
 	// (which show whether it starts a message) and those from seq on are two
-	// pages. src is the run's own source: for a super crew that is its thread, so
-	// a message from a session this one replaced is spoken on the global axis.
+	// pages. src is the run's own source — its thread for a super crew — so a
+	// message from a session this one replaced is spoken on the global axis.
 	older, err := src.ChatPage(run.Session, seq, speechWindow)
 	if err != nil {
 		chatFailed(w, run.ID, err)

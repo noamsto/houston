@@ -169,9 +169,9 @@ func speechFixture(t *testing.T, upstream http.Handler) (*Server, *fakeChat) {
 	return newSpeechServer(t, upstream, f, chatSID), f
 }
 
-// newSuperSpeechServer serves the super crew's chain — the older transcript on
-// disk plus the live session in the fake hub — with narration wired to upstream.
-// speech is set before the listener starts, so no request can race the field.
+// newSuperSpeechServer serves the super crew's chain — the older transcript on disk
+// plus the live session in the fake hub — with narration wired to upstream. speech is
+// set before the listener starts, so no request can race the field.
 func newSuperSpeechServer(t *testing.T, upstream http.Handler, fx *superChatFixture, src chatSource) *Server {
 	t.Helper()
 	fake := httptest.NewServer(upstream)
@@ -342,10 +342,10 @@ func TestSpeechEpochChangesBetweenPages(t *testing.T) {
 	}
 }
 
-// TestSpeechReadsAnEarlierSessionInTheChain pins narration over the super
-// crew's thread: a message written in the session this one replaced is spoken
-// by its global seq under the thread's epoch, a later chunk of it is not a
-// message start, and a stale epoch is the restart the page already asserts.
+// TestSpeechReadsAnEarlierSessionInTheChain pins narration over the super crew's
+// thread: a message written in the session this one replaced is spoken by its global
+// seq under the thread's epoch, a later chunk of it is not a message start, and a
+// stale epoch is the restart the page already asserts.
 func TestSpeechReadsAnEarlierSessionInTheChain(t *testing.T) {
 	fx := newSuperChatFixture(t, superChatPane)
 	const (

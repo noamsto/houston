@@ -236,8 +236,7 @@ describe('buildItems', () => {
 })
 
 describe('the session-start divider', () => {
-  // Same local-clock shape as buildItems' formatter: the expectation is derived
-  // from the update's own `ts`, so the assertion holds in any timezone.
+  // The expectation comes from the update's own `ts`, so it holds in any timezone.
   function hhmm(ts: number): string {
     const d = new Date(ts)
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -255,8 +254,6 @@ describe('the session-start divider', () => {
   })
 
   it('renders a bare label when the marker carries no usable ts', () => {
-    // The server's marker carries ts 0 when the timestamp could not be parsed:
-    // stamping a clock there would fabricate the local 1970 offset.
     const items = buildItems([userChunk('session-start:k1', 4, '', { ts: 0, _meta: { origin: 'session-start' } })])
 
     expect(items).toHaveLength(1)

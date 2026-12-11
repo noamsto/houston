@@ -17,17 +17,13 @@ import (
 )
 
 // The super dispatcher replaces its own engine session at quiet points
-// (`dispatcher --fresh`, the crash relaunch), and every replacement opens with
-// this fixed prompt whose crew id is the crew's own, stable id. The chain of a
-// super crew is the set of transcripts in the live session's directory that
-// open with that prompt — a deterministic signal, not a guess at message
-// content.
+// (`--fresh`, a crash relaunch) and every replacement opens with this fixed
+// prompt naming the crew's own stable id: that opening is what makes a
+// transcript a segment of the crew's chain.
 const handoffOpening = "Handoff: you are a fresh dispatcher session for crew "
 
-// segment is one transcript of a chain: an older session of the same crew.
-// count is the number of chat updates the file decodes to and startTS is the ms
-// time of its first user turn, which places the boundary marker before the
-// segment.
+// segment is one older session of the same crew. count is the chat updates its
+// file decodes to; startTS (ms of its first user turn) places the marker before it.
 type segment struct {
 	path    string
 	count   uint64
@@ -54,12 +50,10 @@ type fileClass struct {
 	crew        string
 }
 
-// headClass is one older file's classification keyed by its head: the hash of
-// its first line, which is written when the session is created and survives
-// every append. It answers the files that cannot be a segment of the chain —
-// another crew's — without decoding them, so an older transcript that never
-// matches and a neighbour session still growing in the same directory are read
-// once each instead of once per chat request.
+// headClass is one older file's classification keyed by the hash of its first
+// line, fixed for the file's whole life: it answers another crew's files without
+// decoding them, so a neighbour session still growing in the same directory is read
+// once rather than once per chat request.
 type headClass struct {
 	head    string
 	crew    string
@@ -74,34 +68,13 @@ type liveClass struct {
 	crew    string
 }
 
-// The chain caches are package-level (no *Server field) and share one mutex.
-//
-// An older transcript is immutable for a given version, so its classification —
-// one decode that both counts the updates and reads the first user turn — is
-// kept by (size, mtime). That entry is what keeps a matched file's count exact.
-// The live transcript grows on every append, and its first user turn cannot
-// change while that session lives, so it is keyed by (path, hub epoch) instead
-// and never re-read while that key holds; a hub epoch bump is exactly the
+// The chain caches are package-level, under one mutex. An older transcript is
+// immutable per version, so its classification — one decode that counts the
+// updates and reads the first user turn — is kept by (size, mtime) and keeps a
+// matched file's count exact. The live transcript grows on every append but its
+// first turn cannot change while the session lives, so it is keyed by (path, hub
+// epoch) and never re-read while the key holds; an epoch bump is exactly the
 // rewrite/truncation/restart where the turn can change.
-//
-// A second, head-keyed entry answers the files that are not segments of this
-// chain without decoding them: the head (first line) is fixed for a file's
-// whole life, so a file whose head names another crew — or no crew at all — can
-// never become one, however much its body grows. A head entry is written ONLY
-// from a positive first-user-turn classification.
-//
-// A no-user-turn negative is never cached on the head, for the live file or for
-// an older one: a session that has just opened holds only bookkeeping lines, and
-// its head is the FIRST of them, so a head entry would latch that emptiness for
-// the file's whole life — the handoff prompt appended a moment later could never
-// make the file a segment. The live file's negative lives in no cache at all
-// (recomputed per request until it turns positive); an older file's lives on its
-// version, so the file is decoded once per version and re-decoded as soon as it
-// grows.
-//
-// A fourth map is not a classification cache: it memoizes each path spelling's
-// canonical spelling, so the symlink walk is done once per path rather than once
-// per scan per file.
 var (
 	chainMu    sync.Mutex
 	chainCanon = map[string]string{}
@@ -110,37 +83,24 @@ var (
 	chainLive  = map[string]liveClass{}
 )
 
-// scanChain classifies the transcripts in dir and returns the chain's older
-// segments plus the live file's classification.
+// scanChain returns the chain's older segments plus the live file's
+// classification: older holds every *.jsonl in dir, but the live file, whose first
+// user turn opens with the handoff prompt for crewID, ascending by (startTS, path)
+// — an unparsable time sorts last — and deduped by path; live carries the live
+// file's first-turn identity and time whether or not it names crewID, because the
+// caller needs them to place the marker and hide the prompt.
 //
-// older holds every *.jsonl in dir that is not the live file and whose first
-// user turn opens with the handoff prompt for crewID, ascending by (startTS,
-// path) — a segment whose time cannot be parsed sorts last — and deduped by
-// path. live carries the live file's first-turn identity and time whether or
-// not it names crewID (the caller needs them to place the marker and hide the
-// prompt).
-//
-// Only a directory that cannot be listed at all is an error, and only when the
-// cause is not that it does not exist: a missing transcript directory means no
-// chain, the same answer as an empty one. The live transcript's own read failure
-// is the other error (see scanChainEpoch). An unknown agent and an unparsable
-// line degrade to empty or skipped results, so an owner's chat view never fails
-// because one transcript is odd.
+// A missing dir is no chain, not an error; a dir that is there but cannot be
+// listed is, and so is a live transcript the reader cannot read (scanChainEpoch).
 func scanChain(dir, agent, crewID, livePath string) (older []segment, live chainInfo, err error) {
 	older, live, _, err = scanChainEpoch(dir, agent, crewID, livePath, "")
 	return older, live, err
 }
 
-// scanChainEpoch is scanChain with the live session's hub epoch folded into the
-// live file's cache key. A caller that knows the epoch (the thread source) passes
-// it so that a rewritten live transcript is re-classified; a caller that does not
-// ("" here) still gets the live classification, cached for as long as the path
-// names it.
-//
-// scanned reports whether the directory was actually listed, which is what makes
-// the returned shape a shape: a directory that is gone classifies nothing at all,
-// so no caller may read its empty result as "the live session alone" — only as
-// "nothing was scanned".
+// scanChainEpoch is scanChain with the hub epoch folded into the live file's cache
+// key, so a rewritten live transcript is re-classified. scanned reports whether dir
+// was listed at all: a gone dir classifies nothing, and its empty result must not
+// read as "the live session alone".
 func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segment, live chainInfo, scanned bool, err error) {
 	reader := chat.For(agent)
 	if reader == nil {
@@ -190,9 +150,8 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 	sort.Slice(matched, func(i, j int) bool {
 		a, b := matched[i], matched[j]
 		if (a.startTS == 0) != (b.startTS == 0) {
-			// An unknown time never precedes a known one: the front of the
-			// chain is where the conversation starts, and startTS 0 is not
-			// the oldest time, it is no time.
+			// startTS 0 is no time, not the oldest one: the front of the chain
+			// is where the conversation starts, so an unknown time sorts last.
 			return b.startTS == 0
 		}
 		if a.startTS != b.startTS {
@@ -205,10 +164,8 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 		live = chainInfo{path: livePath}
 		class, ok, classErr := classifyLiveChainFile(reader, livePath, hubEpoch)
 		if classErr != nil {
-			// The live transcript cannot be read at all, which is not the same answer
-			// as "its first user turn has not landed yet": only this one is drift, and
-			// the caller has to be able to say so. The older segments already matched
-			// are still returned.
+			// A read failure is drift, not the "no user turn yet" answer: the caller has
+			// to be able to say so, and the matched segments still go back.
 			return matched, live, true, classErr
 		}
 		if ok {
@@ -218,16 +175,12 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 	return matched, live, true, nil
 }
 
-// classifyChainFile returns one older file's classification, decoding the file
-// only when neither cache can answer.
-//
-// The lookup order: the file's exact (size, mtime) version, then its head. A
-// head whose crew is another crew (or none) is a file that cannot be a segment
-// of this chain, so it is answered without decoding — a growing neighbour
-// session changes its size every turn but never its first line. Anything else
-// is decoded once, which is one pass over the whole file counting the updates
-// and reading the first user turn at once, and both entries are stored. A
-// decode that finds no user turn at all stores the version entry only.
+// classifyChainFile returns one older file's classification, decoding it only when
+// neither its (size, mtime) version nor its head can answer — a growing neighbour
+// session changes its size every turn but never its first line. Anything else is
+// one pass over the whole file counting the updates and reading the first user
+// turn, and both entries are stored; a decode with no user turn stores the version
+// alone.
 func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool) {
 	info, statErr := os.Stat(path)
 	if statErr != nil || info.IsDir() {
@@ -240,33 +193,25 @@ func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool
 	byHead, headHit := chainHead[path]
 	chainMu.Unlock()
 	if hit && cached.size == size && cached.mtime == mtime {
-		// A cached version is either a decode that found the first user turn
-		// (firstID is that turn's id) or the no-turn negative stored below. The
-		// latter is not a classification: answering it as one would let a file
-		// with no user turn read as a segment when the crew id is empty.
+		// A version entry is either a decode that found the first user turn (firstID
+		// is its id) or the no-turn negative stored below, which is not a
+		// classification.
 		return cached, cached.firstID != ""
 	}
 
 	head := chainHeadHash(path)
 	if head != "" && headHit && byHead.head == head && byHead.crew != crewID {
-		// No count: a file that cannot match this crew is never served as a
-		// segment, so no caller needs one.
+		// No count: a file that cannot match this crew is never served as a segment.
 		return fileClass{size: size, mtime: mtime, startTS: byHead.startTS, firstID: byHead.firstID, crew: byHead.crew}, true
 	}
 
 	class, ok, readErr := readFirstUserTurn(reader, path)
 	if readErr != nil || !ok {
-		// Either no user turn yet or a file this reader cannot read: not a segment
-		// either way, and the negative goes on the version, never on the head. A head
-		// is the file's FIRST line, so a session that opened with bookkeeping (a pi
-		// `session` header, a claude `system` or `permission-mode` line) would latch
-		// "no such crew" for its whole life and could never become a segment once its
-		// handoff prompt lands — the same no-latch rule the live file keeps. On the
-		// version it is decoded once per version and re-decoded when the file grows,
-		// which is exactly when the prompt arrives.
-		//
-		// A read failure is a skip, never the scan's error: one unreadable transcript
-		// in the project directory must not fail the owner's whole chain.
+		// A no-turn negative goes on the version, never on the head: the head is the
+		// file's FIRST line, so a session that opened with bookkeeping (a pi `session`
+		// header, a claude `system` line) would latch "no such crew" for its whole life
+		// and could never become a segment once its handoff prompt lands. A read
+		// failure is a skip, never the scan's error.
 		chainMu.Lock()
 		chainOlder[path] = fileClass{size: size, mtime: mtime}
 		chainMu.Unlock()
@@ -286,10 +231,9 @@ func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool
 	return class, true
 }
 
-// chainHeadHash hashes a transcript's first complete line, or returns "" while
-// it has none or cannot be read. It is hub's own head rule restated here (that
-// helper is unexported): the line is streamed in fixed-size chunks, so a huge
-// first line costs no memory and no whole-file read.
+// chainHeadHash hashes a transcript's first complete line, or "" while it has none
+// or cannot be read. It restates hub's unexported head rule, streaming the line in
+// chunks so a huge first line costs no memory and no whole-file read.
 func chainHeadHash(path string) string {
 	f, err := os.Open(path) //nolint:gosec // the path is a transcript the run's own hook state names, never a request
 	if err != nil {
@@ -310,15 +254,11 @@ func chainHeadHash(path string) string {
 	}
 }
 
-// classifyLiveChainFile returns the live file's classification from the cache
-// keyed by (path, hub epoch), reading the file at most once per key.
-//
-// The third result is the reader's own failure, and it is the ONE thing that
-// tells a live transcript that cannot be read from one whose first user turn has
-// just not been written yet: the latter is answered ok=false with no error and
-// recomputed on the next request, while a failure must reach the caller as itself
-// (a durable failure that stayed silent would be re-decoded on every request
-// forever with nothing to show for it).
+// classifyLiveChainFile returns the live file's classification, reading it at most
+// once per (path, hub epoch). The third result is the reader's own failure, the one
+// thing that tells a transcript that cannot be read from one whose first user turn
+// has not landed yet: the latter is ok=false with no error and is recomputed on the
+// next request, while a durable failure must reach the caller as itself.
 func classifyLiveChainFile(reader chat.Reader, path, hubEpoch string) (liveClass, bool, error) {
 	key := path + "\x00" + hubEpoch
 
@@ -345,10 +285,10 @@ func classifyLiveChainFile(reader chat.Reader, path, hubEpoch string) (liveClass
 }
 
 // readFirstUserTurn decodes one transcript, counting its updates and classifying
-// its first user_message_chunk. A malformed line is skipped by the reader, so a
-// damaged file still classifies; ok is false when the file holds no user turn at
-// all, and err is the reader's own failure — the two are deliberately different
-// answers, because only the second one can never become a chain.
+// its first user_message_chunk; a malformed line is skipped by the reader, so a
+// damaged file still classifies. ok=false (no user turn at all) and err (the
+// reader's own failure) are different answers: only the second can never become a
+// chain.
 func readFirstUserTurn(reader chat.Reader, path string) (fileClass, bool, error) {
 	updates, _, _, err := reader.Read(path, chat.Cursor{})
 	if err != nil {
@@ -407,17 +347,14 @@ func updateText(update chat.Update) string {
 }
 
 // canonicalChainPath resolves a transcript path to the identity one file has
-// however it is spelled or aliased, so a file listed twice — or the live file
-// named both by the directory and by the caller — is one entry. Paths that
-// cannot be resolved fall back to their cleaned spelling.
+// however it is spelled or aliased, so a file listed twice — or the live file named
+// both by the directory and by the caller — is one entry.
 //
-// The resolved spelling is memoized under the chain mutex, keyed by the spelling
-// asked for: a chain scan runs once per chat request (and once per open stream's
-// tick), so walking the symlink chain per file per request is pure per-tick cost —
-// the spelling of a transcript path never changes, and neither does what it
-// resolves to. Only a successful resolution is memoized; a failure keeps falling
-// back to the cleaned spelling, so a path that appears later is resolved properly
-// instead of latching a spelling that was only missing at the time.
+// The resolution is memoized by the spelling asked for: a scan runs once per
+// request and once per open stream's tick, so the symlink walk would otherwise be
+// per-file per-tick cost. Only a successful resolution is memoized, and a path that
+// appears later is resolved rather than latching the spelling that was missing at
+// the time.
 func canonicalChainPath(path string) string {
 	chainMu.Lock()
 	resolved, hit := chainCanon[path]

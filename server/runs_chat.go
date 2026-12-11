@@ -43,12 +43,10 @@ type chatSource interface {
 }
 
 // chatRun resolves a run to the chat source that serves it and the session the
-// source reads, writing the refusal itself when there is none.
-//
-// A super crew's chat is its thread — every handoff's transcript composed into
-// one — and every other run's is the hub. A thread that cannot be built degrades
-// to the hub for this run: the owner's chat view never fails because the chain
-// could not be read.
+// source reads, writing the refusal itself when there is none. A super crew's chat
+// is its thread and every other run's is the hub; a thread that cannot be built
+// degrades to the hub, so the owner's chat view never fails because the chain could
+// not be read.
 func (s *Server) chatRun(w http.ResponseWriter, r *http.Request) (runs.Run, chatSource, bool) {
 	id := r.PathValue("id")
 	if s.runs == nil {
@@ -67,9 +65,6 @@ func (s *Server) chatRun(w http.ResponseWriter, r *http.Request) (runs.Run, chat
 	return run, s.chatSourceFor(run), true
 }
 
-// chatSourceFor resolves the source that serves run's chat: its crew's thread
-// when the run is a super crew's own and the chain holds a session before this
-// one, the hub otherwise.
 func (s *Server) chatSourceFor(run runs.Run) chatSource {
 	if !isSuperChatRun(run) {
 		return s.chat
@@ -79,56 +74,41 @@ func (s *Server) chatSourceFor(run runs.Run) chatSource {
 		return thread
 	}
 	if err == nil && shape.scanned && !shape.prompt {
-		// A scan ran and the live transcript has no first user turn yet: the window
-		// between a handoff writing its bookkeeping lines and the handoff prompt
-		// landing. This is not a degradation — the next request builds the thread —
-		// so nothing is logged and the once-per-run guard is left for a real outcome.
-		// Logging it would be worse than noise: the line would describe this chain as
-		// one segment and burn the guard. No `older > 0` condition: a crew's FIRST
-		// handoff has no older segment yet, and that most transient window of all is
-		// the one that would log the phantom line.
-		//
-		// A live transcript that can never be read is NOT this window: the scan answers
-		// the reader's failure as err, which falls through to the line below.
+		// The pre-prompt window of a handoff: the live transcript holds its bookkeeping
+		// lines but not the prompt yet. Not a degradation, so nothing is logged and the
+		// once-per-run guard is left for a real outcome — and a live transcript that can
+		// never be read is not this window, the scan answers it as err.
 		return s.chat
 	}
-	// The chain's shape as the scan found it, so the line describes the real
-	// chain even when no thread could be built: segments counts every transcript
-	// in it (the older ones plus the live session) and matched the older ones. A
-	// scan that could not run at all — the directory cannot be listed or does not
-	// exist, no reader for the agent — counts nothing, so a zero is the shape of
-	// "nothing was scanned" and one is always a real chain of one live session.
+	// segments counts every transcript the scan found in the chain, the live session
+	// included, so 0 is "nothing was scanned" and 1 is always a real chain.
 	segments, matched := 0, 0
 	if err == nil && shape.scanned {
 		segments, matched = shape.older+1, shape.older
 	}
-	// One line per run id per process: a poll must not flood the log, and the
-	// default level must still show drift in either engine's prompt or transcript
-	// directory.
+	// One line per run id per process, at a level the default shows: a poll must not
+	// flood the log, and drift in an engine's prompt or transcript directory must
+	// still surface.
 	superChainLoggedOnce(run.ID, run.Crew.Name, segments, matched, err)
 	return s.chat
 }
 
 // isSuperChatRun reports whether run is the super agent's own: the crew layer's
-// pid-verified super record names its crew, and the hooks layer names the live
-// engine session the chain grows from.
+// pid-verified super record, plus the hooks layer's live engine session.
 func isSuperChatRun(run runs.Run) bool {
 	return run.Crew != nil && run.Crew.Super && run.Crew.Name != "" && run.Session != ""
 }
 
-// superChainLogged is the run ids whose chain degradation has already been
-// logged in this process. Package-level (no *Server field) because the line is
-// about one chain, not one server instance, and the tests compose servers freely.
+// superChainLogged holds the run ids whose chain degradation was already logged in
+// this process. Package-level because the line is about one chain, not one server
+// instance, and the tests compose servers freely.
 var superChainLogged sync.Map
 
 // superChainLoggedOnce emits the degradation line — counts, the crew id and the
-// reason a chain could not be listed, never transcript or prompt text — the
-// first time a run's chain resolves to the plain hub for a real reason: the run
-// has no older segment, or the directory could not be classified. segments is
-// the number of segments the scan found (older + 1, so 1 for the live session
-// alone and 0 when nothing was scanned) and matched the number of older ones. The
-// transient "the live prompt has not landed yet" decline never reaches this line;
-// see chatSourceFor.
+// reason a chain could not be listed, never transcript or prompt text — the first
+// time a run's chain resolves to the plain hub. segments is older + 1, so 1 for the
+// live session alone and 0 when nothing was scanned; the transient "the live prompt
+// has not landed yet" decline never reaches this line (see chatSourceFor).
 func superChainLoggedOnce(runID, crewID string, segments, matched int, err error) {
 	if _, seen := superChainLogged.LoadOrStore(runID, struct{}{}); seen {
 		return
@@ -209,10 +189,9 @@ func parseChatCursor(c string) (string, uint64, bool) {
 // still starts at seq 1, else the newest page, so the client never gets a
 // batch it can't place after an older one it lacks.
 //
-// It asks the run's own source, never the process-wide hub: a super crew's
-// thread answers the same questions under its own epoch and global seq axis, and
-// a cursorless check against the hub would hand it an epoch every later pull
-// mismatches.
+// It asks the run's own source, never the process-wide hub: a super crew's thread
+// answers under its own epoch and global seq axis, and a cursorless check against
+// the hub would hand it an epoch every later pull mismatches.
 func chatStart(src chatSource, sessionID string) (string, uint64, error) {
 	epoch, err := src.ChatEpoch(sessionID)
 	if err != nil {
@@ -340,34 +319,24 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-check.C:
-			// A new session on the run, or a restart the source never signalled,
-			// both invalidate the cursor. The epoch is the run's own source's: a
-			// super crew's thread names its whole chain, so a handoff resets here
-			// too.
+			// A new session on the run, or a restart the source never signalled, both
+			// invalidate the cursor.
 			cur, ok := s.findRun(run.ID)
 			if !ok || cur.Session != run.Session {
 				reset()
 				return
 			}
-			// Re-resolve the source for this tick instead of trusting the one pinned
-			// at connect: a super crew's source changes shape under a live stream.
-			// Right after a handoff the new live transcript holds only bookkeeping
-			// lines, so the chat resolves to the hub (buildThread declines until the
-			// handoff prompt lands) while the run's Session is already the new one —
-			// neither check above fires, and the hub's epoch is the same one the
-			// client may already hold, so the tab would keep the hub for the stream's
-			// whole life. Comparing the freshly resolved source's epoch with the
-			// stream's covers every direction with one test: hub → thread once the
-			// prompt lands, thread → hub when the chain loses its older segments, and
-			// a chain move inside the thread (a rewritten older segment changes the
-			// epoch a fresh build names, so no separate chainMoved probe is needed);
-			// an error resolves to a reset, the same fail-closed answer.
+			// Re-resolve the source for this tick instead of trusting the one pinned at
+			// connect, because a super crew's source changes shape under a live stream.
+			// Right after a handoff the new live transcript holds only bookkeeping lines,
+			// so the chat resolves to the hub while the run's Session is already the new
+			// one and the hub's epoch is the one the client may hold: neither check above
+			// fires, and the tab would keep the hub for the stream's whole life.
 			//
-			// The cost is one resolution per tick per open stream: the chain scan. That is
-			// one os.ReadDir of the live session's project directory, plus — per *.jsonl
-			// in it — one os.Stat and one memoized canonical path (the symlink walk is
-			// done once per spelling per process, not per tick), plus a first-line hash
-			// for a file the head cache answers without a version entry, plus one hub
+			// The cost is one chain scan per tick per open stream: one os.ReadDir of the
+			// live session's project directory, per *.jsonl in it one os.Stat and a
+			// memoized canonical path (the symlink walk runs once per spelling per
+			// process), a first-line hash for a file the head cache answers, and one hub
 			// page for the live segment's count. A non-super run pays a mode check.
 			if e, err := s.chatSourceFor(cur).ChatEpoch(cur.Session); err != nil || e != epoch {
 				reset()

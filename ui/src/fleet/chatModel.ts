@@ -128,7 +128,6 @@ const DIVIDER_LABELS = new Map([
   ['session-start', 'new session'],
 ])
 
-/** Local clock, HH:MM: the same shape `CrewFeedList.tsx`'s private `clock()` builds. */
 function clock(ts: number): string {
   const d = new Date(ts)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`

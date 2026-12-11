@@ -14,14 +14,12 @@ import (
 	"github.com/noamsto/houston/chat"
 )
 
-// TestChatThread pins the composite chatSource a super run's chat is served
-// from: one global seq axis over the chain of engine sessions, a boundary
-// marker per handoff, a namespaced id space, the hidden handoff turn, the
-// thread epoch, and the page/since/tool answers the chat routes depend on.
-//
-// Every transcript is hand-written claude JSONL in a fresh t.TempDir(); no real
-// transcript is ever read. The live session is the fake hub's chatSID, and the
-// fake ring is seeded with the ids the live file's own reader mints.
+// TestChatThread pins the composite chatSource a super run's chat is served from:
+// one global seq axis over the chain of engine sessions, a boundary marker per
+// handoff, a namespaced id space, the hidden handoff turn, the thread epoch, and the
+// page/since/tool answers the chat routes depend on. Every transcript is
+// hand-written; no real one is read. The live session is the fake hub's chatSID, and
+// the fake ring is seeded with the ids the live file's own reader mints.
 const (
 	threadCrew     = "c-1"
 	threadOldCall  = "tool-old-1"
@@ -526,10 +524,9 @@ func TestChatThread(t *testing.T) {
 		}
 	})
 
-	// A brand-new live session whose head holds only bookkeeping lines has no
-	// classifiable first turn yet: its boundary marker would carry ts 0 and the
-	// handoff turn would stay visible, so the hub serves the chat until the
-	// prompt lands.
+	// A brand-new live session whose head holds only bookkeeping lines has no first
+	// turn to classify: its marker would carry ts 0 and the handoff turn would stay
+	// visible, so the hub serves the chat until the prompt lands.
 	t.Run("a live session with no prompt yet is no thread", func(t *testing.T) {
 		dir := t.TempDir()
 		livePath := filepath.Join(dir, "s-live.jsonl")
@@ -632,10 +629,9 @@ func TestChatThread(t *testing.T) {
 		}
 	})
 
-	// An engine houston has no chat reader for cannot have a chain at all. The
-	// shape must say so — nothing was scanned — instead of reading as one
-	// segment that happens to match nothing, which is what a real one-segment
-	// chain looks like.
+	// An engine houston has no chat reader for cannot have a chain at all. The shape
+	// must say nothing was scanned instead of reading as one segment that happens to
+	// match nothing, which is what a real one-segment chain looks like.
 	t.Run("an engine with no chat reader is no shape", func(t *testing.T) {
 		fx := newThreadFixture(t)
 		if chat.For("amp") != nil {
@@ -650,10 +646,9 @@ func TestChatThread(t *testing.T) {
 		}
 	})
 
-	// A live transcript houston cannot read is a real failure, told apart from
-	// the transient "no first user turn yet": the build answers the error, so the
-	// chat route can log it instead of waiting forever for a prompt that is never
-	// coming.
+	// A live transcript houston cannot read is a real failure, told apart from the
+	// transient "no first user turn yet": the build answers the error, so the route
+	// can log it instead of waiting for a prompt that is never coming.
 	t.Run("a live transcript that cannot be read is an error", func(t *testing.T) {
 		dir := t.TempDir()
 		livePath := filepath.Join(dir, "s-live.jsonl")

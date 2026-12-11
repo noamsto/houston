@@ -1109,11 +1109,10 @@ func TestRunChatForAPiRunServesItsTranscript(t *testing.T) {
 
 // --- the super crew's chain ---
 //
-// A super run is one run over several engine sessions: every handoff opens a
-// fresh transcript, and the owner's Chat tab is expected to reach all of them as
-// one thread. These cases pin the routes against a chain of two hand-written
-// transcripts — the live session's, served by the fake hub, and one older one on
-// disk — composed from the run's three layers over one pane key.
+// A super run is one run over several engine sessions: every handoff opens a fresh
+// transcript, and these cases pin the chat routes against a chain of two hand-written
+// transcripts — the live session's, served by the fake hub, and one older one on disk
+// — composed from the run's three layers over one pane key.
 
 const (
 	// superChatPane is the correlation key the super run's layers ride, so they
@@ -1152,10 +1151,9 @@ func claudeResultLine(ts, callID, text string) string {
 	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`, ts, callID, text)
 }
 
-// superChatDeltasForAgent is superChatDeltas over another engine, so a case can
-// pin the super run whose engine has no chat reader at all. Only the layers that
-// already name an agent are switched: the crew layer keeps its own silence about
-// it, exactly as a real crew record does.
+// superChatDeltasForAgent is superChatDeltas over another engine, so a case can pin
+// the super run whose engine has no chat reader at all. The crew layer stays silent
+// about the agent, exactly as a real crew record does.
 func superChatDeltasForAgent(pane, session, agent string) []runs.Delta {
 	deltas := superChatDeltas(pane, session)
 	for i := range deltas {
@@ -1167,9 +1165,8 @@ func superChatDeltasForAgent(pane, session, agent string) []runs.Delta {
 }
 
 // superChatFixture is a super crew's chain on disk plus the fake hub holding the
-// live session's ring. Both transcripts are hand-written in a fresh
-// t.TempDir(); their ids and counts come from the files' own reader, never from
-// hardcoded offsets.
+// live session's ring. Both transcripts are hand-written in a fresh t.TempDir(), and
+// their ids and counts come from the files' own reader, never hardcoded offsets.
 type superChatFixture struct {
 	pane     string
 	session  string
@@ -1414,11 +1411,10 @@ func TestRunChatSuperCrewStreamOnATrimmedRingStartsAtTheMarker(t *testing.T) {
 	}
 }
 
-// TestRunChatSuperCrewStreamResetsWhenTheChainMoves pins the check tick's reset
-// for a shared thread: a thread's ChatEpoch is frozen at build time, so the 2 s
-// check has to ask the thread itself whether the chain moved. An older
-// transcript rewritten under a live stream invalidates the cursor even though
-// the run's own session never changes.
+// TestRunChatSuperCrewStreamResetsWhenTheChainMoves pins the check tick's reset for a
+// shared thread: a thread's ChatEpoch is frozen at build time, so the tick must ask
+// the thread itself whether the chain moved. An older transcript rewritten under a
+// live stream invalidates the cursor even though the run's session never changes.
 func TestRunChatSuperCrewStreamResetsWhenTheChainMoves(t *testing.T) {
 	fx := newSuperChatFixture(t, superChatPane)
 	_, ts, base := newSuperChatServer(t, fx, fx.src, func(s *Server) { s.chatCheck = 20 * time.Millisecond })
@@ -1434,14 +1430,11 @@ func TestRunChatSuperCrewStreamResetsWhenTheChainMoves(t *testing.T) {
 	c.wantReset(t)
 }
 
-// TestRunChatSuperCrewStreamResetsWhenTheThreadAppears pins the check tick's
-// reset for the source a stream was pinned to. Right after a handoff the new live
-// transcript holds only bookkeeping lines, so the run's chat resolves to the
-// plain hub even though the chain has an older segment: the run's Session is
-// already the new one and the hub's epoch is the one the client may hold, so
-// neither the session check nor the epoch check could fire. The tick re-resolves
-// the source, so the handoff prompt landing under a live stream resets the client
-// instead of leaving the tab on the hub for the stream's whole life.
+// TestRunChatSuperCrewStreamResetsWhenTheThreadAppears pins the check tick's reset for
+// the source a stream was pinned to. Right after a handoff the new live transcript
+// holds only bookkeeping lines, so the chat resolves to the hub while the run's Session
+// is already the new one and the hub's epoch is the one the client may hold: neither
+// check fires, and only a re-resolved source sees the prompt land.
 func TestRunChatSuperCrewStreamResetsWhenTheThreadAppears(t *testing.T) {
 	fx := newSuperChatFixture(t, superChatPane)
 	// The live transcript's bookkeeping lines only: the handoff prompt has not
@@ -1482,10 +1475,10 @@ func TestRunChatSuperCrewToolFromAnEarlierSession(t *testing.T) {
 	}
 }
 
-// TestRunChatSuperCrewChainDegradesToTheHub pins today's behavior when the chain
-// has nothing to compose — one segment, a sibling that does not parse, a
-// directory that is gone, an engine houston cannot read — and the counts-only
-// line that makes that drift visible once per run id.
+// TestRunChatSuperCrewChainDegradesToTheHub pins today's behavior when the chain has
+// nothing to compose — one segment, a sibling that does not parse, a directory that is
+// gone, an engine houston cannot read — and the counts-only line that makes that drift
+// visible once per run id.
 func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1494,10 +1487,9 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 		// every hand-written fixture here speaks.
 		agent  string
 		detach func(t *testing.T, fx *superChatFixture)
-		// line is what the degradation line must carry beyond the run id and the
-		// crew id: the chain's length as resolved, and the reason a directory
-		// that could not be listed at all gave up on it ("" when it is benign,
-		// which is what a missing directory is).
+		// line is what the degradation line must carry beyond the run id and the crew
+		// id: the chain's length as resolved, and the reason a directory that could not
+		// be listed gave up on it ("" when nothing is wrong, as for a missing dir).
 		line []string
 	}{
 		{"a chain with one segment", "%43", "", func(t *testing.T, fx *superChatFixture) {
@@ -1577,10 +1569,9 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 		})
 	}
 
-	// A transient decline is not a degradation and must not spend the
-	// once-per-run guard: the chain is a chain, only the new live transcript's
-	// handoff prompt has not landed yet, and the next request builds the thread. The
-	// line describes what the scan found once the prompt is in the file.
+	// A transient decline is not a degradation and must not spend the once-per-run
+	// guard: the chain is a chain, only the live transcript's handoff prompt has not
+	// landed, and the next request builds the thread.
 	t.Run("a pending live prompt logs nothing", func(t *testing.T) {
 		const pane = "%48"
 		fx := newSuperChatFixture(t, pane)
