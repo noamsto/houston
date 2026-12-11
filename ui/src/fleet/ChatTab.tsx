@@ -11,6 +11,7 @@ import { StagedImageChip } from '../components/StagedImageChip'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
 import { useComposerDraft } from '../components/useComposerDraft'
 import { DROP_ZONE_ATTR, pastedFiles, stageDropped, useFileDrop } from '../components/useFileDrop'
+import { normalizeImages } from '../components/normalizeImage'
 import { readBase64, skippedMessage, useStagedImage } from '../components/useStagedImage'
 import { useNarration } from '../hooks/useNarration'
 import { useRunChat } from '../hooks/useRunChat'
@@ -333,7 +334,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   voiceTalk: Pick<VoiceTalkProps, 'narration' | 'narrationEnabled' | 'enabled' | 'onHold'>
 }) {
   const [text, setText, clearIf, appended] = useComposerDraft(`chat:${run.draft_key ?? run.id}`)
-  const { staged, stage, remove, clear } = useStagedImage()
+  const { staged, stage, stageFiles, remove, clear } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -432,7 +433,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
     void attempt(() => onSend(trimmed, opts), text)
   }
 
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     e.target.value = ''
     if (files.length === 0) return
@@ -440,17 +441,17 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
       setError('busy — pick the file again')
       return
     }
-    const skipped = stage(files)
+    const skipped = await stageFiles(files)
     if (skipped > 0) setError(skippedMessage(skipped))
   }
 
   const composerRef = useRef<HTMLDivElement>(null)
-  const attachFiles = useCallback((files: File[]) => {
+  const attachFiles = useCallback(async (files: File[]) => {
     if (sendingRef.current) {
       setError('busy — attach the file again')
       return
     }
-    setError(stageDropped(files, stage))
+    setError(stageDropped(await normalizeImages(files), stage))
   }, [stage])
   // A question hides the composer, so a drop has nowhere to land.
   const dropping = useFileDrop(composerRef, !questionMode && !disabled, attachFiles)
@@ -524,7 +525,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
               rows={1}
             />
             <div className="composer-actions">
-              <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleFile} />
+              <input ref={fileInputRef} type="file" multiple accept="image/*" style={{ display: 'none' }} onChange={(e) => void handleFile(e)} />
               <AttachButton disabled={disabled || sending} onClick={() => fileInputRef.current?.click()} />
               {!talk && voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} disabled={disabled} onClick={voice.toggle} />}
               {!disabled && commandsToggle}

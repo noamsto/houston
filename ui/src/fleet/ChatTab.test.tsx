@@ -602,6 +602,7 @@ describe('ChatTab', () => {
       await screen.findByText('stale')
       fireEvent.click(screen.getByRole('button', { name: 'Clear first' }))
       fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } })
+      await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(posts(fetchMock)).toHaveLength(1))
       expect(posts(fetchMock)[0]).toMatchObject({ type: 'image', clear_first: true })
@@ -682,7 +683,11 @@ describe('ChatTab', () => {
     const textarea = () => screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
     const input = () => document.querySelector('input[type=file]') as HTMLInputElement
     const png = () => new File(['x'], 'shot.png', { type: 'image/png' })
-    const pick = () => fireEvent.change(input(), { target: { files: [png()] } })
+    // Staging normalizes the image first, so the chips land a tick after the pick.
+    const pick = async () => {
+      fireEvent.change(input(), { target: { files: [png()] } })
+      await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
+    }
     const storedDraft = () => {
       const raw = localStorage.getItem('houston-draft:chat:r1')
       return raw === null ? null : (JSON.parse(raw) as { t: string }).t
@@ -758,7 +763,7 @@ describe('ChatTab', () => {
 
     it('picking a file only stages it: no /input request, chip shown, × removes it', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
-      pick()
+      await pick()
       await waitFor(() => expect(screen.getByTestId('staged-image').textContent).toContain('shot.png'))
       expect(inputCalls(fetchMock)).toHaveLength(0)
 
@@ -769,7 +774,7 @@ describe('ChatTab', () => {
     it('Send with a chip and text posts the image, then clears the chip and the field', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'look at this' } })
-      pick()
+      await pick()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
       await waitFor(() => expect(screen.queryByTestId('staged-image')).toBeNull())
@@ -784,15 +789,17 @@ describe('ChatTab', () => {
       expect(document.querySelector('.chat-optimistic')).toBeNull()
     })
 
-    const pickTwo = () =>
+    const pickTwo = async () => {
       fireEvent.change(input(), {
         target: { files: [new File(['x'], 'a.png', { type: 'image/png' }), new File(['x'], 'b.png', { type: 'image/png' })] },
       })
+      await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
+    }
 
     it('two files in one pick show two chips; one Send posts both in order with the text', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'both' } })
-      pickTwo()
+      await pickTwo()
       expect(screen.getAllByTestId('staged-image')).toHaveLength(2)
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
@@ -816,7 +823,7 @@ describe('ChatTab', () => {
         if (url.includes('/input')) return Promise.resolve({ status: 500, ok: false, json: async () => ({}), text: async () => '' } as Response)
         return Promise.resolve(jsonResponse(page('e1', [])))
       })
-      pickTwo()
+      await pickTwo()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('HTTP 500'))
       expect(screen.getAllByTestId('staged-image')).toHaveLength(2)
@@ -824,7 +831,7 @@ describe('ChatTab', () => {
 
     it('removing one chip leaves the other', async () => {
       await renderReady({}, { page: page('e1', []) })
-      pickTwo()
+      await pickTwo()
       fireEvent.click(screen.getAllByRole('button', { name: 'Remove attachment' })[0])
       const chips = screen.getAllByTestId('staged-image')
       expect(chips).toHaveLength(1)
@@ -836,13 +843,13 @@ describe('ChatTab', () => {
       const big = new File(['x'], 'big.png', { type: 'image/png' })
       Object.defineProperty(big, 'size', { value: 40 * 1024 * 1024 })
       fireEvent.change(input(), { target: { files: [png(), big] } })
-      expect(screen.getAllByTestId('staged-image')).toHaveLength(1)
+      await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(1))
       expect(screen.getByRole('alert').textContent).toContain('1 file skipped')
     })
 
     it('Send with only a chip (no text) is allowed', async () => {
       const { fetchMock } = await renderReady({}, { page: page('e1', []) })
-      pick()
+      await pick()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await waitFor(() => expect(screen.queryByTestId('staged-image')).toBeNull())
       expect(JSON.parse(String(inputCalls(fetchMock)[0][1].body))).toMatchObject({ type: 'image', text: '' })
@@ -855,7 +862,7 @@ describe('ChatTab', () => {
         return Promise.resolve(jsonResponse(page('e1', [])))
       })
       fireEvent.change(textarea(), { target: { value: 'look at this' } })
-      pick()
+      await pick()
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
       await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('HTTP 500'))
@@ -962,6 +969,7 @@ describe('ChatTab', () => {
         const textarea = screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
         fireEvent.change(textarea, { target: { value: 'hello' } })
         pickFile()
+        await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
         fireEvent.click(sendBtn())
         await waitFor(() => expect(sendBtn().disabled).toBe(true))
         fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
@@ -981,6 +989,7 @@ describe('ChatTab', () => {
       const reader = stubFileReader('error')
       try {
         pickFile()
+        await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
         fireEvent.click(sendBtn())
         await waitFor(() => expect(sendBtn().disabled).toBe(true))
         await act(async () => reader.finish())

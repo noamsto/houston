@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { normalizeImages } from './normalizeImage'
 
 export type StagedImage = { id: number; file: File; previewUrl: string | null }
 
@@ -60,6 +61,10 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
     return skipped
   }, [set, limits])
 
+  // Phone photos reach us as HEIC at full camera resolution; normalize first, so the
+  // agent gets an image it can read and the size cap counts the bytes actually sent.
+  const stageFiles = useCallback(async (files: File[]): Promise<number> => stage(await normalizeImages(files)), [stage])
+
   const remove = useCallback((id: number) => {
     const gone = stagedRef.current.find((s) => s.id === id)
     if (!gone) return
@@ -76,5 +81,5 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
     for (const s of stagedRef.current) revoke(s.previewUrl)
   }, [])
 
-  return { staged, stage, remove, clear }
+  return { staged, stage, stageFiles, remove, clear }
 }

@@ -8,6 +8,7 @@ import { StagedImageChip } from './StagedImageChip'
 import { TerminalQuestionPanel } from './TerminalQuestionPanel'
 import { useComposerDraft } from './useComposerDraft'
 import { pastedFiles, stageDropped, useFileDrop } from './useFileDrop'
+import { normalizeImages } from './normalizeImage'
 import { readBase64, skippedMessage, useStagedImage } from './useStagedImage'
 
 interface Props {
@@ -70,7 +71,7 @@ const errorStyle: React.CSSProperties = {
 
 export function MobileInputBar({ address, choices, inputText, agent, runAgent, runState, suggestion, draftKey, question }: Props) {
   const [text, setText, clearIf] = useComposerDraft(draftKey !== undefined ? `run:${draftKey}` : terminalKey(address))
-  const { staged, stage, remove, clear: clearStaged } = useStagedImage()
+  const { staged, stage, stageFiles, remove, clear: clearStaged } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
@@ -142,7 +143,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   }, [setText])
   const voice = useVoiceInput(onTranscript, setSendError)
 
-  const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     // Reset so the same file can be selected again
     e.target.value = ''
@@ -152,17 +153,17 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
       setSendError('busy — pick the file again')
       return
     }
-    const skipped = stage(files)
+    const skipped = await stageFiles(files)
     if (skipped > 0) setSendError(skippedMessage(skipped))
   }
 
   const composerRef = useRef<HTMLDivElement>(null)
-  const attachFiles = useCallback((files: File[]) => {
+  const attachFiles = useCallback(async (files: File[]) => {
     if (sendingRef.current) {
       setSendError('busy — attach the file again')
       return
     }
-    setSendError(stageDropped(files, stage))
+    setSendError(stageDropped(await normalizeImages(files), stage))
   }, [stage])
   const dropping = useFileDrop(composerRef, true, attachFiles)
 
@@ -303,7 +304,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
               />
 
               <div className="composer-actions">
-                <input ref={fileInputRef} type="file" multiple onChange={handleFileAttach} style={{ display: 'none' }} />
+                <input ref={fileInputRef} type="file" multiple accept="image/*" onChange={(e) => void handleFileAttach(e)} style={{ display: 'none' }} />
                 <AttachButton onClick={() => fileInputRef.current?.click()} disabled={sending} />
                 {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} onClick={voice.toggle} />}
                 {commandsToggle}
