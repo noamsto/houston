@@ -8,11 +8,13 @@ import (
 )
 
 // clockRe finds a clock time: up to two hour digits, exactly two minute digits,
-// an optional seconds field that is dropped, and an optional UTC marker. The
-// guards keep it off a longer number ("123:45"), a ratio ("3:1") and a
-// file:line reference ("a.go:12"); the leading group is the character the match
-// took before the time, so the rewrite puts it back.
-var clockRe = regexp.MustCompile(`(^|[^0-9:])(\d{1,2}):(\d{2})(?::\d{2})?(?:\s?(Z|UTC))?\b`)
+// an optional seconds field that is dropped, and an optional marker (Z, UTC,
+// AM, PM). The leading guard keeps it off a longer number ("123:45"), a ratio
+// ("3:1"), a file:line reference ("a.go:12") and a token whose letters belong to
+// its digits ("v10:50", "2026-12-01T10:30Z"); it carries the character the match
+// took before the time, so the rewrite puts it back. A Hebrew prefix letter is
+// not a Latin letter, so "ב14:45" still speaks as "ברבע לשלוש".
+var clockRe = regexp.MustCompile(`(?i)(^|[^\p{Latin}\p{N}:])(\d{1,2}):(\d{2})(?::\d{2})?(?:\s?(Z|UTC|AM|PM))?\b`)
 
 var (
 	hebrewUnits  = [...]string{"", "אחת", "שתיים", "שלוש", "ארבע", "חמש", "שש", "שבע", "שמונה", "תשע", "עשר"}
@@ -57,10 +59,7 @@ func clockSentence(s string, hebrew bool) string {
 		}
 		b.WriteString(s[last:m[0]])
 		b.WriteString(s[m[2]:m[3]])
-		b.WriteString(clockWords(hours, minutes, hebrew))
-		if m[8] >= 0 {
-			b.WriteString(" UTC")
-		}
+		b.WriteString(clockWords(hours, minutes, marker(s, m), hebrew))
 		last = m[1]
 	}
 	b.WriteString(s[last:])
@@ -87,9 +86,19 @@ func followsColon(s string, end int) bool {
 	return end < len(s) && s[end] == ':'
 }
 
-// clockWords spells one time in 12-hour words, with a period word when the
-// 24-hour hour makes the half of the day clear (13-23 and 0-5).
-func clockWords(hours, minutes int, hebrew bool) string {
+// marker is the match's marker in upper case, or "" when it has none.
+func marker(s string, m []int) string {
+	if m[8] < 0 {
+		return ""
+	}
+	return strings.ToUpper(s[m[8]:m[9]])
+}
+
+// clockWords spells one time in 12-hour words. A Z/UTC marker is spoken as
+// "UTC"; an AM/PM marker names the half of the day itself, and otherwise a
+// period word is added only for the 24-hour hours that make it clear (13-23
+// and 0-5).
+func clockWords(hours, minutes int, meridian string, hebrew bool) string {
 	this := hours % 12
 	if this == 0 {
 		this = 12
@@ -135,33 +144,68 @@ func clockWords(hours, minutes int, hebrew bool) string {
 			phrase = count(left, hebrew) + " to " + count(next, hebrew)
 		}
 	}
-	if period := clockPeriod(hours, hebrew); period != "" {
+	if period := clockPeriod(hours, meridian, hebrew); period != "" {
 		phrase += " " + period
+	}
+	if meridian == "Z" || meridian == "UTC" {
+		phrase += " UTC"
 	}
 	return phrase
 }
 
-// clockPeriod names the half of the day for a 24-hour hour, and returns "" for
-// the hours that a period word would only make ambiguous.
-func clockPeriod(hours int, hebrew bool) string {
+// clockPeriod names the half of the day, from an AM/PM marker when there is
+// one and from the 24-hour hour otherwise. It returns "" for the hours a
+// period word would only make ambiguous.
+func clockPeriod(hours int, meridian string, hebrew bool) string {
+	switch meridian {
+	case "AM":
+		if hours == 12 {
+			return night(hebrew)
+		}
+		return morning(hebrew)
+	case "PM":
+		if hours%12 <= 5 {
+			return afternoon(hebrew)
+		}
+		return evening(hebrew)
+	}
 	switch {
 	case hours >= 13 && hours <= 17:
-		if hebrew {
-			return "אחר הצהריים"
-		}
-		return "in the afternoon"
+		return afternoon(hebrew)
 	case hours >= 18 && hours <= 21:
-		if hebrew {
-			return "בערב"
-		}
-		return "in the evening"
+		return evening(hebrew)
 	case hours >= 22 || hours <= 5:
-		if hebrew {
-			return "בלילה"
-		}
-		return "at night"
+		return night(hebrew)
 	}
 	return ""
+}
+
+func morning(hebrew bool) string {
+	if hebrew {
+		return "בבוקר"
+	}
+	return "in the morning"
+}
+
+func afternoon(hebrew bool) string {
+	if hebrew {
+		return "אחר הצהריים"
+	}
+	return "in the afternoon"
+}
+
+func evening(hebrew bool) string {
+	if hebrew {
+		return "בערב"
+	}
+	return "in the evening"
+}
+
+func night(hebrew bool) string {
+	if hebrew {
+		return "בלילה"
+	}
+	return "at night"
 }
 
 // count spells a number of hours or minutes, 1 through 29.
