@@ -523,6 +523,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
               id="dispatch-spec"
               ref={taskRef}
               className="dispatch-task"
+              dir="auto"
               value={spec}
               disabled={submitting}
               style={{ touchAction: 'pan-y' }}

@@ -145,6 +145,13 @@
 .run-stuck-note {
   margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--text-dim);
 }
+/* Prose alignment follows the block's own base direction (`dir="auto"` set on
+   these elements): a Hebrew block starts on its right edge, an English one on
+   its left. The nowrap/ellipsis classes above stay untouched. */
+.run-question,
+.run-stuck-note,
+.run-detail-question,
+.run-status-detail { text-align: start; }
 .run-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .run-chip {
   font-size: 11px; padding: 2.5px 7px; border-radius: 5px;
@@ -919,9 +926,23 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 .chat-md table { border-collapse: collapse; font-size: 0.9em; }
 .chat-md th, .chat-md td {
   min-width: 4em; padding: 4px 8px; border: 1px solid var(--line);
-  text-align: left; vertical-align: top; overflow-wrap: normal;
+  text-align: start; vertical-align: top; overflow-wrap: normal;
 }
 .chat-md th { background: var(--bg-sunken); font-weight: 600; }
+
+/* Direction-aware alignment for free text. Each block carries `dir="auto"`, so
+   the browser picks the base direction from that block's first strong
+   character and `text-align: start` puts the text on that side: Hebrew reads
+   right-to-left, English left-to-right. Code is not prose — `.chat-md-code`,
+   `.chat-md-pre` and `.chat-md code` keep `dir="ltr"` and no `start` alignment. */
+.chat-bubble,
+.chat-md p,
+.chat-md li,
+.chat-md h1, .chat-md h2, .chat-md h3,
+.chat-md h4, .chat-md h5, .chat-md h6,
+.chat-md blockquote,
+.chat-md td,
+.chat-md th { text-align: start; }
 
 .chat-divider {
   align-self: center; padding: 2px 10px; border-radius: 999px;

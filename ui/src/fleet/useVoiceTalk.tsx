@@ -179,6 +179,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const reasonId = `chat-voice-reason-${run.id}`
   const name = run.crew?.super === true ? ` ${superName}` : ''
   const talkLabel = busy ? 'Transcribing…' : stage === 'recording' ? 'Stop' : `Talk${name ? ` to${name}` : ''}`
+  // The title states the toggle's state; the accessible name stays stable for tests and screen readers.
+  const talkTitle = unavailable ?? (busy ? talkLabel : stage === 'recording' ? 'Talk: recording' : 'Talk: off')
   const showReason = unavailable && reasonShown
 
   if (!enabled) return null
@@ -186,9 +188,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     listen: narrationEnabled && (
       <button
         type="button"
-        className="composer-btn"
+        className={`composer-btn${narration.listening ? ' composer-btn--on' : ''}${narration.state.phase === 'playing' ? ' composer-btn--speaking' : ''}`}
         style={tapSize}
-        title={`Listen${name ? ` to${name}` : ''}`}
+        title={`Listen${name ? ` to${name}` : ''}: ${narration.listening ? 'on' : 'off'}`}
         aria-label={`Listen${name ? ` to${name}` : ''}`}
         aria-pressed={narration.listening}
         onClick={narration.toggleListen}
@@ -201,8 +203,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         type="button"
         className={`composer-btn${stage === 'recording' ? ' composer-btn--recording' : ''}`}
         style={tapSize}
-        title={unavailable ?? talkLabel}
+        title={talkTitle}
         aria-label={talkLabel}
+        aria-pressed={stage === 'recording'}
         // aria-disabled keeps the tap alive so it can reveal why voice is off.
         aria-disabled={!voice.supported || undefined}
         disabled={!canTalk || busy}

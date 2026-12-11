@@ -34,7 +34,7 @@ export function QuestionBlock({ q, chosen }: { q: Question; chosen?: string[] })
   return (
     <div className="chat-question-block">
       {q.header && <span className="chat-question-header">{q.header}</span>}
-      <div className="chat-question-text"><LinkifiedText text={q.question} /></div>
+      <div className="chat-question-text" dir="auto"><LinkifiedText text={q.question} /></div>
       {q.multiSelect && <div className="chat-question-hint">Select all that apply</div>}
       <ul className="chat-question-options">
         {q.options.map((o) => {
@@ -44,7 +44,7 @@ export function QuestionBlock({ q, chosen }: { q: Question; chosen?: string[] })
               <span className="chat-question-marker" aria-hidden="true">
                 {q.multiSelect ? (picked ? '☑' : '☐') : picked ? '●' : '○'}
               </span>
-              <span className="chat-question-option-body">
+              <span className="chat-question-option-body" dir="auto">
                 <span className="chat-question-option-label">{o.label}</span>
                 {o.description && <span className="chat-question-option-desc"><LinkifiedText text={o.description} /></span>}
               </span>
@@ -53,7 +53,7 @@ export function QuestionBlock({ q, chosen }: { q: Question; chosen?: string[] })
           )
         })}
       </ul>
-      {other.length > 0 && <div className="chat-question-other">Other: {other.join(', ')}</div>}
+      {other.length > 0 && <div className="chat-question-other" dir="auto">Other: {other.join(', ')}</div>}
     </div>
   )
 }
@@ -110,7 +110,7 @@ export function PickerBlock({ q, stage, disabled, showHeader = true, onOption, o
   return (
     <div className="chat-question-block">
       {showHeader && q.header && <span className="chat-question-header">{q.header}</span>}
-      <div className="chat-question-text"><LinkifiedText text={q.question} /></div>
+      <div className="chat-question-text" dir="auto"><LinkifiedText text={q.question} /></div>
       {q.multiSelect && <div className="chat-question-hint">Select all that apply</div>}
       <div className="chat-question-picks" role={q.multiSelect ? 'group' : 'radiogroup'} aria-label={q.question} onKeyDown={onKeyDown}>
         {q.options.map((o, i) => {
@@ -127,7 +127,7 @@ export function PickerBlock({ q, stage, disabled, showHeader = true, onOption, o
               onClick={() => onOption(i)}
             >
               <span className="chat-question-marker" aria-hidden="true">{marker(on)}</span>
-              <span className="chat-question-option-body">
+              <span className="chat-question-option-body" dir="auto">
                 <span className="chat-question-option-label">{o.label}</span>
                 {o.description && <span className="chat-question-option-desc">{o.description}</span>}
               </span>
@@ -158,6 +158,7 @@ export function PickerBlock({ q, stage, disabled, showHeader = true, onOption, o
             ref={otherRef}
             type="text"
             className="chat-question-other-input"
+            dir="auto"
             aria-label={`Other answer: ${q.question}`}
             maxLength={500}
             value={stage.text}
@@ -178,7 +179,7 @@ export function FallbackRow({ call, terminalRunId }: { call: ToolCall; terminalR
     <div className="chat-question-fallback" data-testid="question-fallback">
       <div className="chat-tool-call-row">
         <span className="chat-tool-name">{call.tool}</span>
-        {call.title && <span className="chat-tool-title">{call.title}</span>}
+        {call.title && <span className="chat-tool-title" dir="auto">{call.title}</span>}
       </div>
       {terminalRunId && (
         <div className="chat-question-pending">

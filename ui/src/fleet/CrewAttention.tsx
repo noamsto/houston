@@ -50,7 +50,7 @@ function AttentionRow({ runId, item }: { runId: string; item: Item }) {
     <li className="crew-attention-item">
       <div className="crew-attention-head">
         <span className={`crew-attention-sev sev-${item.severity}`}>{item.kind.replace(/_/g, ' ')}</span>
-        <span className="crew-attention-msg">{item.message}</span>
+        <span className="crew-attention-msg" dir="auto">{item.message}</span>
       </div>
       {action && mode.kind === 'idle' && (
         <button type="button" className="crew-attention-btn" title={action.command} disabled={pending} onClick={start}>

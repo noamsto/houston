@@ -65,19 +65,19 @@ export function RunCard({ run, now, onOpen, selected, crewLine }: RunCardProps) 
         <span className={`run-age${stale ? ' stale' : ''}`}>{agoLabel(run.updated_at, now)}</span>
       </div>
 
-      {run.crew?.title && <div className="run-title">{run.crew.title}</div>}
+      {run.crew?.title && <div className="run-title" dir="auto">{run.crew.title}</div>}
 
-      {!(run.question && subtitle(run) === run.question.text) && <div className="run-sub">{subtitle(run)}</div>}
+      {!(run.question && subtitle(run) === run.question.text) && <div className="run-sub" dir="auto">{subtitle(run)}</div>}
 
-      {run.crew?.detail && run.crew.detail !== run.question?.text && <div className="run-card-detail">{run.crew.detail}</div>}
+      {run.crew?.detail && run.crew.detail !== run.question?.text && <div className="run-card-detail" dir="auto">{run.crew.detail}</div>}
 
       {crewLine && <div className="run-crew">{crewLine}</div>}
 
-      {run.question && <div className="run-question">{run.question.text}</div>}
+      {run.question && <div className="run-question" dir="auto">{run.question.text}</div>}
 
-      {run.attention === 'stuck' && run.attention_note && <div className="run-stuck-note">{run.attention_note}</div>}
+      {run.attention === 'stuck' && run.attention_note && <div className="run-stuck-note" dir="auto">{run.attention_note}</div>}
 
-      {run.role === 'worker' && run.crew?.view_notice && <div className="run-stuck-note">{run.crew.view_notice}</div>}
+      {run.role === 'worker' && run.crew?.view_notice && <div className="run-stuck-note" dir="auto">{run.crew.view_notice}</div>}
 
       <div className="run-chips">
         {run.role && <span className={`run-role ${run.role}`}>{run.role}</span>}

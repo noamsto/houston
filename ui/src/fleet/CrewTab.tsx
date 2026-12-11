@@ -61,9 +61,9 @@ function Member({ run, now, showProject }: { run: Run; now: number; showProject:
         <span className="crews-title">{run.crew?.title || run.issue?.title || run.branch}</span>
         <span className="crews-meta">{meta}</span>
         {!(run.question && phase(run) === run.question.text) && <span className="run-sub crews-phase">{phase(run)}</span>}
-        {run.question && <span className="run-question crews-question">{run.question.text}</span>}
-        {attention === 'stuck' && run.attention_note && <span className="crews-note">{run.attention_note}</span>}
-        {run.crew?.view_notice && <span className="crews-note">{run.crew.view_notice}</span>}
+        {run.question && <span className="run-question crews-question" dir="auto">{run.question.text}</span>}
+        {attention === 'stuck' && run.attention_note && <span className="crews-note" dir="auto">{run.attention_note}</span>}
+        {run.crew?.view_notice && <span className="crews-note" dir="auto">{run.crew.view_notice}</span>}
       </button>
       <span className="run-chips crews-chips">
         {run.pr &&

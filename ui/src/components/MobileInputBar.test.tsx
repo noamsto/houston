@@ -95,6 +95,11 @@ describe('MobileInputBar composer', () => {
     expect(lastJSONRequest().body).toEqual({ type: 'text', text: 'line1\nline2' })
   })
 
+  it('marks the textarea dir="auto" so a right-to-left draft reads right-to-left', () => {
+    render(<MobileInputBar address={runAddress} />)
+    expect(screen.getByPlaceholderText('Send a message...').getAttribute('dir')).toBe('auto')
+  })
+
   it('uses the placeholder from the agent input text when given', () => {
     render(<MobileInputBar address={runAddress} inputText="Type a reply" />)
     expect(screen.getByPlaceholderText('Type a reply')).toBeTruthy()

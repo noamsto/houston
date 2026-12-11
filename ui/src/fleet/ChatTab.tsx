@@ -52,7 +52,7 @@ function CollapsibleText({ text }: { text: string }) {
 
 function UserBubble({ item }: { item: UserItem }) {
   return (
-    <div className="chat-bubble chat-user" data-seq={item.seq} data-id={item.id}>
+    <div className="chat-bubble chat-user" dir="auto" data-seq={item.seq} data-id={item.id}>
       <CollapsibleText text={item.text} />
     </div>
   )
@@ -168,7 +168,7 @@ function AssistantBubble({ item, live, reducedMotion, revealed, onRevealed, onTi
 
   return (
     <>
-      <div className={`chat-bubble chat-assistant${item.commentary ? ' commentary' : ''}`} data-seq={item.seq} data-id={item.id}>
+      <div className={`chat-bubble chat-assistant${item.commentary ? ' commentary' : ''}`} dir="auto" data-seq={item.seq} data-id={item.id}>
         {complete ? <ChatMarkdownLazy text={display} /> : <ChatPlainText text={display} />}
       </div>
       {speak && <SpeakRow speak={speak} />}
@@ -205,7 +205,7 @@ function ToolCallRow({ call, runId }: { call: ToolCall; runId: string }) {
       <button type="button" className="chat-tool-call-row" aria-expanded={open} onClick={handleClick}>
         <span className="chat-tool-kind" aria-hidden="true">{kindGlyph(call.kind)}</span>
         <span className="chat-tool-name">{call.tool}</span>
-        {call.title && <span className="chat-tool-title">{call.title}</span>}
+        {call.title && <span className="chat-tool-title" dir="auto">{call.title}</span>}
         {call.status && (
           <span className="chat-tool-status" data-status={call.status}>
             {status && <span className="chat-glyph" aria-hidden="true">{status}</span>}
@@ -309,7 +309,7 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
   const resend = dismissable && canResend
   const label = previewText(bubble.text).preview
   return (
-    <div className={`chat-bubble chat-user chat-optimistic ${state}`} data-id={bubble.key}>
+    <div className={`chat-bubble chat-user chat-optimistic ${state}`} dir="auto" data-id={bubble.key}>
       <CollapsibleText text={bubble.text} />
       {flagged && <span className="chat-optimistic-flag" role="status">{flag}</span>}
       {dismissable && (
@@ -502,6 +502,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
             )}
             <textarea
               className="composer-field chat-composer-textarea"
+              dir="auto"
               ref={textareaRef}
               value={text}
               disabled={disabled}

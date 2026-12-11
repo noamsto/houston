@@ -174,6 +174,20 @@ describe('ChatMarkdown', () => {
     expect(container.querySelector('hr')).not.toBeNull()
   })
 
+  it('gives each prose block dir="auto" and code dir="ltr"', () => {
+    const md = 'שלום עולם.\n\nhello world\n\n```js\nconst x = 1\n```'
+    const { container } = render(<ChatMarkdown text={md} />)
+    const paragraphs = [...container.querySelectorAll('p')]
+    expect(paragraphs).toHaveLength(2)
+    expect(paragraphs[0].textContent).toBe('שלום עולם.')
+    expect(paragraphs[0].getAttribute('dir')).toBe('auto')
+    expect(paragraphs[1].textContent).toBe('hello world')
+    expect(paragraphs[1].getAttribute('dir')).toBe('auto')
+    const pre = container.querySelector('pre.chat-md-pre')
+    expect(pre?.getAttribute('dir')).toBe('ltr')
+    expect(pre?.querySelector('code')?.getAttribute('dir')).toBe('ltr')
+  })
+
   it('renders raw HTML as literal text, never as an element', () => {
     const { container } = render(<ChatMarkdown text="<script>alert(1)</script>" />)
     expect(container.querySelector('script')).toBeNull()

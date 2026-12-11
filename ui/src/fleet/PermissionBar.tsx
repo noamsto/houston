@@ -38,10 +38,10 @@ function PromptDialog({ runId, prompt, onSending, onAnswered, onMoved }: {
   return (
     <div className="permission-bar" role="group" aria-label="Permission prompt">
       <span className="permission-bar-state">needs you</span>
-      <div className="permission-bar-question"><LinkifiedText text={prompt.question} /></div>
+      <div className="permission-bar-question" dir="auto"><LinkifiedText text={prompt.question} /></div>
       {prompt.detail && (
         <>
-          <div className={`permission-bar-detail${expanded ? ' expanded' : ''}`}>
+          <div className={`permission-bar-detail${expanded ? ' expanded' : ''}`} dir="auto">
             <LinkifiedText text={prompt.detail} />
           </div>
           {longDetail(prompt.detail) && (

@@ -44,7 +44,7 @@ const FeedRow = memo(function FeedRow({ entry, workerId, workerCodename }: FeedR
         <span className="crew-feed-time" title={new Date(entry.ts).toLocaleString()}>{clock(entry.ts)}</span>
         <span className="crew-feed-kind">{kindLabel(entry)}</span>
       </span>
-      <span className="crew-feed-text">{entry.text}</span>
+      <span className="crew-feed-text" dir="auto">{entry.text}</span>
       <span className="crew-feed-chips">
         {who &&
           (workerId ? (

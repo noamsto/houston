@@ -13,14 +13,16 @@ export function AttachButton({ onClick, disabled }: { onClick: () => void; disab
 
 export function VoiceButton({ listening, busy, onClick, disabled }: { listening: boolean; busy?: boolean; onClick: () => void; disabled?: boolean }) {
   const label = busy ? 'Transcribing…' : listening ? 'Stop recording' : 'Voice input'
+  // The title keeps the exact label text: MobileInputBar tests look the mic up by title.
   return (
     <button
       type="button"
-      className={`composer-btn${listening ? ' composer-btn--recording' : ''}`}
+      className={`composer-btn${listening ? ' composer-btn--recording composer-btn--on' : ''}`}
       style={tapSize}
       title={label}
       aria-label={label}
       aria-pressed={listening}
+      data-state={listening ? 'on' : 'off'}
       disabled={disabled || busy}
       onClick={onClick}
     >
