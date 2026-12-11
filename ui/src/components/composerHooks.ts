@@ -35,9 +35,9 @@ type SpeechRecognitionLike = {
 }
 
 // Safari (iOS included) only ships the prefixed constructor.
-// SAFETY: Web Speech has no TS lib types, so both constructors are read off `window` by name;
-// the cast only names the shape the spec defines, it does not validate anything at runtime.
 function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | undefined {
+  // SAFETY: Web Speech has no TS lib types, so both constructors are read off `window` by name;
+  // the cast only names the shape the spec defines, and validates nothing at runtime.
   const w = window as unknown as Record<string, (new () => SpeechRecognitionLike) | undefined>
   return w.SpeechRecognition ?? w.webkitSpeechRecognition
 }
@@ -81,8 +81,8 @@ export function useVoiceInput(
     else unavailable = 'voice input is not set up'
   }
   const handlers = useRef({ onTranscript, onError })
-  // The store identifies the subscriber that started a capture, not just its key: ChatTab mounts a
-  // second hook for the same composer key (useVoiceTalk), and only that handle may receive its clip.
+  // The store identifies the subscriber that started a capture, not just its key: a second hook on
+  // the same key must not receive another's clip.
   const handle = useMemo<DictationHandle>(
     () => ({
       key,

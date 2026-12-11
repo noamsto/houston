@@ -33,9 +33,9 @@ type SpeechRecognitionLike = {
 }
 
 // Safari (iOS included) only ships the prefixed constructor.
-// SAFETY: Web Speech has no TS lib types, so both constructors are read off `window` by name;
-// the cast only names the shape the spec defines, it does not validate anything at runtime.
 function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | undefined {
+  // SAFETY: Web Speech has no TS lib types, so both constructors are read off `window` by name;
+  // the cast only names the shape the spec defines, and validates nothing at runtime.
   const w = window as unknown as Record<string, (new () => SpeechRecognitionLike) | undefined>
   return w.SpeechRecognition ?? w.webkitSpeechRecognition
 }
@@ -168,7 +168,7 @@ function hidePage() {
 
 function deliver(capture: Capture, text: string) {
   const owner = capture.owner
-  // A hidden page must never feed a mounted sink, which would send.
+  // Read here, not at finish time: a clip already with the backend was out of `live` when the page hid.
   if (capture.forced || document.visibilityState === 'hidden') {
     appendDraft(capture.key, text)
     return
