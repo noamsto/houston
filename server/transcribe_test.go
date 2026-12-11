@@ -621,6 +621,27 @@ func TestCheckSuperName(t *testing.T) {
 	}
 }
 
+func TestCheckVoiceGender(t *testing.T) {
+	for _, tc := range []struct{ flag, voice, want string }{
+		{"", "Sulafat", "f"},
+		{"", "Puck", "m"},
+		{"", "Nobody", ""},
+		{"", "", ""},
+		{"f", "Puck", "f"},
+		{"m", "Sulafat", "m"},
+	} {
+		got, err := CheckVoiceGender(tc.flag, tc.voice)
+		if err != nil || got != tc.want {
+			t.Errorf("CheckVoiceGender(%q, %q) = %q, %v; want %q", tc.flag, tc.voice, got, err, tc.want)
+		}
+	}
+	for _, flag := range []string{"F", "x", " f", "f ", "m\n"} {
+		if got, err := CheckVoiceGender(flag, "Sulafat"); err == nil {
+			t.Errorf("CheckVoiceGender(%q) = %q; want an error", flag, got)
+		}
+	}
+}
+
 func TestLoadGeminiKey(t *testing.T) {
 	file := func(content string) string {
 		p := filepath.Join(t.TempDir(), "key")

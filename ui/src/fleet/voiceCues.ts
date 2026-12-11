@@ -20,25 +20,50 @@ function audioContext(): AudioContext | null {
   return shared
 }
 
+function ensureRunning(ctx: AudioContext): void {
+  if (ctx.state === 'running') return
+  void ctx.resume().catch(() => {
+    // A refused resume just means a silent cue.
+  })
+}
+
+/** Called from the button's own gesture: iOS Safari only starts or resumes an
+ *  AudioContext inside one, and a tone played from a promise continuation is
+ *  silent until then. */
+export function primeVoiceCues(): void {
+  try {
+    const ctx = audioContext()
+    if (ctx) ensureRunning(ctx)
+  } catch {
+    // A blocked cue must never fail the press.
+  }
+}
+
 function play(tone: Tone): void {
-  const ctx = audioContext()
-  if (!ctx) return
-  const now = ctx.currentTime
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'sine'
-  osc.frequency.setValueAtTime(tone.hz, now)
-  // A short fade in and out: an abrupt start clicks.
-  gain.gain.setValueAtTime(0, now)
-  gain.gain.linearRampToValueAtTime(VOLUME, now + 0.01)
-  gain.gain.linearRampToValueAtTime(0, now + tone.seconds)
-  osc.connect(gain)
-  gain.connect(ctx.destination)
-  osc.start(now)
-  osc.stop(now + tone.seconds)
-  osc.onended = () => {
-    gain.disconnect()
-    osc.disconnect()
+  // A cue must never fail the send it announces.
+  try {
+    const ctx = audioContext()
+    if (!ctx) return
+    ensureRunning(ctx)
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(tone.hz, now)
+    // A short fade in and out: an abrupt start clicks.
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(VOLUME, now + 0.01)
+    gain.gain.linearRampToValueAtTime(0, now + tone.seconds)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(now)
+    osc.stop(now + tone.seconds)
+    osc.onended = () => {
+      gain.disconnect()
+      osc.disconnect()
+    }
+  } catch {
+    // A cue must never fail the send it announces.
   }
 }
 

@@ -85,12 +85,18 @@ func chunkText(u chat.Update) string {
 }
 
 // handleSpeechInfo reports whether narration is configured and which
-// grammatical gender its voice speaks in.
+// grammatical gender its voice speaks in. The gender is empty when there is no
+// narrator: an unknown voice would otherwise stamp every Talk message with a
+// gender nothing speaks.
 //
 //	GET /api/speech → {"enabled": bool, "voice_gender": "f"|"m"|""}
 func (s *Server) handleSpeechInfo(w http.ResponseWriter, _ *http.Request) {
+	gender := ""
+	if s.speech != nil {
+		gender = s.voiceGender
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"enabled": s.speech != nil, "voice_gender": s.voiceGender})
+	_ = json.NewEncoder(w).Encode(map[string]any{"enabled": s.speech != nil, "voice_gender": gender})
 }
 
 // handleRunChatSpeech speaks one part of an assistant message named by its

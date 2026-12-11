@@ -7,7 +7,7 @@ import { appendDraft } from '../components/useComposerDraft'
 import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
 import { useVoiceGender } from '../hooks/useVoiceGender'
-import { cueReady, cueSent } from './voiceCues'
+import { cueReady, cueSent, primeVoiceCues } from './voiceCues'
 import { graceSeconds, markVoice } from './voiceTalk'
 
 export interface VoiceTalkProps {
@@ -61,6 +61,10 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Set once the recorder has reported activity for the current press; starting the microphone is asynchronous.
   const recorderSeen = useRef(false)
+  // A release that lands while getUserMedia is still starting must stop the recording once it listens.
+  const stopWhenStarted = useRef(false)
+  // When the last pointer release landed, so its trailing click cannot toggle a second time.
+  const lastPointerUp = useRef(0)
   // The press in flight: a quick release keeps the toggle, a long one stops and
   // transcribes, sliding off the button cancels.
   const pressHold = useRef<{ id: number; x: number; y: number; at: number; wasRecording: boolean; cancelled: boolean } | null>(null)
@@ -71,10 +75,21 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
 
+  // A cue is a nicety: a broken or blocked tone must never fail the send it announces.
+  const cue = (play: () => void) => {
+    if (latest.current.playing) return
+    try {
+      play()
+    } catch {
+      // Silent is fine; a wedged send is not.
+    }
+  }
+
   // Everything that ends a transcript without sending it goes through here.
   const discard = () => {
     current.current = null
     recorderSeen.current = false
+    stopWhenStarted.current = false
     clearTimeout(timer.current)
     setPhase('none')
     setError(null)
@@ -96,8 +111,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         return
       }
       // Eyes-off: the tone is the only confirmation that it left.
-      if (!latest.current.playing) cueSent()
       discard()
+      cue(cueSent)
     })
   }
 
@@ -133,8 +148,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       setCount(grace)
       setPhase('grace')
       // Eyes-off: the countdown is silent, so the transcript landing gets a tone.
-      if (!latest.current.playing) cueReady()
       countdown(t, grace)
+      cue(cueReady)
     }, handOff)
   }
 
@@ -144,7 +159,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   }
 
   const voice = useVoiceInput(onTranscript, onVoiceError)
-  const { cancel: cancelVoice } = voice
+  const { cancel: cancelVoice, toggle: toggleVoice } = voice
 
   // A hold must never outlive the bar, or queued narration would wait forever.
   useEffect(() => () => latest.current.onHold(false), [])
@@ -175,8 +190,17 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     latest.current.onHold(false)
   }, [voice.listening, voice.transcribing, phase])
 
+  // A release that arrives while the recorder is still starting stops it the moment it listens.
+  useEffect(() => {
+    if (!voice.listening || !stopWhenStarted.current) return
+    stopWhenStarted.current = false
+    toggleVoice()
+  }, [voice.listening, toggleVoice])
+
   const press = () => {
     if (!voice.supported) return setReasonShown(true)
+    primeVoiceCues()
+    stopWhenStarted.current = false
     narration.interrupt()
     latest.current.onHold(true)
     setError(null)
@@ -189,7 +213,10 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // tap-to-start toggle.
   const pressDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!voice.supported) return setReasonShown(true)
+    if (e.button !== 0) return
     if (!run.caps.terminal || questionMode) return
+    primeVoiceCues()
+    stopWhenStarted.current = false
     pressHold.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now(), wasRecording: voice.listening, cancelled: false }
     if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
     narration.interrupt()
@@ -211,25 +238,34 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   }
 
   const pressUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    lastPointerUp.current = Date.now()
     const held = pressHold.current
+    if (!held || held.id !== e.pointerId) return
     pressHold.current = null
-    if (!held || held.id !== e.pointerId || held.cancelled) return
+    if (held.cancelled) return
     // A recording this press started stays on when the press was a tap.
     if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
+    // Still waiting on getUserMedia: stop it once it reports listening.
+    if (!voice.listening) {
+      stopWhenStarted.current = true
+      return
+    }
     voice.toggle()
   }
 
-  const pressCancel = () => {
+  const pressCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    lastPointerUp.current = Date.now()
     const held = pressHold.current
+    if (!held || held.id !== e.pointerId) return
     pressHold.current = null
-    if (!held || held.cancelled) return
+    if (held.cancelled) return
     held.cancelled = true
     cancelVoice()
     discard()
   }
 
   const holdNow = () => {
-    if (!current.current) return
+    if (!current.current || phase !== 'grace') return
     clearTimeout(timer.current)
     setPhase('held')
   }
@@ -285,7 +321,13 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         onPointerUp={pressUp}
         onPointerCancel={pressCancel}
         onContextMenu={(e) => e.preventDefault()}
-        onClick={(e) => { if (e.detail === 0) press() }}
+        onClick={(e) => {
+          // A pointer click carries a detail count; the keyboard's does not, and a
+          // click that trails a release must not toggle a second time.
+          if (e.detail !== 0) return
+          if (Date.now() - lastPointerUp.current < 500) return
+          press()
+        }}
       >
         <span aria-hidden="true">🎤</span>
       </button>

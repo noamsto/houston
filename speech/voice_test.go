@@ -5,6 +5,8 @@ import "testing"
 func TestVoiceGender(t *testing.T) {
 	cases := map[string]string{
 		"Sulafat": "f",
+		"sulafat": "f",
+		"SULAFAT": "f",
 		"Puck":    "m",
 		"":        "",
 		"Nobody":  "",

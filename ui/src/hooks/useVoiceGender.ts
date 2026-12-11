@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchVoiceGender } from '../api/speech'
-import type { VoiceGender } from '../fleet/voiceTalk'
+import { fetchVoiceGender, type VoiceGender } from '../api/speech'
 
 /** The narrator voice's grammatical gender; null until the server answers, and
  *  when it knows none. */

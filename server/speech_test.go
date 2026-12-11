@@ -118,7 +118,7 @@ func TestSpeechInfo(t *testing.T) {
 		}
 		s.speech = nil
 		rec = doChat(t, s, "/api/speech")
-		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false,"voice_gender":"f"}` {
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"enabled":false,"voice_gender":""}` {
 			t.Errorf("%s without narrator: got %d %q", m, rec.Code, rec.Body.String())
 		}
 

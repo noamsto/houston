@@ -1,3 +1,7 @@
+import type { VoiceGender } from '../api/speech'
+
+export type { VoiceGender }
+
 /** Reading pace the grace countdown assumes, in words per second. */
 const WORDS_PER_SECOND = 4
 export const MIN_GRACE_SECONDS = 3
@@ -14,8 +18,6 @@ export function graceSeconds(text: string): number {
  *  listening and answers in a speakable style. One marker, so another voice
  *  mode (driving) can send its own. */
 export const VOICE_MARK = 'voice'
-
-export type VoiceGender = 'f' | 'm'
 
 /** `[voice] `, `[voice f] `, `[voice:driving] `, `[voice:driving m] `; the
  *  gender rides along when the narrator voice knows it (Hebrew needs it). */

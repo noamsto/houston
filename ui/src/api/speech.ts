@@ -1,4 +1,5 @@
-import type { VoiceGender } from '../fleet/voiceTalk'
+/** The narrator voice's grammatical gender (Hebrew needs it). */
+export type VoiceGender = 'f' | 'm'
 
 export type SpeechPart = { ok: true; blob: Blob; parts: number; truncated: boolean } | { ok: false; error: string }
 

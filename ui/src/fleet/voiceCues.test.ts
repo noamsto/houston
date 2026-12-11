@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cueReady, cueSent, resetVoiceCuesForTest } from './voiceCues'
+import { cueReady, cueSent, primeVoiceCues, resetVoiceCuesForTest } from './voiceCues'
 
 interface FakeOsc {
   type: string
@@ -16,6 +16,7 @@ interface FakeOsc {
 function fakeAudio() {
   const made: FakeOsc[] = []
   const gains: number[] = []
+  const contexts: FakeContext[] = []
   class FakeGain {
     peak = 0
     gain = {
@@ -28,6 +29,11 @@ function fakeAudio() {
   class FakeContext {
     currentTime = 0
     destination = {}
+    state = 'suspended'
+    resume = vi.fn(() => Promise.resolve())
+    constructor() {
+      contexts.push(this)
+    }
     createOscillator(): FakeOsc {
       const osc: FakeOsc = {
         type: '',
@@ -48,7 +54,7 @@ function fakeAudio() {
     }
   }
   vi.stubGlobal('AudioContext', FakeContext)
-  return { made, gains }
+  return { made, gains, contexts }
 }
 
 afterEach(() => {
@@ -72,6 +78,21 @@ it('plays a short, quiet tone at a different pitch for ready and sent', () => {
 
 it('stays silent, and never throws, where the browser has no Web Audio', () => {
   vi.stubGlobal('AudioContext', undefined)
+  expect(() => primeVoiceCues()).not.toThrow()
   expect(() => cueReady()).not.toThrow()
   expect(() => cueSent()).not.toThrow()
+})
+
+it('primes one shared context, resumes it when it is not running, and resumes it again before a tone', () => {
+  const { contexts } = fakeAudio()
+  primeVoiceCues()
+  expect(contexts).toHaveLength(1)
+  expect(contexts[0].resume).toHaveBeenCalledTimes(1)
+  primeVoiceCues()
+  expect(contexts).toHaveLength(1)
+  cueReady()
+  expect(contexts[0].resume).toHaveBeenCalledTimes(3)
+  contexts[0].state = 'running'
+  cueSent()
+  expect(contexts[0].resume).toHaveBeenCalledTimes(3)
 })

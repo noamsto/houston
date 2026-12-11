@@ -238,13 +238,9 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("invalid -super-name: %v", err)
 	}
-	voiceGender := *geminiTTSVoiceGender
-	switch voiceGender {
-	case "":
-		voiceGender = speech.VoiceGender(*geminiTTSVoice)
-	case "f", "m":
-	default:
-		log.Fatalf("invalid -gemini-tts-voice-gender: %q (want f, m, or empty)", voiceGender)
+	voiceGender, err := server.CheckVoiceGender(*geminiTTSVoiceGender, *geminiTTSVoice)
+	if err != nil {
+		log.Fatalf("invalid -gemini-tts-voice-gender: %v", err)
 	}
 
 	// Configure slog
@@ -255,6 +251,10 @@ func runServer() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: logLevel,
 	})))
+	slog.Info("narration voice", "voice", *geminiTTSVoice, "gender", voiceGender)
+	if voiceGender == "" {
+		slog.Warn("narration voice gender unknown; set -gemini-tts-voice-gender", "voice", *geminiTTSVoice)
+	}
 
 	requested, err := mode.Parse(*modeFlag)
 	if err != nil {
