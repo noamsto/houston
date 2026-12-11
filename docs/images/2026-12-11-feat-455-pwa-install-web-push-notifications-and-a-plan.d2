@@ -1,0 +1,57 @@
+direction: down
+
+classes: {
+  svc: { style: { stroke: "#1565C0"; stroke-width: 2 } }
+  store: { shape: cylinder; style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  ext: { style: { stroke-dash: 4 } }
+}
+
+phone: iPhone home screen { class: ext
+  pwa: houston web app, standalone
+  launcher: icons 192/512, manifest
+}
+
+houston: houston (Go) { class: svc
+  spa: SPAHandler + manifest type
+  sse: /api/runs/stream
+  reg: runs.Registry { class: info
+    apply: Apply + settle
+  }
+  notifier: notifier { class: good
+    edges: blocked / reply-settled edges
+    pres: presence 60s
+    tick: ticker + Dirty resync
+  }
+  routes: push routes { class: good
+    vapid: GET /api/push/vapid
+    sub: POST+DELETE subscribe
+  }
+  sender: webpush sender { class: good
+    filter: events filter
+    prune: 404/410 prune
+  }
+  statedir: status dir { class: store
+    vapidj: vapid.json 0600
+    subs: push-subscriptions.json 0600
+  }
+}
+
+ui: ui/dist { class: ext
+  shell: Shell + useRuns
+  badge: useAppBadge
+  control: Enable notifications
+  sw: sw.js push handler
+}
+
+phone.launcher -> houston.spa: loads manifest + sw
+ui.shell -> houston.sse: SSE
+houston.sse -> houston.reg: Subscribe (lossy fan-out)
+houston.reg -> houston.notifier: Subscribe + Snapshot + Dirty
+houston.notifier -> houston.sender: payload per subscription
+houston.sender -> houston.statedir: read keys, prune
+houston.routes -> houston.statedir: add/delete subscription
+ui.control -> houston.routes: subscribe from a tap
+ui.shell -> houston.notifier: presence heartbeat
+houston.sender -> phone.sw: encrypted push
+phone.sw -> ui.shell: tap opens run chat
+ui.badge -> ui.shell: fresh needs-you count
