@@ -63,7 +63,7 @@ const firstPartRunes = 200
 // partsFor returns the parts to serve: Speakable's parts, its first part split
 // under firstPartRunes (cut rule: splitFirstPart's) when longer. Splitting makes
 // the served count one higher than Speakable's, so it may exceed MaxParts;
-// words and order are unchanged; a growing reply only moves text into part 1.
+// words and order are unchanged.
 func partsFor(text string) ([]string, bool) {
 	parts, truncated := Speakable(text)
 	if len(parts) == 0 || utf8.RuneCountInString(parts[0]) <= firstPartRunes {
