@@ -126,8 +126,8 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     player.stop()
   }
 
-  // Leaving the forced mode ends playback and drops the queue. `stop` is re-created every render, so
-  // listing it would re-run this effect on every render and cut playback immediately.
+  // `stop` is re-created every render, so listing it would re-run this effect on every
+  // render and cut playback immediately.
   const wasForced = useRef(forced === true)
   useEffect(() => {
     if (forced === true) {

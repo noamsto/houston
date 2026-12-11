@@ -2371,7 +2371,6 @@ describe('narration', () => {
       await renderReady(superRun, { page: page('e1', turn) })
       expect(listen().getAttribute('aria-pressed')).toBe('false')
 
-      // With Listen off, entering the mode shows the layout in place of the composer.
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
       expect(screen.getByRole('dialog', { name: 'Driving mode' }).getAttribute('aria-modal')).toBe('true')
@@ -2394,7 +2393,6 @@ describe('narration', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
       expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
       expect(listen().getAttribute('aria-pressed')).toBe('true')
-      // The mode itself is off again.
       expect(screen.getByRole('button', { name: 'Driving' }).getAttribute('aria-pressed')).toBe('false')
     })
 

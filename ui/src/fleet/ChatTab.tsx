@@ -582,8 +582,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     saveDriving(run.id, on)
   }
   // Exiting unmounts the overlay and re-mounts the toggle in the same commit, which
-  // would otherwise leave focus on <body>; the toggle is focusable again because the
-  // exit path cleared `hold`.
+  // would otherwise leave focus on <body>.
   useLayoutEffect(() => {
     if (drivingOn || !restoreFocus.current) return
     restoreFocus.current = false

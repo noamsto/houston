@@ -48,9 +48,8 @@ const STAGE_STATUS: Record<string, DriveStatus> = {
   failed: { state: 'failed', label: 'Not sent', canSendNow: true },
 }
 
-/** What the big screen says and does: one row per `useVoiceTalk` stage, with
- *  narration only filling the otherwise idle ones — a reply never covers the
- *  recording or the send that the owner may be watching. */
+/** One row per `useVoiceTalk` stage; narration only fills the otherwise idle
+ *  ones, so a reply never covers the recording or send the owner is watching. */
 export function driveStatus(input: { stage: string; count: number; speaking: boolean }): DriveStatus {
   if (input.stage === 'grace') {
     return { state: 'sending', label: `Sending in ${input.count}`, canSendNow: true }

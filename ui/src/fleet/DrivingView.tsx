@@ -85,8 +85,6 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   }
 
   return (
-    // A modal: the chat behind it is out of the tab order, Tab wraps inside it, and
-    // Exit takes focus so the mode is dismissable from the keyboard alone.
     <div ref={rootRef} className="drive" role="dialog" aria-modal="true" aria-label="Driving mode" onKeyDown={(e) => trapTab(e, rootRef.current)}>
       <div className="drive-header">
         <h1 className="drive-title">Driving</h1>
