@@ -1,0 +1,199 @@
+# Phone app and notifications
+
+Read when changing the PWA manifest, service worker, push subscriptions or VAPID keys.
+
+houston installs as a home-screen web app (manifest, icons, apple meta tags, a service worker
+with no `fetch` handler) and, once the owner enables notifications from a tap, it can push a
+notification while the app is closed. The assets live in `ui/public/` (`manifest.webmanifest`,
+`sw.js`, `icons/`); the transport and storage in the Go package `push/`; the routes and the
+trigger logic in `server/` (`push_api.go`, `presence.go`, `notify.go`).
+
+## Installing on iOS
+
+- **Safari → Share → Add to Home Screen.** A home-screen icon is the only iOS install path, and
+  the app then opens standalone (no Safari chrome, `display: "standalone"` in the manifest).
+- **iOS 16.4+ is required for Web Push.** iOS denies notifications to a plain Safari tab and to a
+  home-screen app on an older iOS; only a home-screen web app on 16.4 or later gets a
+  `PushManager` at all. The icon opens the manifest's `start_url` (`/#/fleet`) as its own
+  standalone window, so Back/Forward and the hash routes behave as they do in the browser.
+- **A secure context is required.** Service workers, `PushManager` and installability all need
+  https or loopback. A houston reached at `http://<lan-ip>:9090` gets no install option and no
+  push; add a name with `-hostname` and front it with a reverse proxy that serves it over https,
+  or reach it through an SSH tunnel to `127.0.0.1`, which is a secure context. The control says
+  so when `window.isSecureContext` is false.
+
+## Enabling notifications
+
+The control sits in the mobile Fleet header (`ui/src/fleet/NotificationsControl.tsx`); the console
+shell has its own list and no such control, because a desktop page that is not installed has no
+badge and no push to give. It is a state machine:
+
+| State | What the owner sees | What happens |
+|---|---|---|
+| not a secure context | an explanation that push needs https or loopback | nothing else is offered |
+| installed? no | "Add to Home Screen, then enable notifications" | — |
+| installed, permission `default` | an "Enable notifications" button | `Notification.requestPermission()` runs **inside the tap handler**, then `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` and a `POST /api/push/subscribe` |
+| granted | "Notifications on", the two event checkboxes, an "off" action | a checkbox re-POSTs the same endpoint with its `events` flags; "off" sends `DELETE` and returns to the hint |
+| denied | "Notifications are off in Settings" (iOS: Settings → Notifications → houston) | iOS does not re-prompt, so only the OS settings can undo it |
+
+- **The tap is not optional on iOS.** A permission request outside a user gesture is refused, and
+  `userVisibleOnly: true` is required or `pushManager.subscribe` rejects.
+- **Every app open re-POSTs an existing subscription.** When permission is already `granted` and
+  `pushManager.getSubscription()` returns one, the control sends the same subscription again; the
+  route is idempotent on `endpoint`, so this heals an entry the server pruned (below) without
+  duplicating it.
+- **A failed subscribe is visible.** If `pushManager.subscribe` resolves but the `POST` fails, the
+  control shows the error rather than "Notifications on" — a subscription the server never stored
+  would be silence.
+- **No API, no control.** A browser without `serviceWorker`/`PushManager`/`Notification` renders
+  nothing.
+
+## What sends a push
+
+Two edge-triggered triggers, both evaluated by the notifier goroutine in `server/notify.go`
+against the run registry (subscribed before the first snapshot, so the first observation of a run
+is an armed baseline and a restart cannot replay an episode that was already in progress):
+
+- **(a) A run you messaged finished its turn.** The handlers that carry the owner's own input
+  stamp the run: `POST /api/runs/{id}/input` for a `type` of `text` or `image` (never `key` — an
+  Esc, a Ctrl+C or an empty Enter is not a message to answer), `POST /api/runs/{id}/answer` on a
+  successful step/choice/submit, and `POST /api/runs/{id}/reply` (dispatcher mode). The push fires
+  once on the edge from a working state (`thinking`/`running`/`compacting`) to a settled one
+  (`idle`/`done`/`failed`/`review`) after that stamp, and the stamp is cleared there. A stamp is
+  also dropped when the run settles without ever working, and after 15 minutes, so an old stamp
+  cannot fire on a later unasked turn. A `blocked` settle does not fire (a): (b) owns it. Raw terminal
+  keystrokes over the pane WebSocket and crew actions are not stamped, so they never fire (a).
+- **(b) A run needs you.** The edge into `blocked` from anything else (or from the run being
+  absent). Two blocked episodes fire twice; a re-broadcast of the same still-blocked run fires
+  once. Needs-you ⟺ `blocked` (`fleet-runs.md` "Needs-you"), so every permission dialog is an
+  episode: three workers each raising one means three pushes. The `tag` collapses them in the
+  notification centre, not in delivery — the needs-you toggle is the answer for volume.
+
+Both are toggleable per subscription (`events: {reply, needsYou}`, both default on) through the
+two checkboxes in the control. A local run only (`Run.Host == ""`): a peer run is mirrored state
+whose push belongs to the host that owns it, and `/input`, `/answer` and `/reply` on a peer id are
+forwarded, so nothing stamps here and nothing pushes for it.
+
+**Suppressed while any houston client is visible.** Each page load mints an opaque id
+(`crypto.randomUUID()`) and posts `POST /api/presence` `{visible: true, id}` every 20 s while
+`document.visibilityState === 'visible'`, and `{visible: false, id}` on the tab going hidden and on
+`pagehide`. The server keeps `id → last visible at` in process memory (never persisted, never
+logged) and counts a client as visible while the stamp is under 60 s old; the window only covers a
+frozen tab, so an explicit `false` ends suppression immediately. Deliberate consequence: a
+desktop console left open at the desk also suppresses the phone's pushes. The heartbeats are
+started from `ui/src/main.tsx` (`startPresence()`), alongside service-worker registration.
+
+**Payload.** `{"title", "body", "tag", "url"}`, body clamped to 120 runes (never mid-rune).
+
+| Trigger | title | body | tag | url |
+|---|---|---|---|---|
+| (a) | `"<super name> replied"` when the run carries `crew.super`, else the run's short title | the run's activity text, first 120 runes; empty → a fixed sentence | `houston-run:<id>:reply` | `/#/fleet/<id>/chat` |
+| (b) | `"<run title> needs you"` | the question/attention text, first 120 runes; a block with no question text → `"waiting on you"` | `houston-run:<id>:needs` | `/#/fleet/<id>/chat` |
+
+Tapping a notification focuses an existing client already on that path, else opens the window
+(`sw.js`'s `notificationclick`). No transcript text and no secret ever enters a payload: the body
+is a best-effort teaser (it may be a tool name), and the tap target is the real content.
+
+## The icon badge
+
+`useAppBadge(runs, now)` is mounted in `ui/src/fleet/Shell.tsx` and calls
+`navigator.setAppBadge(<fresh needs-you count>)` on every rerender, and `clearAppBadge()` at 0. The
+count is the same `needsYou` predicate as the header badge (`ui/src/fleet/staleness.ts`), so it is
+freshness-gated (≤ 1 h) and there is no second source of truth. Opening the app therefore clears
+the badge by working the queue, not by opening it: blocked runs keep counting, which is the honest
+number.
+
+- **Set while houston is open only.** A closed web app cannot set or clear its own badge — iOS has
+  no background badge API for web apps. The icon keeps whatever count it last got until the app is
+  opened again.
+- **The icon can disagree with the pushes.** A peer's blocked run that is not stale counts in the
+  badge but never pushes from this host; the pushes are for local runs only.
+- **A browser without the Badging API is untouched.** The hook guards on `'setAppBadge' in
+  navigator` and swallows a rejected call.
+
+## No background audio while the app is closed
+
+iOS does not allow background audio for web apps, so narration cannot continue when the app is
+closed or backgrounded. This is a hard platform limit, not a missing feature: on iOS playback and
+the live stream pause when the screen locks or the tab is backgrounded (`chat.md` "Known limits"),
+so hands-free reading needs the page in the foreground. The existing speak-a-message feature
+(`chat.md` "Narration and talk") is where reading aloud stops.
+
+## Server side
+
+All four routes are behind the same token gate as the rest of `/api/`, exist in both modes (push
+does not depend on the crew layer), and are never forwarded to a peer.
+
+| Route | Body | Result |
+|---|---|---|
+| `GET /api/push/vapid` | — | `{"publicKey": "<base64url>"}` |
+| `POST /api/push/subscribe` | `{"endpoint", "keys": {"p256dh", "auth"}, "events"?}` | `204`; a known endpoint is updated in place (keys and `events`), never duplicated; an invalid one is `400` with the reason |
+| `DELETE /api/push/subscribe` | `{"endpoint"}` | `204`, idempotent |
+| `POST /api/presence` | `{"visible": bool, "id": "<opaque page id>"}` | `204` |
+
+**VAPID keys.** One ES256 pair, generated on first use with `webpush.GenerateVAPIDKeys()` and
+stored in `<status-dir>/vapid.json` (`0600`, temp file + rename). The private half is never logged,
+never in a payload and never served; only `GET /api/push/vapid` exposes the public key, and only
+behind the token gate. houston loads the pair before any source starts, so a corrupt or empty
+`vapid.json` **fails startup** rather than silently regenerating — a new pair invalidates every
+live subscription, and the owner must re-enable on each device. Restoring the file restores the
+subscriptions.
+
+**Subscriptions** live in `<status-dir>/push-subscriptions.json` (`0600`, atomic write):
+`{"endpoint", "keys": {"p256dh", "auth"}, "events": {"reply", "needsYou"}, "created_at"}`, one
+entry per endpoint, **cap 32** (a 33rd new endpoint is `400`; houston never evicts a live device to
+make room). One mutex owns every read-modify-write — subscribe, unsubscribe, the prune below and
+the cap check — so an atomic rename cannot lose a concurrent update. Subscribe is idempotent on
+`endpoint`, and a missing or partial `events` object normalizes to both triggers on.
+
+**Sending** uses `webpush-go` (`Options{Subscriber, TTL: 300, VAPIDPublicKey, VAPIDPrivateKey,
+HTTPClient}`), one POST per subscription whose `events` enables that trigger, each under the
+server's `ctx` with a 5 s timeout, and a client that refuses every redirect. No `Topic` header:
+RFC 8030 caps it at 32 base64url characters and a rejected `Topic` would land in the failure path
+and prune a healthy device; the payload `tag` already collapses repeats in the notification centre.
+
+**Endpoint validation (SSRF).** A subscription is accepted only if `endpoint` is an absolute
+`https` URL, no userinfo, port empty or 443, host ≤ 253 bytes, URL ≤ 2048 bytes; the host is, or
+ends with `.` +, `push.apple.com`, `fcm.googleapis.com`, `android.googleapis.com`,
+`push.services.mozilla.com` or `notify.windows.com`; `p256dh` is 65 base64url bytes and `auth` 16.
+houston never resolves the host itself and never follows a redirect, so a refused subscription
+stores nothing — there is no path by which a browser, or a hostile page, points houston's POST at a
+LAN address. `-no-auth` makes the routes reachable without a token as it does for every route;
+validation still stands.
+
+**Failed pushes.** A `404` or `410` from the push service means the subscription is gone, so it is
+deleted. Every other error is logged with the status only — never the endpoint, which is a
+capability URL — and the subscription is kept, so a push-service outage never unsubscribes a
+healthy device.
+
+## Residuals
+
+- **A rotated subscription is silent.** `sw.js` has no `pushsubscriptionchange` handler, so a
+  browser that rotates its endpoint (storage cleared, a reinstall) gets no pushes until the owner
+  re-enables. The app-open re-POST covers the *pruned* case, not a rotated one.
+- **"Notifications on" can be stale.** The control reads the browser's permission, not the
+  server's store, so after a prune the phone still says on. The next app open re-POSTs the
+  subscription and heals it; until then, no push.
+- **Volume is unexamined by design.** Push volume is one notification per trigger, and
+  `needs-you ⟺ blocked` means every permission dialog is an episode.
+- **A push that arrives while the app is foregrounded but the owner is elsewhere still fires.**
+  Suppression is server-side by presence, and the OS may also show the notification over the
+  visible app; the `tag` collapses repeats in the notification centre.
+- **No offline caching.** The service worker has no `fetch` handler: no fleet state or API data is
+  cached, and the app is the same app offline as any other page (nothing) until it loads.
+
+**Cache headers.** `SPAHandler` sends `Cache-Control: no-cache` for the HTML shell (`index.html`
+and every SPA-fallback route), for `manifest.webmanifest` and for `sw.js`, and
+`public, max-age=31536000, immutable` for everything under `/assets/` (Vite content-hashes those
+names, so a URL's bytes never change); every other file gets no `Cache-Control` at all. The
+service worker has no `fetch` handler, so a navigation always reaches the network and a deploy is
+picked up on the next open — there is deliberately no offline cache, since stale fleet state is
+worse than none.
+
+## Verification status
+
+The iOS install and notification steps were not verified on the development host (there is no
+WebKit there); they are from Apple's documented behaviour and the code, not from a device. The
+browser-side checks ran in Chromium, and the notification control and the badge are covered by
+Vitest with the APIs mocked (`NotificationsControl.test.tsx`, `useAppBadge.test.ts`,
+`presence.test.ts`, `main.test.ts`). Confirm on the phone before trusting the install path.

@@ -34,6 +34,9 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `GET /api/mode`, `GET /api/hosts` | Mode and `super_name` (the super agent's display name); local host + peers (both modes) |
 | `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; send a recorded clip to the configured backend (`-transcribe-url`, else Gemini) (both modes; never forwarded to peers) |
 | `GET /api/speech` | Narration capability, `{"enabled":bool}` (both modes) |
+| `GET /api/push/vapid` | Web Push public key (`{"publicKey": "<base64url>"}`); the private half is never served (both modes; never forwarded to peers) |
+| `POST /api/push/subscribe`, `DELETE /api/push/subscribe` | Store/update (idempotent on `endpoint`, with `events` reply/needs-you) or remove a push subscription (both modes; never forwarded to peers) |
+| `POST /api/presence` | Visible-client heartbeat; a visible houston client suppresses push notifications (both modes; never forwarded to peers) |
 | `GET /api/runs*` | Run list + SSE stream (`/api/runs/stream`; `?scope=local`) |
 | `WS /api/runs/:id/terminal` | Run terminal I/O |
 | `POST /api/runs/:id/input` | Send text / key / image (text and image take `clear_first`) |
@@ -187,6 +190,7 @@ Read the doc for the area you are changing before editing it.
 | [federation.md](docs/reference/federation.md) | changing peers, peer forwarding, `/api/hosts`, or dispatching onto a peer |
 | [security.md](docs/reference/security.md) | changing auth, Origin/Host checks or peer token handling |
 | [dev-and-qa.md](docs/reference/dev-and-qa.md) | running load fixtures, the QA harness, the Vite proxy, or full OpenCode setup |
+| [phone-app-and-notifications.md](docs/reference/phone-app-and-notifications.md) | Phone app and notifications: changing the PWA manifest, service worker, push subscriptions or VAPID keys |
 
 Reference docs cite sections by their old CLAUDE.md heading (e.g. see "Claude mod"); headings are unchanged, so find the file by heading:
 

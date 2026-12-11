@@ -1,0 +1,303 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { NotificationsControl } from './NotificationsControl'
+import { fetchVapidKey, subscribe, unsubscribe } from '../api/push'
+
+vi.mock('../api/push', () => ({ fetchVapidKey: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }))
+
+const vapid = vi.mocked(fetchVapidKey)
+const post = vi.mocked(subscribe)
+const del = vi.mocked(unsubscribe)
+
+// A push-service endpoint, 65-byte and 16-byte key material: enough shape for
+// the component, which never validates either (the server does).
+const ENDPOINT = 'https://web.push.apple.com/QGxhbXBsZQ'
+const KEYS = { p256dh: 'p256dh-key', auth: 'auth-key' }
+const DEFAULT_EVENTS = { reply: true, needsYou: true }
+
+const originalMatchMedia = window.matchMedia
+
+interface FakeBrowser {
+  notification: { permission: NotificationPermission; requestPermission: ReturnType<typeof vi.fn> }
+  pushManager: {
+    subscribe: ReturnType<typeof vi.fn>
+    getSubscription: ReturnType<typeof vi.fn>
+  }
+  browserSub: { endpoint: string; toJSON: () => unknown; unsubscribe: ReturnType<typeof vi.fn> }
+}
+
+// Installs exactly the globals a push-capable browser has: Notification,
+// PushManager and navigator.serviceWorker. Everything here is a local fake;
+// nothing dials out.
+function fakeBrowser(opts: { permission?: NotificationPermission; existing?: boolean } = {}): FakeBrowser {
+  const browserSub = {
+    endpoint: ENDPOINT,
+    toJSON: () => ({ endpoint: ENDPOINT, expirationTime: null, keys: KEYS }),
+    unsubscribe: vi.fn(async () => true),
+  }
+  const pushManager = {
+    subscribe: vi.fn<(init: PushSubscriptionOptionsInit) => Promise<unknown>>(async () => browserSub),
+    getSubscription: vi.fn<() => Promise<unknown>>(async () => (opts.existing ? browserSub : null)),
+  }
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { ready: Promise.resolve({ pushManager }) },
+  })
+  const notification = {
+    permission: opts.permission ?? 'default',
+    requestPermission: vi.fn(async () => opts.permission ?? 'granted'),
+  }
+  vi.stubGlobal('Notification', notification)
+  vi.stubGlobal('PushManager', class PushManager {})
+  return { notification, pushManager, browserSub }
+}
+
+// The installed-app check: the display-mode media query, plus (iOS)
+// navigator.standalone.
+function setInstalled(installed: boolean) {
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: installed && query === '(display-mode: standalone)',
+    media: query,
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+}
+
+function setStandalone(value: boolean) {
+  Object.defineProperty(navigator, 'standalone', { configurable: true, value })
+}
+
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const toggle = (name: string) => fireEvent.click(screen.getByLabelText(name))
+
+beforeEach(() => {
+  vapid.mockReset().mockResolvedValue('AQID') // base64url of [1, 2, 3]
+  post.mockReset().mockResolvedValue(undefined)
+  del.mockReset().mockResolvedValue(undefined)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.resetAllMocks()
+  vi.unstubAllGlobals()
+  window.matchMedia = originalMatchMedia
+  Reflect.deleteProperty(navigator, 'serviceWorker')
+  Reflect.deleteProperty(navigator, 'standalone')
+})
+
+describe('NotificationsControl', () => {
+  // (1) No Notification / PushManager / serviceWorker
+  it('renders nothing when the browser has no push API', () => {
+    setInstalled(true)
+    const { container } = render(<NotificationsControl />)
+    expect(container.firstChild).toBeNull()
+  })
+
+  it('renders nothing when only PushManager is missing', () => {
+    fakeBrowser()
+    Reflect.deleteProperty(window, 'PushManager')
+    setInstalled(true)
+    const { container } = render(<NotificationsControl />)
+    expect(container.firstChild).toBeNull()
+  })
+
+  // (2) Insecure context
+  it('explains an insecure context instead of offering a button that cannot work', () => {
+    fakeBrowser()
+    setInstalled(true)
+    vi.stubGlobal('isSecureContext', false)
+    render(<NotificationsControl />)
+    expect(screen.getByText(/needs? https or loopback/i)).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByText('Add to Home Screen, then enable notifications')).toBeNull()
+  })
+
+  // (3) Not installed
+  it('asks for Add to Home Screen when it is not installed', () => {
+    fakeBrowser()
+    setInstalled(false)
+    render(<NotificationsControl />)
+    expect(screen.getByText('Add to Home Screen, then enable notifications')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('counts navigator.standalone as installed (iOS)', () => {
+    fakeBrowser()
+    setInstalled(false)
+    setStandalone(true)
+    render(<NotificationsControl />)
+    expect(screen.queryByText('Add to Home Screen, then enable notifications')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Enable notifications' })).toBeTruthy()
+  })
+
+  // (4) default -> enable
+  it('asks permission inside the tap handler, then subscribes and POSTs the defaults', async () => {
+    const browser = fakeBrowser()
+    setInstalled(true)
+    render(<NotificationsControl />)
+    expect(browser.notification.requestPermission).not.toHaveBeenCalled()
+
+    press('Enable notifications')
+    await screen.findByText('Notifications are on')
+
+    expect(browser.notification.requestPermission).toHaveBeenCalledTimes(1)
+    expect(vapid).toHaveBeenCalledTimes(1)
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1)
+    const init = browser.pushManager.subscribe.mock.calls[0][0] as PushSubscriptionOptionsInit
+    expect(init.userVisibleOnly).toBe(true)
+    expect(init.applicationServerKey).toBeInstanceOf(Uint8Array)
+    expect(Array.from(init.applicationServerKey as Uint8Array)).toEqual([1, 2, 3])
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: DEFAULT_EVENTS })
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('a denied prompt shows the Settings hint and subscribes nothing', async () => {
+    const browser = fakeBrowser()
+    browser.notification.requestPermission.mockResolvedValueOnce('denied')
+    setInstalled(true)
+    render(<NotificationsControl />)
+    press('Enable notifications')
+    expect(await screen.findByText(/Notifications are off in Settings/)).toBeTruthy()
+    expect(vapid).not.toHaveBeenCalled()
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  // (4) failures
+  it('a failed POST shows an error and never says notifications are on', async () => {
+    const browser = fakeBrowser()
+    setInstalled(true)
+    post.mockRejectedValue(new Error('subscribe failed: HTTP 500'))
+    render(<NotificationsControl />)
+    press('Enable notifications')
+    expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
+    expect(screen.queryByText('Notifications are on')).toBeNull()
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Enable notifications' })).toBeTruthy()
+  })
+
+  it('a failed browser subscribe shows an error and POSTs nothing', async () => {
+    const browser = fakeBrowser()
+    browser.pushManager.subscribe.mockRejectedValueOnce(new Error('permission policy'))
+    setInstalled(true)
+    render(<NotificationsControl />)
+    press('Enable notifications')
+    expect((await screen.findByRole('alert')).textContent).toBe('permission policy')
+    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByText('Notifications are on')).toBeNull()
+  })
+
+  it('a failed VAPID key request shows an error', async () => {
+    fakeBrowser()
+    setInstalled(true)
+    vapid.mockRejectedValue(new Error('vapid key request failed: HTTP 404'))
+    render(<NotificationsControl />)
+    press('Enable notifications')
+    expect((await screen.findByRole('alert')).textContent).toBe('vapid key request failed: HTTP 404')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  // (5) granted -> on, checkboxes, off
+  it('re-POSTs the same endpoint with the new events when a checkbox changes', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    post.mockClear()
+    toggle('Reply finished')
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } }),
+    )
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    await waitFor(() => expect((screen.getByLabelText('Needs me') as HTMLInputElement).disabled).toBe(false))
+
+    toggle('Needs me')
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: false } }),
+    )
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('a failed events POST shows an error and puts the checkbox back', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    post.mockRejectedValueOnce(new Error('subscribe failed: HTTP 500'))
+    toggle('Reply finished')
+    expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
+    await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true))
+    expect(screen.getByText('Notifications are on')).toBeTruthy()
+  })
+
+  it('turning off unsubscribes the server and the browser, then offers to enable again', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+
+    press('Turn off')
+    await waitFor(() => expect(browser.browserSub.unsubscribe).toHaveBeenCalledTimes(1))
+    expect(del).toHaveBeenCalledWith(ENDPOINT)
+    expect(del.mock.invocationCallOrder[0]).toBeLessThan(browser.browserSub.unsubscribe.mock.invocationCallOrder[0])
+    expect(await screen.findByRole('button', { name: 'Enable notifications' })).toBeTruthy()
+    expect(screen.queryByText('Notifications are on')).toBeNull()
+    expect(post).toHaveBeenCalledTimes(1) // the mount heal only
+  })
+
+  it('a failed off POST keeps the subscription and shows the error', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    del.mockRejectedValueOnce(new Error('unsubscribe failed: HTTP 500'))
+
+    press('Turn off')
+    expect((await screen.findByRole('alert')).textContent).toBe('unsubscribe failed: HTTP 500')
+    expect(browser.browserSub.unsubscribe).not.toHaveBeenCalled()
+    expect(screen.getByText('Notifications are on')).toBeTruthy()
+  })
+
+  // (6) mount-time heal of a pruned server entry
+  it('re-POSTs an existing subscription on mount', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: DEFAULT_EVENTS })
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+  })
+
+  it('offers to enable, without POSTing, when granted but no subscription exists', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: false })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    expect(screen.getByRole('button', { name: 'Enable notifications' })).toBeTruthy()
+    await waitFor(() => expect(browser.pushManager.getSubscription).toHaveBeenCalled())
+    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByText('Notifications are on')).toBeNull()
+  })
+
+  // (7) denied
+  it('points at Settings when permission is denied', () => {
+    const browser = fakeBrowser({ permission: 'denied' })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    expect(screen.getByText(/Notifications are off in Settings/)).toBeTruthy()
+    expect(screen.getByText(/Settings → Notifications → houston/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Enable notifications' })).toBeNull()
+    expect(browser.notification.requestPermission).not.toHaveBeenCalled()
+    expect(browser.pushManager.getSubscription).not.toHaveBeenCalled()
+  })
+})

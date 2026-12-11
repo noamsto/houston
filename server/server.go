@@ -32,6 +32,7 @@ import (
 	"github.com/noamsto/houston/opencode"
 	"github.com/noamsto/houston/parser"
 	"github.com/noamsto/houston/peer"
+	"github.com/noamsto/houston/push"
 	"github.com/noamsto/houston/runs"
 	"github.com/noamsto/houston/speech"
 	"github.com/noamsto/houston/tmux"
@@ -214,6 +215,23 @@ type Server struct {
 	// speech narrates assistant messages; nil when none is configured.
 	speech *speech.Narrator
 
+	// pushes is the Web Push state — the VAPID pair and the subscription list,
+	// both under the status dir. pushSender delivers a push to every
+	// subscription that wants the trigger; it reads the store per send, so a
+	// subscription added or pruned between sends needs no restart.
+	pushes     *push.Store
+	pushSender push.Sender
+
+	// presence tracks the houston clients that are visible right now; the
+	// notifier holds a push while one is. The tracker is nil-safe, so a
+	// Server literal built by a test needs no wiring.
+	presence *presenceTracker
+
+	// notifier watches the run registry and pushes (a) a reply after the
+	// owner's own message and (b) a needs-you episode. It runs on sourcesWG, so
+	// Close waits for it; nil when push is unavailable.
+	notifier *notifier
+
 	// Background goroutines started by New run on ctx; Close cancels it and
 	// waits for them.
 	cancel    context.CancelFunc
@@ -335,6 +353,15 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 
+	// Push state is loaded before anything starts: a corrupt vapid.json must
+	// fail New with no goroutine to shut down. It is fatal rather than
+	// regenerated, because a new VAPID pair invalidates every stored
+	// subscription.
+	pushes, err := push.Open(cfg.StatusDir)
+	if err != nil {
+		return nil, err
+	}
+
 	registry := agents.NewRegistry(
 		claude.New(),
 		amp.New(),
@@ -422,6 +449,11 @@ func New(cfg Config) (*Server, error) {
 
 		claudeModStore: modStore,
 		claudeMod:      modSrv,
+
+		pushes:     pushes,
+		pushSender: push.NewWebPushSender(pushes),
+
+		presence: newPresenceTracker(),
 	}
 	s.chat = s.hub
 	s.dispatchRepos = func() ([]dispatchRepo, error) {
@@ -441,6 +473,15 @@ func New(cfg Config) (*Server, error) {
 
 	reg := runs.NewRegistry(runs.Order(cfg.Mode))
 	s.runs = reg
+
+	// The notifier subscribes before it primes, exactly like the runs stream, so
+	// a restart cannot replay an episode that was already in progress. It runs
+	// on sourcesWG because prune-on-410 writes under the status dir, and Close's
+	// contract is that nothing writes there once that WaitGroup is waited.
+	if s.pushSender != nil {
+		s.notifier = newNotifier(reg, s.pushSender, s.presence, s.superName)
+		s.sourcesWG.Go(func() { s.notifier.run(ctx) })
+	}
 
 	deltas := make(chan runs.Delta, 256)
 	s.deltas = deltas
@@ -621,6 +662,14 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("POST /api/transcribe", s.handleTranscribe)
 	apiMux.HandleFunc("GET /api/speech", s.handleSpeechInfo)
 	apiMux.HandleFunc("GET /api/runs/{id}/chat/speech", localOnlyRun(s.handleRunChatSpeech))
+	// Web Push is local only — the subscription belongs to the browser that
+	// subscribed to this houston, so these are never forwarded to a peer.
+	apiMux.HandleFunc("GET /api/push/vapid", s.handlePushVapid)
+	apiMux.HandleFunc("POST /api/push/subscribe", s.handlePushSubscribe)
+	apiMux.HandleFunc("DELETE /api/push/subscribe", s.handlePushUnsubscribe)
+	// Presence is the visible-client heartbeat, local like the push routes: a
+	// browser suppresses only the pushes this houston would send it.
+	apiMux.HandleFunc("POST /api/presence", s.handlePresence)
 	// Tmux mode leaves the command-executing routes (crew reply, dispatch,
 	// launch, repo registry) unregistered, so they 404.
 	if s.mode != mode.Tmux {
@@ -693,9 +742,28 @@ func SPAHandler(uiFS fs.FS, auth *authGate) http.Handler {
 			path = "index.html"
 		}
 		if _, err := fs.Stat(uiFS, path); err == nil {
+			if strings.HasSuffix(path, ".webmanifest") {
+				// Go's mime table does not know the extension on every host (the
+				// builtin table never does; a system table may), and a manifest
+				// served as a generic type is not treated as a web app manifest.
+				w.Header().Set("Content-Type", "application/manifest+json")
+			}
+			// Without a cache header Safari caches the shell heuristically; a
+			// home-screen app then keeps showing the previous deploy. The shell,
+			// the manifest and the service worker are revalidated on every load,
+			// while Vite content-hashes the /assets/ names, so those never change
+			// under a given URL. Anything else keeps the default (no header).
+			switch {
+			case path == "index.html", path == "manifest.webmanifest", path == "sw.js":
+				w.Header().Set("Cache-Control", "no-cache")
+			case strings.HasPrefix(path, "assets/"):
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
+		// The fallback is the shell too, and must not be cached either.
+		w.Header().Set("Cache-Control", "no-cache")
 		r.URL.Path = "/"
 		fileServer.ServeHTTP(w, r)
 	})

@@ -7,6 +7,7 @@ import { stuckCount, type Filter } from './fleetList'
 import { CrewViewNotice } from './CrewViewNotice'
 import { crewViewNotices } from './crewViewNotices'
 import { RunList } from './RunList'
+import { NotificationsControl } from './NotificationsControl'
 import { useGroupByProject } from '../hooks/useLayout'
 import './fleet.css'
 
@@ -56,6 +57,7 @@ export function FleetView({ runs, connected, now, mode, onOpen }: FleetViewProps
               {stuck} stuck
             </button>
           )}
+          <NotificationsControl />
         </div>
       </header>
 
