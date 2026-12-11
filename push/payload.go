@@ -11,9 +11,12 @@ import (
 //
 // It is deliberately only these four fields. A push crosses a third-party push
 // service (Apple, FCM, Mozilla) and lands in a notification centre, so it
-// carries the flattened one-line summary the notifier built — never a
-// transcript, never the run's endpoint or key material, never anything the
-// server had to keep to itself.
+// carries the flattened one-line summary the notifier built: the run's own
+// activity or question text, first 120 runes, unredacted — a secret that appears
+// in that text is sent to the push service. It never carries the run's endpoint
+// or key material, and the URL is the run's real chat path, so the tap lands on
+// the content itself: the payload is a teaser for that content, not a sanitized
+// copy of it.
 type Payload struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`

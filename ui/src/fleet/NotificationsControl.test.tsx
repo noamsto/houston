@@ -314,6 +314,22 @@ describe('NotificationsControl', () => {
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
   })
 
+  it('falls back to both triggers when the remembered value is not boolean flags', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    // `isEvents` needs two real booleans: 'yes' is not true, so the whole value
+    // is unusable and the flags fall back to the defaults.
+    localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: 'yes', needsYou: false }))
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+    // The heal still omits `events`, so the server keeps what it stored.
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect(post.mock.calls[0][0]).not.toHaveProperty('events')
+  })
+
   it('offers to enable, without POSTing, when granted but no subscription exists', async () => {
     const browser = fakeBrowser({ permission: 'granted', existing: false })
     setInstalled(true)

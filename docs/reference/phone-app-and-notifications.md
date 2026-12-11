@@ -58,6 +58,15 @@ Two edge-triggered triggers, both evaluated by the notifier goroutine in `server
 against the run registry (subscribed before the first snapshot, so the first observation of a run
 is an armed baseline and a restart cannot replay an episode that was already in progress):
 
+**An empty baseline at startup arms for one tick.** `server.go` starts the notifier before the run
+sources feed the registry, so the priming snapshot can be empty. For the first tick after it, the
+notifier records state and pushes nothing: an observation inside that window records only, an edge
+inside it is not pushed, and a stamp inside it is not spent (the settle edge that would spend it
+is not evaluated, so the run keeps the stamp for the next edge, subject to the 15-minute clamp). A
+run first seen inside the window therefore does not fire (b) at startup, which is the point — a
+restart must not replay the blocked episodes already in progress. The first ticker tick ends the
+window, so an edge after it fires normally.
+
 - **(a) A run you messaged finished its turn.** The handlers that carry the owner's own input
   stamp the run: `POST /api/runs/{id}/input` for a `type` of `text` or `image` (never `key` — an
   Esc, a Ctrl+C or an empty Enter is not a message to answer), `POST /api/runs/{id}/answer` on a
@@ -67,9 +76,10 @@ is an armed baseline and a restart cannot replay an episode that was already in 
   also dropped when the run settles without ever working, and after 15 minutes, so an old stamp
   cannot fire on a later unasked turn. A `blocked` settle does not fire (a): (b) owns it. Raw terminal
   keystrokes over the pane WebSocket and crew actions are not stamped, so they never fire (a).
-- **(b) A run needs you.** The edge into `blocked` from anything else (or from the run being
-  absent). Two blocked episodes fire twice; a re-broadcast of the same still-blocked run fires
-  once. Needs-you ⟺ `blocked` (`fleet-runs.md` "Needs-you"), so every permission dialog is an
+- **(b) A run needs you.** The edge into `blocked` from anything else, including from the run
+  being absent — but only once the arming window has ended (a run first seen inside that window
+  records a baseline and does not fire). Two blocked episodes fire twice; a re-broadcast of the
+  same still-blocked run fires once. Needs-you ⟺ `blocked` (`fleet-runs.md` "Needs-you"), so every permission dialog is an
   episode: three workers each raising one means three pushes. The `tag` collapses them in the
   notification centre, not in delivery — the needs-you toggle is the answer for volume.
 

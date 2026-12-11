@@ -98,13 +98,18 @@ type notifier struct {
 	// after stampTTL.
 	stamps map[string]time.Time
 	// armPending is set when the baseline snapshot was empty — the startup case,
-	// because server.go starts the notifier before the run sources. For the first
-	// tick after the prime, observations only record lastState: a run that is
-	// already blocked when houston starts must not send one "needs you" per
-	// restart, and a run already working must not lose its baseline. The first
-	// ticker tick ends the window, so an edge after it fires normally —
-	// absent → blocked included, which is trigger (b)'s case for a run that
-	// appears once the sources are running.
+	// because server.go starts the notifier before the run sources feed the
+	// registry. For the first tick after the prime, observations only record
+	// lastState and push nothing: an empty baseline cannot say which episodes were
+	// already in progress, so a run that is already blocked when houston starts
+	// must not send one "needs you" per restart, and a run already working must
+	// not lose its baseline. The window has two costs: an edge inside it is not
+	// pushed (a real transition inside that one tick is missed, not merely
+	// suppressed), and a stamp inside it is not spent (the settle edge that would
+	// spend it is not evaluated, so the stamp stays live for the next edge, under
+	// the 15-minute clamp). The first ticker tick ends the window, so an edge
+	// after it fires normally — absent → blocked included, which is trigger (b)'s
+	// case for a run that appears once the sources are running.
 	armPending bool
 }
 
@@ -127,7 +132,9 @@ func newNotifier(src runsSource, sender push.Sender, presence presenceSource, su
 // primes from the snapshot second, the order handleRunsStream uses: a delta
 // landing between the two is then a buffered observation instead of a lost one,
 // and the baseline it records never fires. An empty baseline arms for one tick
-// (armPending) instead of firing from a baseline it does not have.
+// (armPending) instead of firing from a baseline it does not have: the notifier
+// records state for that tick without pushing, and the first ticker tick ends
+// the window.
 func (n *notifier) run(ctx context.Context) {
 	if n == nil || n.src == nil {
 		return
@@ -231,7 +238,8 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 
 	// Inside the arming window the state is only recorded: an empty baseline
 	// knows nothing about the episode in progress, so the very first observation
-	// of a run is not an edge and nothing is spent on it.
+	// of a run is not an edge, nothing is pushed for it, and a stamp it carries is
+	// not spent.
 	if n.armPending {
 		return nil
 	}
@@ -267,8 +275,11 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 					payload: push.ReplyPayload(n.replyTitle(r), replyBodyOf(r), r.ID),
 				})
 			}
-			// A settle that never worked still spends the stamp: text typed into
-			// an idle pane must not fire on a later unasked turn.
+			// The stamp is spent by this settle EDGE — settled now, not settled
+			// before — even when the run never worked. A run that stays settled
+			// keeps its stamp until the 15-minute stampTTL expires it, so text typed
+			// into a pane that never leaves settled cannot fire on a later unasked
+			// turn.
 			delete(n.stamps, r.ID)
 		}
 	}
