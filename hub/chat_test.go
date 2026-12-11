@@ -558,6 +558,33 @@ func TestChatHeadChangeNotifiesWithoutUpdates(t *testing.T) {
 	}
 }
 
+// ChatPath names a session's transcript, which is what a chain source scans
+// the directory of to find the sessions a handoff replaced.
+func TestChatPathAccessor(t *testing.T) {
+	f := newChatFixture(t, "chat-path", "claude", humans(1, 1))
+
+	got, err := f.h.ChatPath("chat-path")
+	if err != nil {
+		t.Fatalf("ChatPath: %v", err)
+	}
+	if got != f.transcript {
+		t.Errorf("ChatPath = %q, want %q", got, f.transcript)
+	}
+
+	if _, err := f.h.ChatPath("no-such-session"); !errors.Is(err, ErrNoChat) {
+		t.Errorf("ChatPath of an unknown session err = %v, want ErrNoChat", err)
+	}
+
+	// A session known without a transcript is an error, never "" and nil:
+	// an empty path would scan the process's own directory.
+	f.h.mu.Lock()
+	f.h.sessions["chat-path-empty"] = &Session{}
+	f.h.mu.Unlock()
+	if p, err := f.h.ChatPath("chat-path-empty"); err == nil || p != "" {
+		t.Errorf("ChatPath of a session with no transcript = %q, %v; want an error", p, err)
+	}
+}
+
 func TestChatNoChat(t *testing.T) {
 	f := newChatFixture(t, "chat-codex", "codex", humans(1, 2))
 	for _, sid := range []string{"chat-codex", "no-such-session"} {

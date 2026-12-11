@@ -30,6 +30,8 @@ export interface ChatMeta {
   phase?: string
   origin?: string
   subagent?: string
+  /** Set when the update must not render (e.g. a `handoff` prompt turn). */
+  hidden?: string
   [k: string]: unknown
 }
 

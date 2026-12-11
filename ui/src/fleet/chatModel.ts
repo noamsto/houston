@@ -140,7 +140,13 @@ const DIVIDER_LABELS = new Map([
   ['pi-branch', 'switched branch'],
   ['pi-compaction', 'context compacted'],
   ['claude-compaction', 'context compacted'],
+  ['session-start', 'new session'],
 ])
+
+function clock(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
 
 /**
  * Origin classes over a user chunk's `_meta.origin` (see docs/ "Chat"): what
@@ -165,14 +171,16 @@ function isInjected(origin: string | undefined): boolean {
 
 /**
  * Turns the update list into render items in stream order: a user bubble, a
- * divider (task notification, pi branch switch or compaction), assistant
- * text (consecutive chunks sharing a messageId joined), or a tools row
- * collapsing a run of consecutive tool_calls (tool_call_update never breaks
+ * divider (task notification, pi branch switch, compaction or a new session),
+ * assistant text (consecutive chunks sharing a messageId joined), or a tools
+ * row collapsing a run of consecutive tool_calls (tool_call_update never breaks
  * the run — it folds into its call by toolCallId). Each item's `seq` is the
  * minimum seq of its members. An assistant item also carries `narrate: false`
  * when the turn it answers was started by harness content, and a hidden origin
  * chunk (a system reminder, a pi custom message) renders nothing at all while
- * still breaking the run it lands in.
+ * still breaking the run it lands in. A `_meta.hidden` update (a super crew
+ * segment's opening handoff turn) is skipped here only: it keeps its seq in the
+ * raw list, so reconciliation and bubbles are unaffected.
  */
 export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   const sorted = [...updates].sort((a, b) => a.seq - b.seq)
@@ -194,6 +202,8 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   let turnEntryIds = new Set<string>()
 
   for (const u of sorted) {
+    if (u._meta?.hidden) continue
+
     if (u.sessionUpdate === 'user_message_chunk') {
       currentTools = null
       currentAssistant = null
@@ -222,8 +232,11 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
       if (origin !== undefined && HIDDEN.has(origin)) continue
       const label = origin ? DIVIDER_LABELS.get(origin) : undefined
       if (label) {
+        // The marker's ts is 0 when the server could not parse it: a clock then
+        // would fabricate the local 1970 offset, so the label stands bare.
+        const text = origin === 'session-start' && u.ts > 0 ? `${label} · ${clock(u.ts)}` : label
         const summary = origin === 'task-notification' ? '' : textOf(u)
-        items.push({ kind: 'divider', id: u.id, text: label, ...(summary && { summary }), seq: u.seq })
+        items.push({ kind: 'divider', id: u.id, text, ...(summary && { summary }), seq: u.seq })
       } else {
         items.push({ kind: 'user', id: u.id, text: textOf(u), seq: u.seq })
       }

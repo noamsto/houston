@@ -118,7 +118,7 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "narration not configured", http.StatusNotFound)
 		return
 	}
-	run, ok := s.chatRun(w, r)
+	run, src, ok := s.chatRun(w, r)
 	if !ok {
 		return
 	}
@@ -138,13 +138,15 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ChatPage serves at most speechWindow updates, so the updates before seq
-	// (which show whether it starts a message) and those from seq on are two pages.
-	older, err := s.chat.ChatPage(run.Session, seq, speechWindow)
+	// (which show whether it starts a message) and those from seq on are two
+	// pages. src is the run's own source — its thread for a super crew — so a
+	// message from a session this one replaced is spoken on the global axis.
+	older, err := src.ChatPage(run.Session, seq, speechWindow)
 	if err != nil {
 		chatFailed(w, run.ID, err)
 		return
 	}
-	newer, err := s.chat.ChatPage(run.Session, seq+speechWindow, speechWindow)
+	newer, err := src.ChatPage(run.Session, seq+speechWindow, speechWindow)
 	if err != nil {
 		chatFailed(w, run.ID, err)
 		return

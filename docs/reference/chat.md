@@ -7,7 +7,8 @@ Moved verbatim from the root `CLAUDE.md`; section headings are unchanged.
 ## Chat
 
 A run's Chat tab renders the agent's own session transcript as a
-conversation. Design and measured per-engine mapping:
+conversation; for a super crew that is the stitched thread of its handoff
+sessions — see "The super crew's thread". Design and measured per-engine mapping:
 `docs/superpowers/specs/2026-09-27-mobile-chat-and-dispatcher-home.md`
 (slice 1); what was built: `docs/superpowers/plans/2026-09-27-chat-tab-slice-1.md`.
 
@@ -57,11 +58,14 @@ conversation. Design and measured per-engine mapping:
   epoch.
 - **`_meta` keys**: `messageId` (on text chunks and tool calls), `tool` (tool
   name — `title` is the human hint), `origin` on user chunks in two classes:
-  `task-notification`, `claude-compaction`, `pi-compaction` and `pi-branch`
-  render as a divider, while `system-reminder` and `pi-custom` are the
-  harness-injected origins that render no item at all (they still break an
-  assistant/tool run, so a mid-turn reminder splits one reply into two bubbles),
-  `subagent` (on the Agent/Task call's update). `entryId` is the raw transcript
+  `task-notification`, `claude-compaction`, `pi-compaction`, `pi-branch` and
+  `session-start` (a super crew's boundary divider) render as a divider, while
+  `system-reminder` and `pi-custom` are the harness-injected origins that render
+  no item at all (they still break an assistant/tool run, so a mid-turn reminder
+  splits one reply into two bubbles), `subagent` (on the Agent/Task call's
+  update), `hidden` (`handoff`, on a super crew segment's opening handoff turn:
+  display-only, the seq stays exact and `buildItems` skips it — see "The super
+  crew's thread"). `entryId` is the raw transcript
   entry id of the record a user chunk came from (absent when the reader does
   not know it) and `parentId` is the entry id of the record an injected chunk
   was appended to; every user chunk's `entryId` is parentable, only an
@@ -84,7 +88,10 @@ conversation. Design and measured per-engine mapping:
   → SSE `updates` batches with `id: <epoch>.<last seq>` (`Last-Event-ID` wins
   over `after`, so a native EventSource reconnect resumes with no gap), `reset`
   then EOF on an epoch mismatch, a cursor the ring can't serve, the run's
-  Session changing (checked every 2 s), or the session going away; the first pull after every connect always sends an `updates` event, `[]` when nothing is missed, so the UI can tell the catch-up batch from live ticks (only the newest update of the catch-up is marked live and animates, `useRunChat`); an idle
+  Session changing, the freshly resolved source's epoch differing from the
+  cursor's (both re-checked every 2 s by `handleRunChatStream`'s check tick), including a
+  super crew's chain moving (an older transcript rewritten — an error resolving
+  the source resets too, fail-closed), or the session going away; the first pull after every connect always sends an `updates` event, `[]` when nothing is missed, so the UI can tell the catch-up batch from live ticks (only the newest update of the catch-up is marked live and animates, `useRunChat`); an idle
   stream gets a named `ping` event every 25 s (see "Stream liveness");
   `GET /api/runs/{id}/chat/tool/{callId}` → name/input/output/diff, each of
   output/oldText/newText capped at 16 KiB (`truncated`), an input over 16 KiB
@@ -97,6 +104,105 @@ conversation. Design and measured per-engine mapping:
   only; it skips when unset. Never commit transcript content — fixtures under `chat/testdata/` are
   hand-written. `go run -tags tools ./cmd/sessionlog <file>` prints a file as
   ACP JSONL for eyeballing.
+
+### The super crew's thread
+
+Design, mechanism and residuals: `docs/superpowers/specs/2026-12-11-super-chat-thread.md`. The super
+dispatcher (`crew.super`, `crew.name` = the crew's id) replaces its own engine session at
+quiet points — `dispatcher --fresh`, the crash relaunch — so one crew's conversation is spread over
+several transcripts. Chat stitches them into one thread: scrollback reaches earlier sessions and
+narration reads them, while the composer still types into the live pane.
+
+- **The thread**: a super run (`run.Crew.Super && run.Crew.Name != "" && run.Session != ""`) is
+  served by a composite `chatSource` (`server/chat_thread.go`) instead of the hub alone. It keeps
+  the one monotone `seq` axis and one epoch the routes, the SSE stream and the UI already speak, so
+  paging, streaming, scroll-back, optimistic reconciliation and narration are unchanged; the live
+  segment is still served by the hub ring (`ChatSubscribe`, the tick and its subscribers are
+  untouched), so `/input` still targets the run's own live pane.
+- **Chain source** (`server/chat_chain.go`): scan the live session's transcript directory (the
+  parent of the hub's `Session.transcriptPath`) for `*.jsonl` files whose **first user turn** opens
+  with the launcher's fixed handoff prompt `Handoff: you are a fresh dispatcher session for crew
+  <id>`; the id runs to the next non-word rune (`!letter, !digit, !'_', !'-'`), so crew `1-2` never
+  matches `1-20`. Segments are ordered by that turn's time, ascending, and a segment whose time
+  cannot be parsed (`startTS == 0`) sorts **last** — a missing time is never treated as the oldest
+  (`scanChainEpoch`'s sort); the live file is never one of them (it is the live segment) and a
+  file listed twice is deduped by its resolved path.
+- **Why the scan, not the bus or the store**: crew bus `dispatch`/`resume` rows carry
+  `engine_session` per *branch* (`runs/crewjoin.go`), i.e. for workers — the super dispatcher's own
+  session has no branch, so the bus never names the chain. `<crew state dir>/handoff/<crew>.session`
+  holds only the newest session (`<engine> <uuid>`, rewritten at every handoff) — no history. The
+  prompt's fixed opening plus the crew id is a deterministic signal, not a guess at content.
+- **Numbering**: `prefix_1 = 0`, `prefix_i = prefix_{i-1} + count_{i-1} + 1`, and segment *i*'s own
+  updates take `prefix_i+1 … prefix_i+count_i`; `prefix_i` is the marker's seq for every segment
+  after the first, and the first segment has none. Appending a
+  live update or a whole handoff segment never moves an existing seq. An older segment is an
+  immutable file, re-read for the page that needs it (≤ 100 updates); the live segment's count is
+  the hub's newest seq (`liveChatTotal`), never the file.
+- **Epoch**: `chainEpoch` (`thread-v1`, each older segment's canonical path + size + mtime, then the
+  live hub epoch, 12 hex). A live append never moves it; a handoff appends a segment and bumps it,
+  and a rewritten or truncated live transcript bumps it through the hub epoch — an epoch bump is
+  exactly today's `reset`.
+- **`ChatSince`**: compares the cursor's epoch with the **thread's** first, never the hub's (a stale
+  pre-handoff cursor would sail past that one). `after == 0` — the only cursorless cursor — gets the
+  live segment's whole held region: its marker plus what the ring can still serve from its oldest
+  held seq (`liveHeld`), never the older segments, which are a page's job. A non-zero `after` below
+  the live marker is not-ok → `reset`.
+- **`ChatPath`**: the one new hub accessor (`hub/chat.go`) — a hub session's transcript path (the
+  file), whose parent (`filepath.Dir`) is the directory the chain scans; a session with no transcript
+  is an error, not `("", nil)`.
+  `chatStart` (`server/runs_chat.go`) now takes the run's **source** rather than reading the
+  process-wide `s.chat`, so a cursorless super-run stream asks the thread.
+- **Boundary marker**: a `user_message_chunk` with empty text, `_meta.origin` `session-start`, `ts` =
+  that segment's first user turn time, `id` `session-start:<segment key>`. The UI's `DIVIDER_LABELS`
+  renders it as the quiet `new session · HH:MM` divider, or a bare `new session` when `ts` is 0 (an
+  unparseable time, so no fabricated clock is shown) (`buildItems`' divider branch; the time from
+  `clock()`, the local clock like `CrewFeedList.tsx`).
+- **Hidden handoff turn**: a segment's first user turn is emitted with `_meta.hidden` `handoff` when
+  it names this crew — **display-only**: `buildItems` skips it, the seq stays exact, and nothing
+  else in the UI model treats it as absent (bubbles and reconciliation run over the raw list).
+- **Namespaced ids**: every id is `<segment key>:<reader id>`, because a reader mints ids from the
+  transcript's byte offset and those repeat across files. `segmentKey` is the first 8 hex of the
+  path's hash, stable across rebuilds; `_meta.messageId` and `toolCallId` stay untouched.
+- **Routes**: unchanged in shape — `/chat`, `/chat/stream`, `/chat/tool/{callId}` and `/chat/speech` all
+  go through the run's source, `/chat/tool` searches the live segment then the older ones
+  newest-first, and speech folds over the global axis, so an earlier session's message can be
+  played. The stream's 2 s check (`handleRunChatStream`'s check tick) **re-resolves** the run's
+  source and compares *that* source's epoch with the cursor's, resetting on a mismatch or an error —
+  so it covers a new session on the run, a thread appearing (a handoff whose prompt has not landed
+  yet serves the hub, then the thread), a thread going away, and a chain move inside the thread (an
+  older transcript rewritten). A thread's epoch is fixed at build time (`chatThread.epoch`) and
+  `chatThread.ChatSince` compares against it, so a move is caught by the fresh resolution, never by
+  the constant in the stream.
+- **Degradation**: no transcript path, an unreadable directory, a chain of one segment, or a file
+  that fails to parse (that segment is dropped, not an error) → the plain hub, exactly today's page,
+  stream and epoch. Three cases a reader must tell apart (`chatSourceFor`): a live transcript with no
+  first user turn yet — the window between a handoff's bookkeeping lines and its prompt, where chat
+  serves the plain hub and the next request builds the thread once the prompt lands — is **not
+  logged** and leaves the once-per-run guard unspent, whatever older segments the chain already
+  holds; a live transcript the reader cannot read at all is a real failure and **is** logged, once,
+  with that error in `err`; a chain that cannot be scanned at all — no chat reader for the run's
+  agent, or a transcript directory that cannot be listed — is logged once with `segments=0
+  matched=0` and, for the listing failure, the error in `err`. The line is one `Info` `super chat
+  chain` (`run`, `crew`, `segments`, `matched`, `err`) per run id per process, so a poll cannot
+  flood the log; `err` is also set for a transcript path or a hub epoch that cannot be read and for
+  an unreadable hub page, and is `""` when the fallback was no failure
+  (`superChainLoggedOnce`). `segments`/`matched` describe the chain the scan found — older + 1 (so
+  `segments=1` for the one segment that is not a thread) and the older count — whenever the
+  directory could be listed, even when no thread could be built from it. Never transcript or prompt
+  text — so drift in either engine's prompt or directory shape shows at the default log level.
+- **Residual: the first session**: the crew's initial launch session is not in the chain — its
+  launch prompt names no crew id (and `handoff/<crew>.session` keeps only the newest session), so
+  the thread starts at the first handoff.
+- **Residual: another directory**: a handoff whose session runs in a different project directory
+  starts a chain that misses the earlier directory's sessions.
+- **Residual: the cost**: the first Chat open per houston process decodes every chain transcript once
+  (~1.7 s for 178 MB measured) and later scans are size/mtime `stat`s; a whole-history scroll
+  re-reads one file per page.
+- **Residual: a pane move**: it mints a new run id (`pane-<id>`), so the open tab reports the old
+  run gone while the new run shows the same thread.
+- **Residual: past question cards**: an earlier session's `AskUserQuestion` renders read-only;
+  `/answer` and `runs_answer.go`'s `ChatTool` stay pinned to the live session and pane on purpose,
+  so a stale card fails closed rather than typing into the new session.
 
 ### Long user messages
 
