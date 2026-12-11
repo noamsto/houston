@@ -1,0 +1,25 @@
+direction: down
+
+blocks: Free text in chat {
+  md: chatMarkdown.tsx
+  md.note: "NEW: dir=\"auto\" on p, li,\nh1-h6, blockquote, td, th"
+  plain: "ChatTab.tsx CollapsibleText\n+ plain text: dir=\"auto\""
+  card: "RunCard.tsx\ntitle / summary: dir=\"auto\""
+  composer: "ComposerControls VoiceButton +\nChatTab/MobileInputBar textarea"
+  composer.note: "textarea: dir=\"auto\""
+}
+
+code: Code stays left-to-right {
+  pre: "pre / code: dir=\"ltr\""
+}
+
+css: CSS {
+
+  align: "NEW: text-align: start\non these blocks"
+  toggle: "NEW: aria-pressed + accent fill\nspeaking ring while playing"
+}
+
+blocks -> css.align: "alignment follows the block's own direction"
+blocks.md -> css.align
+css.align -> fixed: "Hebrew block: right-aligned,\nfinal period on the left"
+code -> fixed2: "code fences never mirror"
