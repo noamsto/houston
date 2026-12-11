@@ -7,13 +7,13 @@ import (
 	"unicode"
 )
 
-// clockRe finds a clock time: up to two hour digits, exactly two minute digits,
-// an optional seconds field that is dropped, and an optional marker (Z, UTC,
-// AM, PM). The leading guard keeps it off a longer number ("123:45"), a ratio
-// ("3:1"), a file:line reference ("a.go:12") and a token whose letters belong to
-// its digits ("v10:50", "2026-12-01T10:30Z"); it carries the character the match
-// took before the time, so the rewrite puts it back. A Hebrew prefix letter is
-// not a Latin letter, so "ב14:45" still speaks as "ברבע לשלוש".
+// clockRe finds a clock time: 1-2 hour digits, exactly 2 minute digits, an
+// optional seconds field that is dropped, and an optional marker (Z, UTC, AM,
+// PM). The guards keep it off a longer number ("123:45"), a ratio ("3:1"), a
+// file:line reference ("a.go:12") and a token whose letters belong to its digits
+// ("v10:50"); the leading one captures the character before the time, which the
+// rewrite puts back. Only Latin letters are excluded, so a Hebrew prefix still
+// attaches ("ב14:45" speaks as "ברבע לשלוש").
 var clockRe = regexp.MustCompile(`(?i)(^|[^\p{Latin}\p{N}:])(\d{1,2}):(\d{2})(?::\d{2})?(?:\s?(Z|UTC|AM|PM))?\b`)
 
 var (
@@ -66,8 +66,8 @@ func clockSentence(s string, hebrew bool) string {
 	return b.String()
 }
 
-// clockFields reads the hour and minute of a match and rejects values that are
-// not a clock time.
+// clockFields reads the hour and minute groups of a match and rejects values
+// that are not a clock time.
 func clockFields(s string, m []int) (hours, minutes int, ok bool) {
 	hours, err := strconv.Atoi(s[m[4]:m[5]])
 	if err != nil {
@@ -80,8 +80,8 @@ func clockFields(s string, m []int) (hours, minutes int, ok bool) {
 	return hours, minutes, true
 }
 
-// followsColon reports whether a match stops right before a ':'. A three-digit
-// seconds field is not a time, so the match that ends just before it is dropped.
+// followsColon reports whether a match stops right before a ':'. A clock time is
+// never followed by a colon, so such a match is dropped.
 func followsColon(s string, end int) bool {
 	return end < len(s) && s[end] == ':'
 }
