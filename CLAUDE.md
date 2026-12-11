@@ -33,7 +33,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 |---|---|
 | `GET /api/mode`, `GET /api/hosts` | Mode and `super_name` (the super agent's display name); local host + peers (both modes) |
 | `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; send a recorded clip to the configured backend (`-transcribe-url`, else Gemini) (both modes; never forwarded to peers) |
-| `GET /api/speech` | Narration capability and the speaking voice's grammatical gender, `{"enabled":bool,"voice_gender":"f"|"m"|""}` (both modes) |
+| `GET /api/speech` | Narration capability and the speaking voice's grammatical gender, `{"enabled":bool,"voice_gender":"f"\|"m"\|""}` (both modes) |
 | `GET /api/runs*` | Run list + SSE stream (`/api/runs/stream`; `?scope=local`) |
 | `WS /api/runs/:id/terminal` | Run terminal I/O |
 | `POST /api/runs/:id/input` | Send text / key / image (text and image take `clear_first`) |

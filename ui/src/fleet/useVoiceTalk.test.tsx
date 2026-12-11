@@ -42,7 +42,7 @@ beforeEach(() => {
   gender.value = null
   cues.ready.mockClear()
   cues.sent.mockClear()
-  cues.prime.mockClear()
+  cues.prime.mockReset()
   vi.mocked(readPendingInput).mockResolvedValue({ ok: true, text: '' })
   vi.mocked(appendDraft).mockClear()
 })
@@ -208,14 +208,25 @@ describe('useVoiceTalk', () => {
 
     it('interrupts narration then toggles the recorder in the press, and holds', () => {
       const order: string[] = []
+      cues.prime.mockImplementation(() => { order.push('prime') })
       const n = narration({ listening: true, interrupt: vi.fn(() => { order.push('interrupt') }) })
       voice.toggle = vi.fn(() => { order.push('toggle') })
       const onHold = vi.fn()
       renderBar({ narration: n, onHold })
       fireEvent.click(talk())
-      expect(order).toEqual(['interrupt', 'toggle'])
+      expect(order).toEqual(['prime', 'interrupt', 'toggle'])
       expect(onHold).toHaveBeenCalledWith(true)
       expect(onHold).not.toHaveBeenCalledWith(false)
+    })
+
+    it('primes the cue context inside the pointer gesture, before it toggles the recorder', () => {
+      const order: string[] = []
+      cues.prime.mockImplementation(() => { order.push('prime') })
+      voice.toggle = vi.fn(() => { order.push('toggle') })
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      expect(cues.prime).toHaveBeenCalledTimes(1)
+      expect(order).toEqual(['prime', 'toggle'])
     })
 
     it('counts down 3 seconds and sends once at 0, then is ready for the next turn', async () => {

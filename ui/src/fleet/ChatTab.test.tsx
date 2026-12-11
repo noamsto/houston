@@ -25,6 +25,10 @@ vi.mock('../api/speech', () => ({
   fetchSpeechPart: speech.part,
 }))
 
+// The audible cues belong to the Talk path only; dictation must never touch them.
+const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), prime: vi.fn() }))
+vi.mock('../fleet/voiceCues', () => ({ cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime }))
+
 const now = 1_800_000_000_000 // fixed ms
 const REVEAL_TICK_MS = 1000 / 16
 
@@ -144,6 +148,9 @@ beforeEach(() => {
   speech.enabled = false
   speech.gender = null
   speech.part.mockReset()
+  cues.ready.mockClear()
+  cues.sent.mockClear()
+  cues.prime.mockClear()
   localStorage.clear()
   fake = installFakeEventSource()
   mockMatchMedia(false)
@@ -1623,6 +1630,9 @@ describe('ChatTab', () => {
 
         expect(transcribeClip).toHaveBeenCalledTimes(1)
         expect(localStorage.getItem(draftKey)).toBe(stored)
+        // Plain dictation: no cue anywhere on the way.
+        expect(cues.ready).not.toHaveBeenCalled()
+        expect(cues.sent).not.toHaveBeenCalled()
       })
 
       it('discards a recording still live when question mode begins, without transcribing it', async () => {
@@ -2134,6 +2144,8 @@ describe('narration', () => {
 
     it('offers Talk without Listen on the super run when speech is disabled, and sends the recording', async () => {
       transcribe.enabled = true
+      // The narrator voice's gender rides along in the marker (Hebrew needs it).
+      speech.gender = 'f'
       const track = { stop: vi.fn() }
       vi.stubGlobal('navigator', {
         ...navigator,
@@ -2172,7 +2184,7 @@ describe('narration', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
       const posts = view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
       expect(posts).toHaveLength(1)
-      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: '[voice] status please' })
+      expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: '[voice f] status please' })
     })
 
     it('marks the Listen toggle on and speaking while a clip plays', async () => {
