@@ -510,6 +510,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
             <input
               id="dispatch-title"
               type="text"
+              dir="auto"
               value={title}
               maxLength={200}
               disabled={submitting}
@@ -523,6 +524,7 @@ export function DispatchView({ runs }: { runs: Run[] }) {
               id="dispatch-spec"
               ref={taskRef}
               className="dispatch-task"
+              dir="auto"
               value={spec}
               disabled={submitting}
               style={{ touchAction: 'pan-y' }}

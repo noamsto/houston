@@ -1,4 +1,5 @@
-import type { ComponentProps, MouseEvent } from 'react'
+import type { ComponentProps, JSX, MouseEvent } from 'react'
+import { createElement } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
@@ -17,6 +18,18 @@ function urlTransform(url: string): string | undefined {
 }
 
 type FootnoteAttrs = { 'data-footnote-ref'?: boolean; 'data-footnote-backref'?: boolean }
+
+type NodeProps<Tag extends keyof JSX.IntrinsicElements> = ComponentProps<Tag> & { node?: unknown }
+
+/** A markdown element carrying its own base direction: `dir="auto"` takes it from
+ *  the first strong character of that block, not of the whole message. */
+function directed<Tag extends keyof JSX.IntrinsicElements>(tag: Tag, dir: 'auto' | 'ltr') {
+  return function Directed(props: NodeProps<Tag>) {
+    const { node, ...rest } = props
+    void node // react-markdown's node would otherwise land on the DOM element
+    return createElement(tag, { ...rest, dir })
+  }
+}
 
 const components: Components = {
   a(props: ComponentProps<'a'> & FootnoteAttrs) {
@@ -75,10 +88,24 @@ const components: Components = {
     return (
       <div className="chat-md-code">
         {lang && <span className="chat-md-lang">{lang}</span>}
-        <pre className="chat-md-pre">{children}</pre>
+        <pre className="chat-md-pre" dir="ltr">
+          {children}
+        </pre>
       </div>
     )
   },
+  p: directed('p', 'auto'),
+  li: directed('li', 'auto'),
+  h1: directed('h1', 'auto'),
+  h2: directed('h2', 'auto'),
+  h3: directed('h3', 'auto'),
+  h4: directed('h4', 'auto'),
+  h5: directed('h5', 'auto'),
+  h6: directed('h6', 'auto'),
+  blockquote: directed('blockquote', 'auto'),
+  td: directed('td', 'auto'),
+  th: directed('th', 'auto'),
+  code: directed('code', 'ltr'),
   table({ children }) {
     return (
       <div className="chat-md-table">

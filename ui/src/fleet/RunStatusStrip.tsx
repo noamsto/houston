@@ -111,7 +111,7 @@ export function RunStatusStrip({ run, now }: { run: Run; now: number }) {
         <div className="run-status-line run-status-crew">
           {crew.codename && run.role !== 'dispatcher' && <span className="run-status-codename">{crew.codename}</span>}
           {crewInfo && <span className="run-status-engine">{crewInfo}</span>}
-          {detail && <span className="run-status-detail">{detail}</span>}
+          {detail && <span className="run-status-detail" dir="auto">{detail}</span>}
         </div>
       )}
     </div>
@@ -134,7 +134,7 @@ export function RunQuestion({ run, onTerminal = false, answeredHere = false, ans
   const { via } = run.question
   return (
     <>
-      <div className="run-detail-question">{answerBelow && run.question.kind === 'ask' ? ANSWER_BELOW_TEXT : run.question.text}</div>
+      <div className="run-detail-question" dir="auto">{answerBelow && run.question.kind === 'ask' ? ANSWER_BELOW_TEXT : run.question.text}</div>
       {blocked && via === 'crew' && run.caps.reply && <ReplyComposer runId={run.id} />}
       {blocked && via === 'pane' && run.caps.terminal && !onTerminal && !answeredHere && (
         <button

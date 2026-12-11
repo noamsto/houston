@@ -176,6 +176,11 @@ describe('ChatTab', () => {
     await waitFor(() => expect(bubble.querySelectorAll('li')).toHaveLength(2))
   })
 
+  it('marks the composer textarea dir="auto" so a right-to-left draft reads right-to-left', async () => {
+    const { container } = await renderReady({}, { page: page('e1', []) })
+    expect(container.querySelector('.chat-composer-textarea')?.getAttribute('dir')).toBe('auto')
+  })
+
   it('applies the commentary class to a dimmer assistant chunk', async () => {
     const { container } = await renderReady({}, {
       page: page('e1', [textUpdate('a1', 1, 'about to look', { _meta: { phase: 'commentary' } })]),
@@ -2144,7 +2149,17 @@ describe('narration', () => {
       vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'status please' })
       const view = await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
       expect(screen.queryByRole('button', { name: /^Listen/ })).toBeNull()
-      fireEvent.click(await screen.findByRole('button', { name: /^Talk/ }))
+      const talk = await screen.findByRole('button', { name: /^Talk/ })
+      expect(talk.getAttribute('aria-pressed')).toBe('false')
+      expect(talk.className).not.toContain('composer-btn--recording')
+      expect(talk.getAttribute('title')).toBe('Talk: off')
+
+      fireEvent.click(talk)
+      await act(async () => {})
+      expect(talk.getAttribute('aria-pressed')).toBe('true')
+      expect(talk.className).toContain('composer-btn--recording')
+      expect(talk.getAttribute('title')).toBe('Talk: recording')
+
       fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
 
       vi.useFakeTimers()
@@ -2154,6 +2169,27 @@ describe('narration', () => {
       const posts = view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
       expect(posts).toHaveLength(1)
       expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: 'status please' })
+    })
+
+    it('marks the Listen toggle on and speaking while a clip plays', async () => {
+      speech.enabled = true
+      speech.part.mockResolvedValue(clip())
+      await renderReady({}, { page: page('e1', turn) })
+
+      const listen = await screen.findByRole('button', { name: 'Listen' })
+      expect(listen.getAttribute('aria-pressed')).toBe('false')
+      expect(listen.className).not.toContain('composer-btn--on')
+      expect(listen.getAttribute('title')).toBe('Listen: off')
+
+      fireEvent.click(listen)
+      expect(listen.getAttribute('aria-pressed')).toBe('true')
+      expect(listen.className).toContain('composer-btn--on')
+      expect(listen.getAttribute('title')).toBe('Listen: on')
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+      await act(async () => {})
+      expect(listen.className).toContain('composer-btn--speaking')
+      expect(listen.getAttribute('aria-pressed')).toBe('true')
     })
 
     it('narrates a reply that arrived during the turn once, after the run goes idle and the delay passes', async () => {

@@ -24,7 +24,33 @@
   min-width: 88px; border-color: transparent; background: var(--accent-working, var(--accent));
   color: #fff; font-size: 15px; font-weight: 600;
 }
-.composer-btn--recording { background: var(--accent-attention, var(--accent)); color: #000; }
+/* Two classes to beat `.composer-btn[aria-pressed="true"]` (0,2,0), else the
+   recording label goes light on the amber fill. */
+.composer-btn.composer-btn--recording { background: var(--accent-attention, var(--accent)); color: #000; }
+/* On state of a toggle (Listen / mic): filled so on and off differ at a glance. */
+.composer-btn.composer-btn--on {
+  border-color: var(--accent, var(--accent-working));
+  background: var(--accent, var(--accent-working));
+  color: var(--bg, #fff); font-weight: 700;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bg, #fff) 22%, transparent);
+}
+.composer-btn.composer-btn--recording.composer-btn--on {
+  border-color: var(--accent-attention, var(--accent));
+  background: var(--accent-attention, var(--accent)); color: #000;
+}
+/* A clip is playing: pulse the ring so "on" and "on and talking" look different. */
+@keyframes composer-speaking-ring {
+  0% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--accent-working)) 75%, transparent); }
+  70% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent, var(--accent-working)) 0%, transparent); }
+  100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--accent-working)) 0%, transparent); }
+}
+.composer-btn.composer-btn--speaking { animation: composer-speaking-ring 1.5s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .composer-btn.composer-btn--speaking {
+    animation: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, var(--accent-working)) 65%, transparent);
+  }
+}
 .composer-btn:disabled { opacity: 0.5; cursor: default; }
 .composer-field:focus-visible, .composer-btn:focus-visible { outline: 2px solid var(--accent, var(--accent-working)); outline-offset: 2px; }
 .composer-strip {

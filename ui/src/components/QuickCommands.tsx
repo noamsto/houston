@@ -162,6 +162,7 @@ export function QuickCommands({ address, agent, state, suggestion, onPrefill, ch
           </label>
           <textarea
             id="quick-suggested"
+            dir="auto"
             value={sheet}
             onChange={(e) => setSheet(e.target.value)}
             rows={3}

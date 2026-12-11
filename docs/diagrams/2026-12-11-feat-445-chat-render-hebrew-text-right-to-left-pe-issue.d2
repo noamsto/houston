@@ -1,0 +1,19 @@
+direction: down
+
+blocks: Free text in chat {
+  md: chatMarkdown.tsx
+  md.note: "p, li, h1-h6, blockquote, td, th"
+  plain: "ChatTab.tsx CollapsibleText\n+ LinkifiedText"
+  card: "RunCard.tsx\nrun title / summary"
+  composer: "ChatTab + MobileInputBar\ntextarea"
+}
+
+css: CSS {
+
+  inherit: "inherits <html> base direction = LTR"
+  align: "text-align: left\n(no text-align: start)"
+}
+
+blocks -> css: "no dir attribute in any\ncomponent (git grep)"
+css.inherit -> broken: "Hebrew paragraph stays\nleft-to-right: last period\nlands at the wrong end"
+css.align -> broken2: "alignment does not follow\nthe block's own direction"
