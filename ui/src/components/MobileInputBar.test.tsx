@@ -365,9 +365,11 @@ describe('MobileInputBar failed sends keep the draft', () => {
 })
 
 describe('MobileInputBar staged attachment', () => {
-  const pick = (name = 'a.png') => {
+  // Staging normalizes the image first, so the chip lands a tick after the pick.
+  const pick = async (name = 'a.png') => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['x'], name, { type: 'image/png' })] } })
+    await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
   }
   const sendWithImage = async () => {
     await act(async () => {
@@ -378,23 +380,23 @@ describe('MobileInputBar staged attachment', () => {
 
   it('refuses the /compact… prefill while an image is staged', async () => {
     render(<MobileInputBar address={runAddress} runAgent="claude" runState="idle" />)
-    pick()
+    await pick()
     await click(screen.getByRole('button', { name: 'Commands' }))
     await click(screen.getByRole('button', { name: '/compact…' }))
     expect((field() as HTMLTextAreaElement).value).toBe('')
     expect(screen.getByText('Clear the draft and attachment first, then tap /compact…')).toBeTruthy()
   })
 
-  it('picking a file stages a chip and does not call fetch', () => {
+  it('picking a file stages a chip and does not call fetch', async () => {
     render(<MobileInputBar address={runAddress} />)
-    pick()
+    await pick()
     expect(fetch).not.toHaveBeenCalled()
     expect(screen.getByTestId('staged-image').textContent).toContain('a.png')
   })
 
   it('x removes the chip and a following Send is Enter-only', async () => {
     render(<MobileInputBar address={runAddress} />)
-    pick()
+    await pick()
     fireEvent.click(screen.getByRole('button', { name: 'Remove attachment' }))
     expect(screen.queryByTestId('staged-image')).toBeNull()
     await click(sendBtn())
@@ -405,7 +407,7 @@ describe('MobileInputBar staged attachment', () => {
   it('Send posts text and image once, then clears the chip and field', async () => {
     render(<MobileInputBar address={runAddress} />)
     fireEvent.change(field(), { target: { value: 'look at this' } })
-    pick()
+    await pick()
     await sendWithImage()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(lastJSONRequest().body).toEqual({
@@ -417,15 +419,16 @@ describe('MobileInputBar staged attachment', () => {
     expect(field().value).toBe('')
   })
 
-  const pickMany = (...names: string[]) => {
+  const pickMany = async (...names: string[]) => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: names.map((n) => new File(['x'], n, { type: 'image/png' })) } })
+    await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(names.length))
   }
 
   it('two files in one pick show two chips; one Send posts both in order with the text', async () => {
     render(<MobileInputBar address={runAddress} />)
     fireEvent.change(field(), { target: { value: 'both' } })
-    pickMany('a.png', 'b.png')
+    await pickMany('a.png', 'b.png')
     expect(screen.getAllByTestId('staged-image')).toHaveLength(2)
     await sendWithImage()
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -444,7 +447,7 @@ describe('MobileInputBar staged attachment', () => {
   it('a failed send keeps both chips', async () => {
     vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 500 } as Response)
     render(<MobileInputBar address={runAddress} />)
-    pickMany('a.png', 'b.png')
+    await pickMany('a.png', 'b.png')
     await sendWithImage()
     expect(screen.getByTestId('send-error').textContent).toContain('HTTP 500')
     expect(screen.getAllByTestId('staged-image')).toHaveLength(2)
@@ -452,7 +455,7 @@ describe('MobileInputBar staged attachment', () => {
 
   it('removing one chip leaves the other, and Send posts only that one', async () => {
     render(<MobileInputBar address={runAddress} />)
-    pickMany('a.png', 'b.png')
+    await pickMany('a.png', 'b.png')
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove attachment' })[0])
     const chips = screen.getAllByTestId('staged-image')
     expect(chips).toHaveLength(1)
@@ -461,13 +464,13 @@ describe('MobileInputBar staged attachment', () => {
     expect(lastJSONRequest().body).toMatchObject({ images: [{ name: 'b.png' }] })
   })
 
-  it('a pick past the size cap keeps the files that fit and names how many were skipped', () => {
+  it('a pick past the size cap keeps the files that fit and names how many were skipped', async () => {
     render(<MobileInputBar address={runAddress} />)
     const big = new File(['x'], 'big.png', { type: 'image/png' })
     Object.defineProperty(big, 'size', { value: 40 * 1024 * 1024 })
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['x'], 'a.png', { type: 'image/png' }), big] } })
-    expect(screen.getAllByTestId('staged-image')).toHaveLength(1)
+    await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(1))
     expect(screen.getByTestId('send-error').textContent).toContain('1 file skipped')
   })
 
@@ -475,7 +478,7 @@ describe('MobileInputBar staged attachment', () => {
     vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 500 } as Response)
     render(<MobileInputBar address={runAddress} />)
     fireEvent.change(field(), { target: { value: 'look at this' } })
-    pick()
+    await pick()
     await sendWithImage()
     expect(screen.getByTestId('send-error').textContent).toContain('HTTP 500')
     expect(screen.getByTestId('staged-image')).toBeTruthy()
@@ -485,6 +488,66 @@ describe('MobileInputBar staged attachment', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(screen.queryByTestId('staged-image')).toBeNull()
     expect(field().value).toBe('')
+  })
+})
+
+describe('MobileInputBar pick still normalizing', () => {
+  it('Send does nothing while a picked image is still decoding', async () => {
+    let resolveBitmap!: (bitmap: ImageBitmap) => void
+    const decode = vi.fn(() => new Promise<ImageBitmap>((r) => { resolveBitmap = r }))
+    vi.stubGlobal('createImageBitmap', decode)
+    render(<MobileInputBar address={runAddress} />)
+    fireEvent.change(field(), { target: { value: 'look at this' } })
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['heic'], 'IMG_1234.HEIC', { type: 'image/heic' })] } })
+    // The decode goes through the stage queue, so it starts a tick after the pick.
+    await waitFor(() => expect(decode).toHaveBeenCalled())
+
+    // No chip yet, and a Send now would type a bare Enter into the agent's terminal.
+    await click(sendBtn())
+    expect(fetch).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('send-error')).toBeNull()
+    expect(screen.queryByTestId('staged-image')).toBeNull()
+
+    await act(async () => {
+      resolveBitmap({ width: 4000, height: 3000, close: () => {} } as unknown as ImageBitmap)
+    })
+    await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
+  })
+
+  it('keeps Send disabled while a second attach is still decoding after the first settles, then stages both', async () => {
+    const decodes: ((bitmap: ImageBitmap) => void)[] = []
+    const decode = vi.fn(() => new Promise<ImageBitmap>((r) => decodes.push(r)))
+    vi.stubGlobal('createImageBitmap', decode)
+    render(<MobileInputBar address={runAddress} />)
+    fireEvent.change(field(), { target: { value: 'look at this' } })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const pick = (name: string) =>
+      fireEvent.change(input, { target: { files: [new File(['heic'], name, { type: 'image/heic' })] } })
+    const send = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement
+    const bitmap = () => ({ width: 4000, height: 3000, close: () => {} }) as unknown as ImageBitmap
+
+    pick('IMG_1.HEIC')
+    await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+    // A second attach arrives while the first is still decoding; it queues behind it.
+    pick('IMG_2.HEIC')
+    await waitFor(() => expect(send().disabled).toBe(true))
+
+    // The first attach settling must not open the gate: the second is still decoding.
+    await act(async () => decodes[0](bitmap()))
+    expect(send().disabled).toBe(true)
+    fireEvent.click(send())
+    fireEvent.keyDown(field(), { key: 'Enter', ctrlKey: true })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('send-error')).toBeNull()
+
+    await act(async () => decodes[1](bitmap()))
+    await waitFor(() => expect(screen.getAllByTestId('staged-image')).toHaveLength(2))
+    const chips = screen.getAllByTestId('staged-image')
+    expect(chips[0].textContent).toContain('IMG_1')
+    expect(chips[1].textContent).toContain('IMG_2')
+    expect(send().disabled).toBe(false)
   })
 })
 

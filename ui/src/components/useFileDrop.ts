@@ -8,10 +8,13 @@ const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer
 
 /** Stages only images from a drop or paste; returns the error line for anything refused, else null.
  *  `stage` returns how many images the size cap refused. */
-export function stageDropped(files: File[], stage: (images: File[]) => number): string | null {
+export async function stageDropped(
+  files: File[],
+  stage: (images: File[]) => number | Promise<number>,
+): Promise<string | null> {
   const images = files.filter((f) => f.type.startsWith('image/'))
   const notImages = files.length - images.length
-  const overCap = images.length > 0 ? stage(images) : 0
+  const overCap = images.length > 0 ? await stage(images) : 0
   const parts = [
     overCap > 0 ? skippedMessage(overCap) : '',
     notImages > 0 ? `${notImages} file${notImages === 1 ? '' : 's'} skipped — only images can be attached` : '',
