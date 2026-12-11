@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -54,13 +55,34 @@ func newTranscriber(rawURL, model, key string) *transcriber {
 	}
 }
 
+// transcribeTiming carries one request's stage durations from the backend to
+// the log. A nil pointer is allowed: a backend fills what it can.
+type transcribeTiming struct {
+	Encode, Upstream time.Duration
+}
+
 // transcribeBackend turns a clip into text for handleTranscribe.
 type transcribeBackend interface {
 	maxClip() int64
 	// vocabTitles reports whether the backend may be sent free-text task
 	// titles in the vocabulary prompt.
 	vocabTitles() bool
-	transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (text string, status int, msg string)
+	transcribe(ctx context.Context, clip []byte, mediaType, prompt string, tm *transcribeTiming) (text string, status int, msg string)
+}
+
+// The backend labels the timing log carries. They are constants: nothing from
+// the request names a backend.
+const (
+	backendOpenAI = "openai"
+	backendGemini = "gemini"
+)
+
+// backendName labels the configured backend for the timing log.
+func backendName(t transcribeBackend) string {
+	if _, ok := t.(*geminiTranscriber); ok {
+		return backendGemini
+	}
+	return backendOpenAI
 }
 
 func (*transcriber) maxClip() int64 { return maxTranscribeClip }
@@ -69,8 +91,8 @@ func (*transcriber) maxClip() int64 { return maxTranscribeClip }
 // hint and do not follow instructions in it.
 func (*transcriber) vocabTitles() bool { return true }
 
-func (t *transcriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (string, int, string) {
-	return t.forward(ctx, clip, "clip"+audioExt(mediaType), prompt)
+func (t *transcriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string, tm *transcribeTiming) (string, int, string) {
+	return t.forward(ctx, clip, "clip"+audioExt(mediaType), prompt, tm)
 }
 
 // validateTranscribeURL accepts https anywhere and plain http only to a
@@ -173,49 +195,87 @@ func (s *Server) handleTranscribeInfo(w http.ResponseWriter, _ *http.Request) {
 // Houston adds the model and a vocabulary prompt built from its own run
 // registry. Nothing about the clip, prompt, transcript or key is logged.
 func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	tlog := &transcribeLog{}
+	defer tlog.emit(start)
+
 	t := s.transcribe
 	if t == nil {
+		tlog.status = http.StatusNotFound
 		http.NotFound(w, r)
 		return
 	}
+	tlog.backend = backendName(t)
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !strings.HasPrefix(mediaType, "audio/") {
+		tlog.status = http.StatusUnsupportedMediaType
 		http.Error(w, "content type must be audio/*", http.StatusUnsupportedMediaType)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, t.maxClip())
+	recvStart := time.Now()
 	clip, err := io.ReadAll(r.Body)
+	tlog.recv = time.Since(recvStart)
+	tlog.bytes = len(clip)
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
+			tlog.status = http.StatusRequestEntityTooLarge
 			http.Error(w, "clip too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		tlog.status = http.StatusBadRequest
 		http.Error(w, "could not read clip", http.StatusBadRequest)
 		return
 	}
 	if len(clip) == 0 {
+		tlog.status = http.StatusBadRequest
 		http.Error(w, "empty clip", http.StatusBadRequest)
 		return
 	}
 
 	var prompt string
 	if s.runs != nil {
+		promptStart := time.Now()
 		prompt = buildVocabulary(s.runs.Snapshot(), s.superName, t.vocabTitles())
+		tlog.prompt = time.Since(promptStart)
 	}
-	text, status, msg := t.transcribe(r.Context(), clip, mediaType, prompt)
+	var tm transcribeTiming
+	text, status, msg := t.transcribe(r.Context(), clip, mediaType, prompt, &tm)
+	tlog.encode, tlog.upstream = tm.Encode, tm.Upstream
+	tlog.status = status
 	if status != http.StatusOK {
 		slog.Warn("transcription failed", "status", status) //nolint:gosec // G706: status is an int the backend chose, not request text
 		http.Error(w, msg, status)
 		return
 	}
+	tlog.runes = utf8.RuneCountInString(text)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"text": text})
 }
 
+// transcribeLog accumulates one request's stage durations and outcome for a
+// single slog.Info call. It holds no clip, prompt, transcript or key, and the
+// backend is a constant label rather than anything the request chose.
+type transcribeLog struct {
+	backend              string
+	bytes, status, runes int
+	recv, prompt         time.Duration
+	encode, upstream     time.Duration
+}
+
+func (l *transcribeLog) emit(start time.Time) {
+	slog.Info("transcribe",
+		"backend", l.backend, "bytes", l.bytes, "recv", l.recv, "prompt", l.prompt,
+		"encode", l.encode, "upstream", l.upstream, "total", time.Since(start),
+		"status", l.status, "runes", l.runes,
+	)
+}
+
 // forward posts the clip as the multipart form OpenAI-shaped endpoints take.
 // On failure it returns the status and message houston answers with.
-func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt string) (text string, status int, msg string) {
+func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt string, tm *transcribeTiming) (text string, status int, msg string) {
+	encodeStart := time.Now()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	_ = mw.WriteField("model", t.model)
@@ -226,6 +286,9 @@ func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt
 	}
 	_, _ = part.Write(clip)
 	_ = mw.Close()
+	if tm != nil {
+		tm.Encode = time.Since(encodeStart)
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
@@ -238,7 +301,11 @@ func (t *transcriber) forward(ctx context.Context, clip []byte, filename, prompt
 		req.Header.Set("Authorization", "Bearer "+t.key)
 	}
 
+	upstreamStart := time.Now()
 	resp, err := t.client.Do(req) //nolint:gosec // G704: the operator names the endpoint
+	if tm != nil {
+		tm.Upstream = time.Since(upstreamStart)
+	}
 	if err != nil {
 		return failed(ctx)
 	}

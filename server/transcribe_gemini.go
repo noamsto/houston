@@ -54,12 +54,15 @@ func (*geminiTranscriber) maxClip() int64 { return maxGeminiClip }
 // Talk mode its output is sent to an agent.
 func (*geminiTranscriber) vocabTitles() bool { return false }
 
-func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string) (string, int, string) {
+func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaType, prompt string, tm *transcribeTiming) (string, int, string) {
 	mapped, ok := geminiAudioTypes[mediaType]
 	if !ok {
 		return "", http.StatusUnsupportedMediaType, "audio type not supported"
 	}
-	text, err := t.g.Transcribe(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt)
+	text, encode, upstream, err := t.g.TranscribeTimed(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt)
+	if tm != nil {
+		tm.Encode, tm.Upstream = encode, upstream
+	}
 	if err == nil {
 		return text, http.StatusOK, ""
 	}
