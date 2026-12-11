@@ -205,3 +205,44 @@ func TestSpeakableNoAngleBrackets(t *testing.T) {
 		}
 	}
 }
+
+func TestSpeakableClockTimes(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"hebrew quarter to", "נפגשים ב-14:45", []string{"נפגשים ב-רבע לשלוש אחר הצהריים"}},
+		{"english half past", "at 09:30", []string{"at half past nine"}},
+		{"hebrew minutes past", "הפגישה ב-16:20", []string{"הפגישה ב-ארבע ועשרים אחר הצהריים"}},
+		{"english minutes to", "23:40", []string{"twenty to twelve at night"}},
+		{"minutes after midnight", "00:05", []string{"five past twelve at night"}},
+		{"noon", "12:00", []string{"twelve"}},
+		{"hebrew noon", "בשעה 12:00", []string{"בשעה שתים עשרה"}},
+		{"quarter past", "08:15", []string{"a quarter past eight"}},
+		{"quarter to", "11:45", []string{"a quarter to twelve"}},
+		{"hour at night", "23:00", []string{"eleven at night"}},
+		{"utc suffix", "05:20Z", []string{"twenty past five at night UTC"}},
+		{"utc word", "05:20 UTC", []string{"twenty past five at night UTC"}},
+		{"seconds dropped", "14:45:30", []string{"a quarter to three in the afternoon"}},
+		{"one digit hour", "at 9:05", []string{"at five past nine"}},
+		{"two times", "from 14:45 to 16:20", []string{"from a quarter to three in the afternoon to twenty past four in the afternoon"}},
+		{"ratio stays", "ratio 3:1", []string{"ratio 3:1"}},
+		{"long ratio stays", "1:2:3", []string{"1:2:3"}},
+		{"version stays", "v10:5", []string{"v10:5"}},
+		{"file line stays", "see a.go:12", []string{"see a.go:12"}},
+		{"hour out of range stays", "24:00", []string{"24:00"}},
+		{"minute out of range stays", "12:60", []string{"12:60"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, truncated := Speakable(c.in)
+			if truncated {
+				t.Error("truncated = true")
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Speakable(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}
