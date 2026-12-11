@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendImages, sendKey, sendText, terminalKey, type TerminalAddress } from '../api/terminal'
-import { AttachButton, DropOverlay, SendButton, VoiceButton } from './ComposerControls'
+import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
 import { autoGrow, useVoiceInput } from './composerHooks'
 import type { ToolCall } from '../fleet/chatModel'
 import { QuickCommands } from './QuickCommands'
@@ -280,6 +280,8 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
                   ))}
                 </div>
               )}
+
+              {voice.transcribing && <TranscribingPanel />}
 
               <textarea
                 className="composer-field"

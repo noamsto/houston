@@ -214,6 +214,10 @@ type Server struct {
 	// speech narrates assistant messages; nil when none is configured.
 	speech *speech.Narrator
 
+	// voiceGender is the speaking voice's grammatical gender, "f" or "m";
+	// empty means unknown.
+	voiceGender string
+
 	// Background goroutines started by New run on ctx; Close cancels it and
 	// waits for them.
 	cancel    context.CancelFunc
@@ -308,12 +312,15 @@ type Config struct {
 	// GeminiKey turns on narration, and dictation through Gemini unless
 	// TranscribeURL is set or GeminiTranscribeModel is empty. GeminiURL is the
 	// Interactions endpoint; GeminiTTSModel and GeminiTTSVoice pick the spoken
-	// voice. Empty GeminiKey disables all of it. SuperName is the super agent's
+	// voice, and GeminiTTSVoiceGender is that voice's grammatical gender ("f"
+	// or "m", empty for unknown) which Talk stamps on the messages it sends.
+	// Empty GeminiKey disables all of it. SuperName is the super agent's
 	// display name.
 	GeminiURL             string
 	GeminiKey             string
 	GeminiTTSModel        string
 	GeminiTTSVoice        string
+	GeminiTTSVoiceGender  string
 	GeminiTranscribeModel string
 	// PronunciationsFile is an optional path of a `term = spoken` file;
 	// entries override the built-in lexicon. Empty means built-ins only.
@@ -419,6 +426,7 @@ func New(cfg Config) (*Server, error) {
 		transcribe:      transcribe,
 		speech:          narrator,
 		superName:       cfg.SuperName,
+		voiceGender:     cfg.GeminiTTSVoiceGender,
 
 		claudeModStore: modStore,
 		claudeMod:      modSrv,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchSpeechEnabled, fetchSpeechPart, resetSpeechEnabledForTest } from './speech'
+import { fetchSpeechEnabled, fetchSpeechPart, fetchVoiceGender, resetSpeechEnabledForTest } from './speech'
 
 function response(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return {
@@ -50,6 +50,28 @@ describe('fetchSpeechEnabled', () => {
 
     await expect(fetchSpeechEnabled()).resolves.toBe(false)
     await expect(fetchSpeechEnabled()).resolves.toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('fetchVoiceGender', () => {
+  it.each([
+    ['f', 'f'],
+    ['m', 'm'],
+  ] as const)('reads the feminine or masculine gender the server reports (%s)', async (wire, want) => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, { enabled: true, voice_gender: wire }))))
+    await expect(fetchVoiceGender()).resolves.toBe(want)
+  })
+
+  it.each([[''], ['x'], [null], [42]])('reports no gender for %j', async (voiceGender) => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, { enabled: true, voice_gender: voiceGender }))))
+    await expect(fetchVoiceGender()).resolves.toBeNull()
+  })
+
+  it('shares one request with the capability probe', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(response(200, { enabled: true, voice_gender: 'f' })))
+    vi.stubGlobal('fetch', fetchMock)
+    await Promise.all([fetchSpeechEnabled(), fetchVoiceGender()])
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

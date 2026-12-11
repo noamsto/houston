@@ -27,6 +27,10 @@ vi.mock('../components/composerHooks', async (importActual) => ({
 }))
 vi.mock('../api/terminal', () => ({ readPendingInput: vi.fn() }))
 vi.mock('../components/useComposerDraft', () => ({ appendDraft: vi.fn() }))
+const gender = vi.hoisted(() => ({ value: null as 'f' | 'm' | null }))
+vi.mock('../hooks/useVoiceGender', () => ({ useVoiceGender: () => gender.value }))
+const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), prime: vi.fn() }))
+vi.mock('./voiceCues', () => ({ cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime }))
 
 beforeEach(() => {
   voice.supported = true
@@ -35,6 +39,10 @@ beforeEach(() => {
   voice.transcribing = false
   voice.toggle = vi.fn()
   voice.cancel = vi.fn()
+  gender.value = null
+  cues.ready.mockClear()
+  cues.sent.mockClear()
+  cues.prime.mockReset()
   vi.mocked(readPendingInput).mockResolvedValue({ ok: true, text: '' })
   vi.mocked(appendDraft).mockClear()
 })
@@ -153,7 +161,7 @@ describe('useVoiceTalk', () => {
       await say()
       await tick(3000)
       expect(onSend).toHaveBeenCalledTimes(1)
-      expect(onSend).toHaveBeenCalledWith('merge the thing')
+      expect(onSend).toHaveBeenCalledWith('[voice] merge the thing')
     })
 
     it('is dimmed with the reason as a tooltip, shown as a hint only after a tap', () => {
@@ -200,14 +208,25 @@ describe('useVoiceTalk', () => {
 
     it('interrupts narration then toggles the recorder in the press, and holds', () => {
       const order: string[] = []
+      cues.prime.mockImplementation(() => { order.push('prime') })
       const n = narration({ listening: true, interrupt: vi.fn(() => { order.push('interrupt') }) })
       voice.toggle = vi.fn(() => { order.push('toggle') })
       const onHold = vi.fn()
       renderBar({ narration: n, onHold })
       fireEvent.click(talk())
-      expect(order).toEqual(['interrupt', 'toggle'])
+      expect(order).toEqual(['prime', 'interrupt', 'toggle'])
       expect(onHold).toHaveBeenCalledWith(true)
       expect(onHold).not.toHaveBeenCalledWith(false)
+    })
+
+    it('primes the cue context inside the pointer gesture, before it toggles the recorder', () => {
+      const order: string[] = []
+      cues.prime.mockImplementation(() => { order.push('prime') })
+      voice.toggle = vi.fn(() => { order.push('toggle') })
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      expect(cues.prime).toHaveBeenCalledTimes(1)
+      expect(order).toEqual(['prime', 'toggle'])
     })
 
     it('counts down 3 seconds and sends once at 0, then is ready for the next turn', async () => {
@@ -226,7 +245,7 @@ describe('useVoiceTalk', () => {
       expect(onSend).not.toHaveBeenCalled()
       await tick(1000)
       expect(onSend).toHaveBeenCalledTimes(1)
-      expect(onSend).toHaveBeenCalledWith('merge the thing')
+      expect(onSend).toHaveBeenCalledWith('[voice] merge the thing')
       expect(onHold).toHaveBeenLastCalledWith(false)
       expect(screen.queryByText('merge the thing')).toBeNull()
       expect(talk().disabled).toBe(false)
@@ -470,7 +489,7 @@ describe('useVoiceTalk', () => {
       expect(screen.getByText('Sending in 3')).toBeTruthy()
       await tick(10_000)
       expect(onSend).toHaveBeenCalledTimes(1)
-      expect(onSend).toHaveBeenCalledWith('second')
+      expect(onSend).toHaveBeenCalledWith('[voice] second')
     })
 
     it('sends each of two successive transcripts exactly once', async () => {
@@ -480,7 +499,7 @@ describe('useVoiceTalk', () => {
       await tick(3000)
       await say('two')
       await tick(3000)
-      expect(onSend.mock.calls).toEqual([['one'], ['two']])
+      expect(onSend.mock.calls).toEqual([['[voice] one'], ['[voice] two']])
     })
 
     it.each(['', '   \n'])('treats the transcript %j as no speech detected', async (spoken) => {
@@ -518,6 +537,232 @@ describe('useVoiceTalk', () => {
       r.update({})
       expect(onHold).toHaveBeenCalledWith(true)
       expect(onHold).not.toHaveBeenCalledWith(false)
+    })
+
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ')
+
+    it.each([
+      [5, 3],
+      [20, 5],
+      [40, 7],
+      [200, 7],
+    ])('gives a %i word transcript a %i second countdown', async (n, seconds) => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      await say(words(n))
+      expect(screen.getByText(`Sending in ${seconds}`)).toBeTruthy()
+      await tick((seconds - 1) * 1000)
+      expect(onSend).not.toHaveBeenCalled()
+      await tick(1000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops the countdown on Hold and sends nothing until Send now', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      await say()
+      await tick(1000)
+      fireEvent.click(screen.getByRole('button', { name: 'Hold' }))
+      expect(screen.queryByText(/Sending in/)).toBeNull()
+      expect(screen.getByText(/Held/)).toBeTruthy()
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(screen.getByText('merge the thing')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+      expect(onSend).toHaveBeenCalledTimes(1)
+      await tick(10_000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('holds when the transcript text is tapped', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      await say()
+      await tick(1000)
+      fireEvent.click(screen.getByTitle('Hold the countdown'))
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(screen.getByText('merge the thing')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByText('merge the thing')).toBeNull()
+    })
+
+    it('shows a transcribing panel from the moment the clip stops until the transcript lands', () => {
+      voice.transcribing = true
+      const r = renderBar({ narration: on() })
+      const panel = screen.getByText('Transcribing…')
+      expect(panel.getAttribute('aria-live')).toBe('polite')
+      voice.transcribing = false
+      r.update({})
+      expect(screen.queryByText('Transcribing…')).toBeNull()
+    })
+
+    it('sounds a ready cue when the countdown starts and a sent cue when the message leaves', async () => {
+      renderBar({ narration: on(), onSend: () => Promise.resolve(null) })
+      await say()
+      expect(cues.ready).toHaveBeenCalledTimes(1)
+      expect(cues.sent).not.toHaveBeenCalled()
+      await tick(3000)
+      expect(cues.sent).toHaveBeenCalledTimes(1)
+    })
+
+    it('stays silent and never marks the transcript when no countdown starts', async () => {
+      vi.mocked(readPendingInput).mockResolvedValue({ ok: true, text: 'typed' })
+      renderBar({ narration: on() })
+      await say()
+      expect(cues.ready).not.toHaveBeenCalled()
+      expect(cues.sent).not.toHaveBeenCalled()
+    })
+
+    it('sounds no cue while narration audio is playing', async () => {
+      renderBar({ narration: narration({ state: { id: 'a1', phase: 'playing' } }), onSend: () => Promise.resolve(null) })
+      await say()
+      await tick(3000)
+      expect(cues.ready).not.toHaveBeenCalled()
+      expect(cues.sent).not.toHaveBeenCalled()
+    })
+
+    it('records on press, and the release of a long hold stops it and transcribes', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const r = renderBar({ narration: on(), onSend })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      voice.listening = true
+      r.update({ narration: on(), onSend })
+      await tick(400)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+      voice.listening = false
+      voice.transcribing = true
+      r.update({ narration: on(), onSend })
+      await say('merge the thing')
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('cancels the recording when the finger slides off the button', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const onHold = vi.fn()
+      renderBar({ narration: on(), onSend, onHold })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      fireEvent.pointerMove(talk(), { pointerId: 1, clientX: 40, clientY: 40 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      fireEvent.pointerMove(talk(), { pointerId: 1, clientX: 10, clientY: 90 })
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      expect(onHold).toHaveBeenLastCalledWith(false)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(readPendingInput).not.toHaveBeenCalled()
+    })
+
+    it('keeps the tap toggle when the press is shorter than a tap', async () => {
+      const r = renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      voice.listening = true
+      r.update({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 2, clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(talk(), { pointerId: 2 })
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+    })
+
+    it('cancels the recording when the pointer is cancelled', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const onHold = vi.fn()
+      renderBar({ narration: on(), onSend, onHold })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      fireEvent.pointerCancel(talk(), { pointerId: 1 })
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      expect(onHold).toHaveBeenLastCalledWith(false)
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(readPendingInput).not.toHaveBeenCalled()
+    })
+
+    it('ignores a cancel or a release that belongs to another pointer', async () => {
+      const r = renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      voice.listening = true
+      r.update({ narration: on() })
+      await tick(400)
+      fireEvent.pointerCancel(talk(), { pointerId: 2 })
+      fireEvent.pointerUp(talk(), { pointerId: 2 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+    })
+
+    it('stops a long hold released before the recorder reports listening', async () => {
+      const r = renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      await tick(400)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      voice.listening = true
+      r.update({ narration: on() })
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+    })
+
+    it('toggles once when a press is followed by its own click', () => {
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      fireEvent.click(talk(), { detail: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+    })
+
+    it('ignores a click that trails a pointer release', () => {
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      fireEvent.click(talk(), { detail: 0 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends and clears the transcript even when a cue throws', async () => {
+      cues.sent.mockImplementationOnce(() => {
+        throw new Error('boom')
+      })
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const onHold = vi.fn()
+      renderBar({ narration: on(), onSend, onHold })
+      await say()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('merge the thing')).toBeNull()
+      expect(onHold).toHaveBeenLastCalledWith(false)
+    })
+
+    it('keeps the panel on Sending when the transcript text is tapped mid-send', async () => {
+      const onSend = vi.fn(() => new Promise<string | null>(() => {}))
+      renderBar({ narration: on(), onSend })
+      await say()
+      fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+      fireEvent.click(screen.getByTitle('Hold the countdown'))
+      expect(screen.getByText('Sending…')).toBeTruthy()
+      expect(screen.queryByText(/Held/)).toBeNull()
+    })
+
+    it('marks a Talk message with the narrator voice gender', async () => {
+      gender.value = 'f'
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      await say()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledWith('[voice f] merge the thing')
+    })
+
+    it('marks it with the bare voice marker when the gender is unknown', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      await say()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledWith('[voice] merge the thing')
     })
   })
 })
