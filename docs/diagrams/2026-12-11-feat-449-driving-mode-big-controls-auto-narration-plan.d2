@@ -7,8 +7,8 @@ chat: "ChatTab.tsx\nsuper + non-peer + terminal\nheader: Driving toggle" {
   wake: "useWakeLock.ts (new)\nrequest on entry,\nrelease on hide / exit" {style.stroke: green}
   status: "driving.ts (new)\nstorage + status labels" {style.stroke: green}
 }
-drive -> voice -> narr
-drive -> wake
-drive -> status
+chat.drive -> chat.voice -> chat.narr
+chat.drive -> chat.wake
+chat.drive -> chat.status
 send: "onSend\n[voice:driving] prefix"
-voice -> send
+chat.voice -> send

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { Run } from '../api/runs'
 import type { useNarration } from '../hooks/useNarration'
 import { useWakeLock } from '../hooks/useWakeLock'
@@ -26,13 +27,19 @@ export function DrivingView({ run, narration, narrationEnabled, voiceOn, latest,
   useWakeLock(voiceOn)
   const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE })
 
+  // The header holding the Driving toggle unmounts in the same commit that mounts this
+  // dialog, and removing the focused toggle would take the focus to <body> — so focus
+  // Exit after mount instead of relying on autoFocus during mount.
+  const exitRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => { exitRef.current?.focus() }, [])
+
   // `useVoiceTalk` returns null when it is disabled; TS cannot narrow on `voiceOn`.
   if (!talk) {
     return (
-      <div className="drive" role="dialog" aria-label="Driving mode">
+      <div className="drive" role="dialog" aria-modal="true" aria-label="Driving mode">
         <div className="drive-header">
           <h1 className="drive-title">Driving</h1>
-          <button type="button" className="drive-exit" onClick={onExit}>Exit</button>
+          <button type="button" className="drive-exit" ref={exitRef} onClick={onExit}>Exit</button>
         </div>
         <p className="drive-note" role="status">Voice controls are not available for this run — exit to review it.</p>
       </div>
@@ -46,10 +53,12 @@ export function DrivingView({ run, narration, narrationEnabled, voiceOn, latest,
   const talkLabel = mechanics.recording ? 'Listening — release to send' : mechanics.busy ? 'Transcribing…' : 'Hold to talk'
 
   return (
-    <div className="drive" role="dialog" aria-label="Driving mode">
+    // A modal: the chat behind it is out of the tab order, and Exit takes focus so
+    // the mode is dismissable from the keyboard alone.
+    <div className="drive" role="dialog" aria-modal="true" aria-label="Driving mode">
       <div className="drive-header">
         <h1 className="drive-title">Driving</h1>
-        <button type="button" className="drive-exit" onClick={onExit}>Exit</button>
+        <button type="button" className="drive-exit" ref={exitRef} onClick={onExit}>Exit</button>
       </div>
 
       <div className="drive-reply" dir="auto" aria-live="off">
@@ -59,9 +68,14 @@ export function DrivingView({ run, narration, narrationEnabled, voiceOn, latest,
       <p className="drive-status" role="status" aria-live="polite" data-state={status.state}>{status.label}</p>
 
       <div className="drive-actions">
-        <button type="button" className="drive-btn" onClick={narration.stop} disabled={narration.state.phase !== 'playing'}>Stop speaking</button>
-        <button type="button" className="drive-btn" onClick={() => { if (latest) narration.play(latest) }} disabled={!latest}>Replay last reply</button>
+        {/* Without a Gemini key `narration.play` returns at once and `stop` has nothing
+            to stop, so both buttons would do nothing at all — the owner gets no signal
+            that replies will not be spoken. */}
+        <button type="button" className="drive-btn" onClick={narration.stop} disabled={!narrationEnabled || narration.state.phase !== 'playing'}>Stop speaking</button>
+        <button type="button" className="drive-btn" onClick={() => { if (latest) narration.play(latest) }} disabled={!narrationEnabled || !latest}>Replay last reply</button>
       </div>
+
+      {!narrationEnabled && <p className="drive-note" role="status">Narration is unavailable on this server — replies are not spoken</p>}
 
       {panel && (
         <div className="drive-panel">

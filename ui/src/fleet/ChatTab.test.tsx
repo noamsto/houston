@@ -2371,7 +2371,9 @@ describe('narration', () => {
       // With Listen off, entering the mode shows the layout in place of the composer.
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Driving' }).getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByRole('dialog', { name: 'Driving mode' }).getAttribute('aria-modal')).toBe('true')
+      // The chat behind the overlay leaves the tab order, toggle included.
+      expect(screen.queryByRole('button', { name: 'Driving' })).toBeNull()
       expect(composerTalk()).toBeNull()
       expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
 
@@ -2540,6 +2542,72 @@ describe('narration', () => {
         expect(driveStatus().textContent).toBe('Listening')
       } finally {
         vi.useRealTimers()
+      }
+    })
+
+    it('warns that a question is waiting, and keeps Talk off, while a question is pending', async () => {
+      speech.enabled = true
+      // No pane state, so the wizard's picker is never on screen: before entry the
+      // `interactiveIds` gate is false, and entering unmounts the wizard entirely.
+      // The note has to come from the pending tool call, not from the mounted wizard.
+      await renderReady(superRun, {
+        page: page('e1', [userChunk('u1', 1, 'hi'), toolCall('q1', 2, 'AskUserQuestion', { title: 'Scope', status: 'in_progress' })]),
+        questionState: null,
+      })
+      expect(screen.queryByText('A question is waiting — exit driving to answer')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      expect(screen.getByText('A question is waiting — exit driving to answer')).toBeTruthy()
+      expect(driveTalk().hasAttribute('disabled')).toBe(true)
+    })
+
+    it('disables the Driving toggle while a transcript is in flight, so a mode switch cannot drop it', async () => {
+      stubRecorder()
+      const view = await renderReady(superRun, { page: page('e1', turn) })
+      const toggle = () => screen.getByRole('button', { name: 'Driving' }) as HTMLButtonElement
+
+      fireEvent.click(screen.getByRole('button', { name: /^Talk/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+
+      vi.useFakeTimers()
+      try {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(screen.getByText('Sending in 3')).toBeTruthy()
+        expect(toggle().disabled).toBe(true)
+        expect(toggle().getAttribute('title')).toBe('Driving mode: finish the recording first')
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        expect(posts(view.fetchMock)).toHaveLength(1)
+        expect(toggle().disabled).toBe(false)
+        expect(toggle().getAttribute('title')).toBe('Driving mode: off')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('says narration is unavailable, and disables the speaking controls, without a key', async () => {
+      // `speech.enabled` stays false throughout: a super run still drives and still talks.
+      await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+
+      expect(screen.getByText('Narration is unavailable on this server — replies are not spoken')).toBeTruthy()
+      expect((screen.getByRole('button', { name: 'Replay last reply' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByRole('button', { name: 'Stop speaking' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(driveTalk().hasAttribute('disabled')).toBe(false)
+    })
+
+    it('reopens in driving mode from the stored flag and stores the exit', async () => {
+      localStorage.setItem('houston-chat-driving:r1', 'true')
+      try {
+        await renderReady(superRun, { page: page('e1', turn) })
+        // No toggle was clicked: the mode comes from the mount-time read.
+        expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+        expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
+        expect(localStorage.getItem('houston-chat-driving:r1')).toBe('false')
+      } finally {
+        localStorage.removeItem('houston-chat-driving:r1')
       }
     })
   })

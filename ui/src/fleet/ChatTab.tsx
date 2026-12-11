@@ -702,7 +702,19 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     <>
       <RunStatusStrip run={run} now={now} />
       {superRun && (
-        <button type="button" className="chat-driving-toggle" aria-pressed={drivingOn} title={`Driving mode: ${drivingOn ? 'on' : 'off'}`} onClick={() => setDrivingMode(!drivingOn)}>Driving</button>
+        <button
+          type="button"
+          className="chat-driving-toggle"
+          aria-pressed={drivingOn}
+          // `hold` is set while a press, a recording, a countdown or a send is in flight;
+          // switching modes unmounts the composer's useVoiceTalk, which cancels the
+          // recording and its timer, so the transcript would be lost silently.
+          title={hold ? 'Driving mode: finish the recording first' : `Driving mode: ${drivingOn ? 'on' : 'off'}`}
+          disabled={hold}
+          onClick={() => setDrivingMode(!drivingOn)}
+        >
+          Driving
+        </button>
       )}
       {!(status === 'ready' && run.question?.kind === 'turn') && (
         <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} />
@@ -733,10 +745,16 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   return (
     <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
-      {header}
+      {/* Driving is a modal overlay: leaving the header mounted would keep the status
+          strip, the toggle, the question card and the permission bar in the tab order
+          behind it, where a keyboard user could answer a hidden prompt. */}
+      {!drivingOn && header}
 
       {drivingOn ? (
-        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} voiceOn={voiceOn} latest={latest} questionMode={questionMode} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
+        // `questionPending` is the data, not the mounted wizard: entering the mode
+        // unmounts the timeline (and so the wizard), which would empty `interactiveIds`
+        // and leave Talk typing into a live dialog.
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} voiceOn={voiceOn} latest={latest} questionMode={questionMode || questionPending} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
       ) : (
         <>
           <div className="chat-timeline-wrap">

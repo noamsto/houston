@@ -1335,6 +1335,7 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 .drive {
   position: fixed; inset: 0; z-index: 30;
   display: flex; flex-direction: column; gap: 10px;
+  overflow-y: auto; overscroll-behavior: contain;
   padding: calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
   background: var(--bg); color: var(--text); font-family: var(--font-ui);
 }
@@ -1383,5 +1384,6 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 .chat-driving-toggle {
   min-height: var(--tap); padding: 0 14px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--bg-raised); color: var(--text); font-size: 14px; font-weight: 600;
+  align-self: flex-end;
 }
 .chat-driving-toggle[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised)); color: var(--text-strong); }
