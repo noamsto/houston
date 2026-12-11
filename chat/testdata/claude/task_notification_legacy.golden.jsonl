@@ -1,0 +1,2 @@
+{"id":"0:0","seq":0,"ts":1704067260000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"\u003ctask-notification\u003ebuild finished\u003c/task-notification\u003e"}}],"_meta":{"origin":"task-notification"}}
+{"id":"269:0","seq":0,"ts":1704067261000,"sessionUpdate":"agent_message_chunk","content":[{"type":"content","content":{"type":"text","text":"Build is green."}}],"_meta":{"messageId":"m5"}}

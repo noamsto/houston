@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-var piFixtures = []string{"basic", "tools", "noise", "interrupted", "branch"}
+var piFixtures = []string{"basic", "tools", "noise", "interrupted", "branch", "custom_message"}
 
 func piFixturePath(name string) string {
 	return filepath.Join("testdata", "pi", name+".jsonl")
@@ -345,6 +345,64 @@ func TestPiToolWriteHasNoDiffAndImageResultIsPlaceholder(t *testing.T) {
 	}
 	if got := findText(u.Content); got != "[image]" {
 		t.Errorf("text = %q, want [image]", got)
+	}
+}
+
+// TestPiCustomMessageOrigin: pi's two harness-injected shapes — a
+// custom_message entry and a message with role "custom" — are turn
+// boundaries, not dropped lines; each names the entry it was appended to.
+func TestPiCustomMessageOrigin(t *testing.T) {
+	raw, err := os.ReadFile(piFixturePath("custom_message"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	updates, _, _, err := NewPi().Read(copyToTemp(t, t.TempDir(), "s1", raw), Cursor{})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	var custom []Update
+	var ownerText string
+	for _, u := range updates {
+		if u.SessionUpdate != SessionUpdateUserMessageChunk {
+			continue
+		}
+		if u.Meta["origin"] == "pi-custom" {
+			custom = append(custom, u)
+			continue
+		}
+		if u.Meta["entryId"] == "b1" {
+			ownerText = findText(u.Content)
+		}
+	}
+
+	if ownerText != "fix the flaky test" {
+		t.Errorf("owner chunk (entryId b1) text = %q", ownerText)
+	}
+	if len(custom) != 3 {
+		t.Fatalf("got %d pi-custom chunks, want 3 (c1, c2, c3): %+v", len(custom), updates)
+	}
+
+	// c1: a custom_message childed to the assistant entry a1.
+	if got := custom[0].Meta["parentId"]; got != "a1" {
+		t.Errorf("c1 parentId = %v, want a1", got)
+	}
+	if got := custom[0].Meta["customType"]; got != "hookyard" {
+		t.Errorf("c1 customType = %v, want hookyard", got)
+	}
+	if got := custom[0].Meta["entryId"]; got != "c1" {
+		t.Errorf("c1 entryId = %v, want c1", got)
+	}
+	// c2: hookyard's in-turn shape, childed to the owner prompt b2.
+	if got := custom[1].Meta["parentId"]; got != "b2" {
+		t.Errorf("c2 parentId = %v, want b2", got)
+	}
+	// c3: a message with role "custom".
+	if got := custom[2].Meta["entryId"]; got != "c3" {
+		t.Errorf("c3 entryId = %v, want c3", got)
+	}
+	if got := custom[2].Meta["parentId"]; got != "a3" {
+		t.Errorf("c3 parentId = %v, want a3", got)
 	}
 }
 

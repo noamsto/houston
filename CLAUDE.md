@@ -34,6 +34,9 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `GET /api/mode`, `GET /api/hosts` | Mode and `super_name` (the super agent's display name); local host + peers (both modes) |
 | `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; send a recorded clip to the configured backend (`-transcribe-url`, else Gemini) (both modes; never forwarded to peers) |
 | `GET /api/speech` | Narration capability and the speaking voice's grammatical gender, `{"enabled":bool,"voice_gender":"f"\|"m"\|""}` (both modes) |
+| `GET /api/push/vapid` | Web Push public key (`{"publicKey": "<base64url>"}`); the private half is never served (both modes; never forwarded to peers) |
+| `POST /api/push/subscribe`, `DELETE /api/push/subscribe` | Store/update (idempotent on `endpoint`, with `events` reply/needs-you) or remove a push subscription (both modes; never forwarded to peers) |
+| `POST /api/presence` | Visible-client heartbeat; a visible houston client suppresses push notifications (both modes; never forwarded to peers) |
 | `GET /api/runs*` | Run list + SSE stream (`/api/runs/stream`; `?scope=local`) |
 | `WS /api/runs/:id/terminal` | Run terminal I/O |
 | `POST /api/runs/:id/input` | Send text / key / image (text and image take `clear_first`) |
@@ -85,6 +88,7 @@ houston/
 ├── crewfeed/            # Crew-bus activity feed fold + store; stdlib only
 ├── crewview/            # crew dash view decode, action allowlist, stream supervisor; stdlib only
 ├── speech/              # Speakable text, Gemini TTS/transcribe client, clip cache, narrator; stdlib only
+├── push/                # Web Push: VAPID keys, subscription store, payload, endpoint validation (webpush-go, stdlib otherwise)
 ├── answer/              # Question/permission dialog parsing + key plans (pane text in, keys out)
 ├── agents/              # Agent type detection and parsing (claude-code, amp)
 ├── mode/                # Dispatcher vs tmux mode resolution; stdlib only
@@ -95,7 +99,7 @@ houston/
 ├── contrib/             # claude-mod (hooks module), pi-mod (read-only pi extension), opencode-plugin
 ├── scripts/             # claude-hook.sh, perf/ (load measurement), qa/ (end-to-end harness)
 ├── docs/                # reference/ (subsystem docs), superpowers/ (specs, plans), design/
-├── ui/                  # React frontend (Vite): src/{api,components,fleet,hooks,lib,theme}
+├── ui/                  # React frontend (Vite): src/{api,components,fleet,hooks,lib,theme}, public/ (manifest, sw.js, icons)
 ├── justfile, .air.toml, flake.nix, go.mod
 ```
 
@@ -187,6 +191,7 @@ Read the doc for the area you are changing before editing it.
 | [federation.md](docs/reference/federation.md) | changing peers, peer forwarding, `/api/hosts`, or dispatching onto a peer |
 | [security.md](docs/reference/security.md) | changing auth, Origin/Host checks or peer token handling |
 | [dev-and-qa.md](docs/reference/dev-and-qa.md) | running load fixtures, the QA harness, the Vite proxy, or full OpenCode setup |
+| [phone-app-and-notifications.md](docs/reference/phone-app-and-notifications.md) | Phone app and notifications: the PWA manifest, service worker and icons; Web Push (subscriptions, VAPID keys, payload, endpoint validation); the notifier's push triggers and owner-input stamps (`server/notify.go`), presence suppression, the icon badge (`ui/src/fleet/useAppBadge.ts`), or the SPA cache headers |
 
 Reference docs cite sections by their old CLAUDE.md heading (e.g. see "Claude mod"); headings are unchanged, so find the file by heading:
 
@@ -207,6 +212,11 @@ Design notes and plans: `docs/superpowers/` and `docs/design/`.
 
 ## Dependencies
 
-**Go:** `github.com/gorilla/websocket` and `github.com/fsnotify/fsnotify` (hub state-dir watcher) — the only external dependencies. Everything else is stdlib.
+**Go:** `github.com/gorilla/websocket` (pane/terminal WS) and `github.com/fsnotify/fsnotify` (hub
+state-dir watcher); `github.com/SherClockHolmes/webpush-go` v1.4.0 owns Web Push (VAPID signing and
+the POST), with `github.com/golang-jwt/jwt/v5` and `golang.org/x/crypto` as its indirect needs; and
+`github.com/noamsto/hookyard`, `github.com/noamsto/tmux-og/controlmode` and
+`github.com/noamsto/tmux-remux` are the hook-envelope and tmux modules. Every other package — including
+`chat/`, `crewfeed/`, `crewview/`, `speech/` and the `push/` store — is stdlib only.
 
 **React:** `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-web-links`, `react`, `react-dom`, `react-markdown`, `remark-gfm`, `remark-breaks`

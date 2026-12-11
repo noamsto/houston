@@ -12,6 +12,7 @@ tmp/
 *.jpeg
 *.png
 !docs/images/*.png
+!ui/public/icons/*.png
 
 # Claude Code
 .claude/

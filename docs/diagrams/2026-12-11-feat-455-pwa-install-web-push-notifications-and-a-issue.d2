@@ -1,0 +1,43 @@
+direction: down
+
+classes: {
+  svc: { style: { stroke: "#1565C0"; stroke-width: 2 } }
+  store: { shape: cylinder; style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  ext: { style: { stroke-dash: 4 } }
+}
+
+phone: iPhone home screen { class: ext
+  pwa: houston web app
+  launcher: favicon.svg only
+}
+
+houston: houston (Go) { class: svc
+  spa: SPAHandler
+  sse: /api/runs/stream
+  reg: runs.Registry { class: info
+    apply: Apply + settle
+  }
+  statedir: status dir { class: store
+    token: token
+    repos: repos.json
+  }
+}
+
+ui: ui/dist { class: ext
+  shell: Shell + useRuns
+  fleetview: FleetView badge
+}
+
+phone.launcher -> houston.spa: loads index.html (no manifest, no sw)
+ui.shell -> houston.sse: SSE
+houston.sse -> houston.reg: Subscribe (lossy fan-out)
+ui.fleetview -> ui.shell: needs-you count, only while open
+
+missing: MISSING { class: warn
+  no_outbound: no push path to the closed app
+  keys: no VAPID key, no subscription store
+  art: no 192/512 icons, no service worker
+}
+
+missing -> houston.reg: no consumer of run transitions
+missing.no_outbound -> phone: closed app hears nothing

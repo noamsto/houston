@@ -244,7 +244,12 @@ func (s *Server) handleRunAnswer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer unlock()
-		att.write(w, s.typeChoice(r.Context(), pane, in.Ordinal, in.Frame))
+		out := s.typeChoice(r.Context(), pane, in.Ordinal, in.Frame)
+		att.write(w, out)
+		// A delivered choice answered the dialog the owner was shown.
+		if out.code == http.StatusNoContent {
+			s.stampOwnerAsked(att.id)
+		}
 	default:
 		att.finish(w, http.StatusBadRequest, "unknown answer kind")
 	}
@@ -349,6 +354,13 @@ func (s *Server) answerTab(ctx context.Context, w http.ResponseWriter, att answe
 	out, capture, width := s.typeSteps(ctx, pane, steps)
 	if out.code != http.StatusNoContent || in.Kind == "submit" || !answer.Tabbed(qs) {
 		att.write(w, out)
+		// A 204 here is the answer delivered: a submit, or a step on a plain
+		// dialog that submits it. A tabbed step or back ends on a state read
+		// (writeState, 200) and must not stamp — the owner has not answered yet.
+		// No refusal (409/422/429/502/503) reaches 204, so none of them stamps.
+		if out.code == http.StatusNoContent && in.Kind != "back" {
+			s.stampOwnerAsked(att.id)
+		}
 		return
 	}
 	// A tabbed step or back ends on a landing check, which passes only on a

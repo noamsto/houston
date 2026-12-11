@@ -329,7 +329,10 @@ describe('WORKING_STATES', () => {
 })
 
 describe('listenCandidates', () => {
-  const asst = (id: string, seq: number, commentary = false): AssistantItem => ({ kind: 'assistant', id, text: id, commentary, seq })
+  const asst = (id: string, seq: number, commentary = false, narrate?: boolean): AssistantItem =>
+    narrate === undefined
+      ? { kind: 'assistant', id, text: id, commentary, seq }
+      : { kind: 'assistant', id, text: id, commentary, narrate, seq }
   const user: ChatItem = { kind: 'user', id: 'u', text: 'hi', seq: 5 }
 
   it('keeps live, new, non-commentary, un-narrated assistant items in seq order', () => {
@@ -350,6 +353,12 @@ describe('listenCandidates', () => {
   it('drops items at or below sinceSeq', () => {
     const out = listenCandidates([asst('a', 3), asst('b', 4)], new Set(['a', 'b']), new Set(), 3)
     expect(out.map((i) => i.id)).toEqual(['b'])
+  })
+
+  it('drops a harness-turn reply (narrate: false) and keeps one where narrate is absent', () => {
+    const items: ChatItem[] = [asst('wake', 4, false, false), asst('owner', 5)]
+    const out = listenCandidates(items, new Set(['wake', 'owner']), new Set(), 3)
+    expect(out.map((i) => i.id)).toEqual(['owner'])
   })
 })
 
