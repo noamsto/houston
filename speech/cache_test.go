@@ -210,6 +210,14 @@ func TestGetTimedCreatorAndJoiner(t *testing.T) {
 	if creator.Wait <= 0 {
 		t.Errorf("creator: Wait = %v, want > 0", creator.Wait)
 	}
+	// The creator's synthesis wrote the clip to the t.TempDir cache and scanned
+	// it for eviction, so both stages took measurable time.
+	if creator.Store <= 0 {
+		t.Errorf("creator: Store = %v, want > 0 (its synthesis wrote the clip)", creator.Store)
+	}
+	if creator.Evict <= 0 {
+		t.Errorf("creator: Evict = %v, want > 0 (its synthesis evicted after the write)", creator.Evict)
+	}
 	if !joiner.Shared {
 		t.Error("joiner: Shared = false, want true")
 	}

@@ -494,6 +494,11 @@ func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	if d, err := time.ParseDuration(line["split"]); err != nil || d <= 0 {
 		t.Errorf("200 line split = %q, want a non-zero duration", line["split"])
 	}
+	for _, stage := range []string{"store", "evict"} {
+		if d, err := time.ParseDuration(line[stage]); err != nil || d <= 0 {
+			t.Errorf("200 line %s = %q, want a non-zero duration", stage, line[stage])
+		}
+	}
 
 	before = buf.String()
 	rec = doSpeech(t, s, "epoch="+chatEpoch+"&seq=3")
@@ -504,7 +509,7 @@ func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	if len(hits) != 1 {
 		t.Fatalf("got %d narration clip lines for the cached request, want 1: %q", len(hits), buf.String())
 	}
-	for k, want := range map[string]string{"cache": "hit", "model": "0s", "decode": "0s"} {
+	for k, want := range map[string]string{"cache": "hit", "model": "0s", "decode": "0s", "store": "0s", "evict": "0s"} {
 		if got := hits[0][k]; got != want {
 			t.Errorf("cache-hit line %s = %q, want %q", k, got, want)
 		}
@@ -525,6 +530,9 @@ func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	}
 	if got := failed[0]["status"]; got != "502" {
 		t.Errorf("502 line status = %q, want 502", got)
+	}
+	if got := failed[0]["cache"]; got != "none" {
+		t.Errorf("502 line cache = %q, want none (no clip was read or made)", got)
 	}
 
 	out := buf.String()

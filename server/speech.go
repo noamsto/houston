@@ -233,9 +233,13 @@ func (l *speechLog) addClip(clip speech.Clip) {
 }
 
 func (l *speechLog) emit(start time.Time) {
+	cache := l.cache
+	if cache == "" {
+		cache = "none" // no clip was read or made
+	}
 	slog.Info("narration clip",
 		"run", l.run, "part", l.part, "parts", l.parts, "truncated", l.truncated,
-		"runes", l.runes, "bytes", l.bytes, "cache", l.cache,
+		"runes", l.runes, "bytes", l.bytes, "cache", cache,
 		"split", l.split, "wait", l.wait, "model", l.model, "decode", l.decode,
 		"store", l.store, "evict", l.evict, "total", time.Since(start), "status", l.status,
 	)
