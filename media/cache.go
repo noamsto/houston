@@ -8,10 +8,9 @@ package media
 // comparable Go value — so it is a derived signature string of everything the
 // listing reads: the ids, session, worktree, manifest dir, transcript, engine,
 // limit and roots, plus the manifest candidates' and the transcript's
-// (path, size, mtime). That last part is what makes the cache correct rather
-// than merely fast: an appended manifest line changes the stat, so the next
-// request is a miss and the new image shows up, while the TTL only ever covers
-// an unchanged stat — where nothing changed anyway.
+// (path, size, mtime). An appended manifest line changes that stat, so the next
+// request is a miss and the new image shows up; the TTL only ever covers an
+// unchanged stat, where nothing changed anyway.
 //
 // A nil *Cache is a working pass-through: the server holds a *Cache and degrades
 // to no caching when it has none, so every method tolerates a nil receiver.

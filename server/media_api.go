@@ -213,12 +213,8 @@ func (s *Server) mediaEntries(o media.Options) ([]media.Entry, error) {
 // The open itself is judged too, and judged for identity: it refuses to follow
 // a symlink (O_NOFOLLOW) and refuses to block on a FIFO (O_NONBLOCK), then
 // re-checks the regular-file rule and the size cap on the file it actually
-// opened — and compares that descriptor's stat with the os.FileInfo
-// media.Resolve admitted (os.SameFile). Containment was decided on the path
-// Resolve resolved, so a swap in the window before the open — of the final
-// component, which the flags already refuse, or of an intermediate directory
-// of the path, which they cannot — must not serve bytes from another inode:
-// the file that is served is the very file that was admitted.
+// opened, and refuses a descriptor that is not the file media.Resolve admitted
+// (os.SameFile).
 func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 	run, o, ok := s.mediaRun(w, r)
 	if !ok {

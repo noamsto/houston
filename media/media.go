@@ -103,11 +103,10 @@ func roots(o Options) []Root {
 // an escape as ".." or "../…"; a directory is not a regular file, and a root that
 // does not exist admits nothing.
 //
-// info is the file that was admitted, identity and all: the caller that opens
-// path can compare it with the descriptor's own stat (os.SameFile) and prove the
-// bytes it holds are the file this judgement admitted. That is what closes the
-// window in which an intermediate directory of path is swapped for a symlink
-// leaving the roots: the name still resolves, but to another inode.
+// info is the file that was admitted, identity and all: a caller that opens
+// path can compare it with the descriptor's own stat (os.SameFile) and refuse a
+// descriptor that is not this file, so a path swapped for another inode between
+// this judgement and the open is refused rather than served.
 func allowedPath(p string, rs []Root) (resolved string, info os.FileInfo, ok bool) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -202,8 +201,6 @@ const defaultLimit = 200
 // It never fails on an unreadable source: a manifest that is absent or owned by
 // another pane, and a transcript that is missing or unparseable, each contribute
 // nothing, so a run with no media gets an empty listing rather than an error.
-// The error result exists for the caller's symmetry with the serving step; there
-// is no failure List could report.
 func List(o Options) ([]Entry, error) {
 	return entriesOf(rowsFor(o)), nil
 }

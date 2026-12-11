@@ -1,0 +1,18 @@
+direction: down
+title: "houston media — today (the gap)" { near: top-center }
+
+agent: "agent produces a diagram\nor Reads a screenshot" { class: accent }
+
+aeye: "aeye adapter\nappends <server pid>-<pane>.jsonl\n(path, vector, ts, name)" { class: info }
+transcript: "chat.Reader flattens\nthe image block\nto the text \"[image]\"" { class: info }
+
+chat: "houston ChatTab\nrenders that text" { class: warn }
+noapi: "no media route\nnothing serves the file" { class: warn }
+owner: "owner on an iPhone\nnever sees the image" { class: warn }
+
+agent -> aeye
+agent -> transcript: "tool_use + image result"
+transcript -> chat: "placeholder only" { class: warn }
+aeye -> noapi: "manifest unread" { class: warn }
+chat -> owner
+noapi -> owner: "no thumbnail, no gallery" { class: warn }

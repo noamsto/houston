@@ -20,31 +20,19 @@ import (
 // engine chat.For does not know (codex, cursor, amp — the hub still answers
 // Transcript for their hook sessions) contributes nothing rather than failing
 // the listing. A read error is the same kind of silence, and is logged unless
-// the transcript is merely absent: a transcript houston cannot parse must not
-// take the manifest half of the gallery down with it, but "this run has no
-// media" and "the transcript could not be read" must stay distinguishable.
+// the transcript is merely absent, so "this run has no media" and "the
+// transcript could not be read" stay distinguishable.
 //
-// Two shapes are picked out of the replayed updates:
+// Claude's own image blocks render as the bare text "[image]" (joinTextBlocks,
+// piText), so an attachment with no path lists nothing. An update whose TS is 0
+// (the readers' "unparseable" value) falls back to the transcript file's own
+// mtime, the way a manifest row without a usable ts falls back to its file, so
+// no entry is placed before the whole thread.
 //
-//   - a tool_call (not tool_call_update — the same call would otherwise list
-//     twice) whose Locations[].Path is an absolute path with an image
-//     extension: Source is Meta["tool"], the tool name, else "tool";
-//   - a user_message_chunk whose text names an absolute image path: an upload,
-//     Source "upload". Claude's own image blocks render as the bare text
-//     "[image]" (joinTextBlocks, piText), so an attachment with no path lists
-//     nothing.
-//
-// Both anchor on the update's ID, so Chat can place the thumbnail next to the
-// row that carried it. An update whose TS is 0 (the readers' "unparseable"
-// value) falls back to the transcript file's own mtime, the way a manifest row
-// without a usable ts falls back to its file — an entry is never placed before
-// the whole thread.
-//
-// Every path goes through allowedPath, so a relative path, a path outside the
-// roots, and a symlink that leaves one are dropped here, before they can reach
-// a listing. A path the transcript mentions twice is listed once, at its first
-// mention; the merged List dedupes this source against the manifest's the same
-// way, by the resolved path Entry.ID is hashed from.
+// Every path goes through allowedPath, and a path the transcript mentions twice
+// is listed once, at its first mention; the merged List dedupes this source
+// against the manifest's the same way, by the resolved path Entry.ID is hashed
+// from.
 func transcriptRows(o Options) []row {
 	r := chat.For(o.Engine)
 	if r == nil || o.Transcript == "" {

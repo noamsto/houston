@@ -1,0 +1,23 @@
+direction: down
+title: "houston media — with this change" { near: top-center }
+
+agent: "agent produces a diagram\nor Reads a screenshot" { class: accent }
+
+aeye: "aeye manifest\n<key>.jsonl + .owner" { class: info }
+transcript: "chat.Reader updates\nLocations + user text" { class: info }
+
+media: "media.List / media.Resolve\nmerge by resolved path\nallowed roots · 4 variants\nTTL cache" { class: good }
+api: "GET /api/runs/{id}/media\nGET …/media/{id}/{variant}\nSVG CSP · immutable cache" { class: good }
+peer: "peer relay forwardRaw\nbytes streamed" { class: info }
+
+ui: "ChatTab inline strip\nMedia tab · MediaLightbox\n(dark/light, pinch, swipe)" { class: good }
+owner: "owner sees the image\nwhere it was produced" { class: good }
+
+agent -> aeye
+agent -> transcript
+aeye -> media
+transcript -> media
+media -> api
+api -> ui
+api -> peer: "peer run"
+ui -> owner: "thumbnail + viewer" { class: good }
