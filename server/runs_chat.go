@@ -78,23 +78,28 @@ func (s *Server) chatSourceFor(run runs.Run) chatSource {
 	if err == nil && thread != nil {
 		return thread
 	}
-	if err == nil && shape.older > 0 && !shape.prompt {
-		// The chain has older segments but the live transcript has no first user
-		// turn yet: the window between a handoff writing its bookkeeping lines and
-		// the handoff prompt landing. This is not a degradation — the next request
-		// builds the thread — so nothing is logged and the once-per-run guard is
-		// left for a real outcome. Logging it would be worse than noise: the line
-		// would describe this chain as one segment and burn the guard.
+	if err == nil && shape.scanned && !shape.prompt {
+		// A scan ran and the live transcript has no first user turn yet: the window
+		// between a handoff writing its bookkeeping lines and the handoff prompt
+		// landing. This is not a degradation — the next request builds the thread —
+		// so nothing is logged and the once-per-run guard is left for a real outcome.
+		// Logging it would be worse than noise: the line would describe this chain as
+		// one segment and burn the guard. No `older > 0` condition: a crew's FIRST
+		// handoff has no older segment yet, and that most transient window of all is
+		// the one that would log the phantom line.
+		//
+		// A live transcript that can never be read is NOT this window: the scan answers
+		// the reader's failure as err, which falls through to the line below.
 		return s.chat
 	}
 	// The chain's shape as the scan found it, so the line describes the real
 	// chain even when no thread could be built: segments counts every transcript
 	// in it (the older ones plus the live session) and matched the older ones. A
-	// scan that could not run at all — the directory cannot be listed, no reader
-	// for the agent — counts nothing. The error is the scan's own; it is never
-	// transcript, prompt or task text.
+	// scan that could not run at all — the directory cannot be listed or does not
+	// exist, no reader for the agent — counts nothing, so a zero is the shape of
+	// "nothing was scanned" and one is always a real chain of one live session.
 	segments, matched := 0, 0
-	if err == nil {
+	if err == nil && shape.scanned {
 		segments, matched = shape.older+1, shape.older
 	}
 	// One line per run id per process: a poll must not flood the log, and the
@@ -358,11 +363,12 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 			// epoch a fresh build names, so no separate chainMoved probe is needed);
 			// an error resolves to a reset, the same fail-closed answer.
 			//
-			// The cost is one resolution per tick per open stream: a thread rebuild
-			// is the cached chain scan (a stat and one cached classification per
-			// older file, and the live classification cached on (path, hub epoch))
-			// plus one hub page for the live segment's count. A hub-served run pays
-			// a single mode check.
+			// The cost is one resolution per tick per open stream: the chain scan. That is
+			// one os.ReadDir of the live session's project directory, plus — per *.jsonl
+			// in it — one os.Stat and one memoized canonical path (the symlink walk is
+			// done once per spelling per process, not per tick), plus a first-line hash
+			// for a file the head cache answers without a version entry, plus one hub
+			// page for the live segment's count. A non-super run pays a mode check.
 			if e, err := s.chatSourceFor(cur).ChatEpoch(cur.Session); err != nil || e != epoch {
 				reset()
 				return

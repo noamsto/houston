@@ -504,10 +504,100 @@ func TestScanChain(t *testing.T) {
 			{path: piPendingF, count: 1, startTS: tsMillis(t, "2026-12-01T09:00:01Z")},
 		})
 	})
+	// (m) a live transcript that cannot be read at all is an error, not the
+	// transient "its first user turn has not landed yet": the caller must be able to
+	// tell a prompt that is still coming from a file that will never be readable.
+	t.Run("m unreadable live transcript is an error", func(t *testing.T) {
+		dir := t.TempDir()
+		oldF := filepath.Join(dir, "old.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+		writeTranscript(t, oldF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		// A dangling symlink is the one file os.Open refuses: a directory would be
+		// opened (the reader's read loop then swallows the read error as no lines).
+		if err := os.Symlink(filepath.Join(dir, "gone.jsonl"), liveF); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err == nil {
+			t.Fatal("scanChain with an unreadable live transcript = no error, want the reader's failure")
+		}
+		// The older segments the scan already matched survive the failure: the
+		// error is the live file's, not the chain's.
+		wantSegments(t, older, []segment{
+			{path: oldF, count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+		})
+	})
+
+	// (n) an older transcript that cannot be read is a skip, never the scan's
+	// error: one unreadable file in the project directory must not fail the owner's
+	// chain, and the other segments still compose.
+	t.Run("n unreadable older transcript is a skip", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can read a 0000 file")
+		}
+		dir := t.TempDir()
+		unreadableF := filepath.Join(dir, "unreadable.jsonl")
+		goodF := filepath.Join(dir, "good.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+		writeTranscript(t, unreadableF,
+			claudeUserLine("2026-11-01T09:00:00Z", claudeHandoff(crew)),
+		)
+		writeTranscript(t, goodF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+		if err := os.Chmod(unreadableF, 0o000); err != nil {
+			t.Fatalf("chmod %s: %v", unreadableF, err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(unreadableF, 0o600) })
+
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain with an unreadable older transcript: %v, want a skip", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: goodF, count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+		})
+	})
+
+	// (o) a path's canonical spelling is memoized: the readlink chain is walked
+	// once per spelling, not once per scan per file, which is what keeps the
+	// per-tick chain scan off the filesystem.
+	t.Run("o canonical path memoized", func(t *testing.T) {
+		dir := t.TempDir()
+		realF := filepath.Join(dir, "real.jsonl")
+		aliasF := filepath.Join(dir, "alias.jsonl")
+		writeTranscript(t, realF, claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)))
+		if err := os.Symlink(realF, aliasF); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		want, err := filepath.EvalSymlinks(realF)
+		if err != nil {
+			t.Fatalf("EvalSymlinks %s: %v", realF, err)
+		}
+		if got := canonicalChainPath(aliasF); got != want {
+			t.Fatalf("canonicalChainPath(%q) = %q, want the resolved %q", aliasF, got, want)
+		}
+
+		// The alias goes away: a fresh walk would fall back to the alias's own
+		// spelling. The memoized answer survives, which is the proof that the walk is
+		// off the repeated path.
+		if err := os.Remove(aliasF); err != nil {
+			t.Fatalf("remove %s: %v", aliasF, err)
+		}
+		if got := canonicalChainPath(aliasF); got != want {
+			t.Fatalf("canonicalChainPath(%q) after the alias went away = %q, want the memoized %q", aliasF, got, want)
+		}
+	})
 }
 
-// chainOlderEntry and chainHeadEntry read the two classification caches under
-// the chain mutex, so a case can tell a cached classification from a re-decode.
+// chainOlderEntry, chainHeadEntry and chainCanonEntry read the chain's caches
+// under the chain mutex, so a case can tell a cached answer from a fresh lookup.
 func chainOlderEntry(path string) (fileClass, bool) {
 	chainMu.Lock()
 	defer chainMu.Unlock()

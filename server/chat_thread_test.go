@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -548,9 +549,10 @@ func TestChatThread(t *testing.T) {
 			t.Fatalf("buildThread = %+v err %v, want (nil, nil) while the live session has no prompt", th, err)
 		}
 		// The shape is what tells this window from a chain that is really gone:
-		// one older segment matched, and no live turn to place the marker at.
-		if shape.older != 1 || shape.prompt {
-			t.Fatalf("shape = %+v, want 1 older segment and no live prompt", shape)
+		// the scan ran, one older segment matched, and there is no live turn to
+		// place the marker at.
+		if shape.older != 1 || shape.prompt || !shape.scanned {
+			t.Fatalf("shape = %+v, want a scan that ran, 1 older segment and no live prompt", shape)
 		}
 
 		// The prompt lands: the thread is built, with the live segment's start.
@@ -620,13 +622,59 @@ func TestChatThread(t *testing.T) {
 		if err != nil || th != nil {
 			t.Fatalf("buildThread = %+v err %v, want (nil, nil) for today's behavior", th, err)
 		}
-		if shape.older != 0 || !shape.prompt {
-			t.Fatalf("shape = %+v, want the live session alone with its prompt", shape)
+		if shape.older != 0 || !shape.prompt || !shape.scanned {
+			t.Fatalf("shape = %+v, want a scan that ran, the live session alone with its prompt", shape)
 		}
 		// A crew id the files do not name is the same answer.
 		fx := newThreadFixture(t)
 		if th, _, err := buildThread(fx.src, chatSID, "other-crew", "claude"); err != nil || th != nil {
 			t.Fatalf("buildThread for another crew = %+v err %v, want (nil, nil)", th, err)
+		}
+	})
+
+	// An engine houston has no chat reader for cannot have a chain at all. The
+	// shape must say so — nothing was scanned — instead of reading as one
+	// segment that happens to match nothing, which is what a real one-segment
+	// chain looks like.
+	t.Run("an engine with no chat reader is no shape", func(t *testing.T) {
+		fx := newThreadFixture(t)
+		if chat.For("amp") != nil {
+			t.Fatal("chat.For(amp) is a reader, want an engine without one for this case")
+		}
+		th, shape, err := buildThread(fx.src, chatSID, threadCrew, "amp")
+		if err != nil || th != nil {
+			t.Fatalf("buildThread(amp) = %+v err %v, want (nil, nil)", th, err)
+		}
+		if shape != (threadShape{}) {
+			t.Fatalf("shape = %+v, want the zero shape: nothing was scanned", shape)
+		}
+	})
+
+	// A live transcript houston cannot read is a real failure, told apart from
+	// the transient "no first user turn yet": the build answers the error, so the
+	// chat route can log it instead of waiting forever for a prompt that is never
+	// coming.
+	t.Run("a live transcript that cannot be read is an error", func(t *testing.T) {
+		dir := t.TempDir()
+		livePath := filepath.Join(dir, "s-live.jsonl")
+		oldPath := filepath.Join(dir, "s-old.jsonl")
+		writeTranscript(t, oldPath,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(threadCrew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		// A dangling symlink: the path is named, but there is no file behind it for
+		// the reader to open.
+		if err := os.Symlink(filepath.Join(dir, "gone.jsonl"), livePath); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		f := newFakeChat(2)
+		f.path = livePath
+		th, _, err := buildThread(f, chatSID, threadCrew, "claude")
+		if err == nil {
+			t.Fatalf("buildThread = %+v with no error, want the reader's failure for an unreadable live transcript", th)
+		}
+		if th != nil {
+			t.Errorf("buildThread = %+v, want no thread on a failed read", th)
 		}
 	})
 }

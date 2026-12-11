@@ -77,7 +77,7 @@ sessions — see "The super crew's thread". Design and measured per-engine mappi
   over `after`, so a native EventSource reconnect resumes with no gap), `reset`
   then EOF on an epoch mismatch, a cursor the ring can't serve, the run's
   Session changing, the freshly resolved source's epoch differing from the
-  cursor's (both re-checked every 2 s, `server/runs_chat.go:337`), including a
+  cursor's (both re-checked every 2 s by `handleRunChatStream`'s check tick), including a
   super crew's chain moving (an older transcript rewritten — an error resolving
   the source resets too, fail-closed), or the session going away; the first pull after every connect always sends an `updates` event, `[]` when nothing is missed, so the UI can tell the catch-up batch from live ticks (only the newest update of the catch-up is marked live and animates, `useRunChat`); an idle
   stream gets a named `ping` event every 25 s (see "Stream liveness");
@@ -113,7 +113,7 @@ narration reads them, while the composer still types into the live pane.
   <id>`; the id runs to the next non-word rune (`!letter, !digit, !'_', !'-'`), so crew `1-2` never
   matches `1-20`. Segments are ordered by that turn's time, ascending, and a segment whose time
   cannot be parsed (`startTS == 0`) sorts **last** — a missing time is never treated as the oldest
-  (`server/chat_chain.go:178`); the live file is never one of them (it is the live segment) and a
+  (`scanChainEpoch`'s sort); the live file is never one of them (it is the live segment) and a
   file listed twice is deduped by its resolved path.
 - **Why the scan, not the bus or the store**: crew bus `dispatch`/`resume` rows carry
   `engine_session` per *branch* (`runs/crewjoin.go`), i.e. for workers — the super dispatcher's own
@@ -143,7 +143,7 @@ narration reads them, while the composer still types into the live pane.
 - **Boundary marker**: a `user_message_chunk` with empty text, `_meta.origin` `session-start`, `ts` =
   that segment's first user turn time, `id` `session-start:<segment key>`. The UI's `DIVIDER_LABELS`
   renders it as the quiet `new session · HH:MM` divider, or a bare `new session` when `ts` is 0 (an
-  unparseable time, so no fabricated clock is shown) (`ui/src/fleet/chatModel.ts:168`, the time from
+  unparseable time, so no fabricated clock is shown) (`buildItems`' divider branch; the time from
   `clock()`, the local clock like `CrewFeedList.tsx`).
 - **Hidden handoff turn**: a segment's first user turn is emitted with `_meta.hidden` `handoff` when
   it names this crew — **display-only**: `buildItems` skips it, the seq stays exact, and nothing
@@ -154,26 +154,30 @@ narration reads them, while the composer still types into the live pane.
 - **Routes**: unchanged in shape — `/chat`, `/chat/stream`, `/chat/tool/{callId}` and `/chat/speech` all
   go through the run's source, `/chat/tool` searches the live segment then the older ones
   newest-first, and speech folds over the global axis, so an earlier session's message can be
-  played. The stream's 2 s check **re-resolves** the run's source and compares *that* source's epoch
-  with the cursor's, resetting on a mismatch or an error (`server/runs_chat.go:366`) — so it covers a
-  new session on the run, a thread appearing (a handoff whose prompt has not landed yet serves the
-  hub, then the thread), a thread going away, and a chain move inside the thread (an older
-  transcript rewritten). A thread's epoch is fixed at build time (`server/chat_thread.go:163`) and
-  `ChatSince` compares against it (`:303`), so a move is caught by the fresh resolution, never by the
-  constant in the stream.
+  played. The stream's 2 s check (`handleRunChatStream`'s check tick) **re-resolves** the run's
+  source and compares *that* source's epoch with the cursor's, resetting on a mismatch or an error —
+  so it covers a new session on the run, a thread appearing (a handoff whose prompt has not landed
+  yet serves the hub, then the thread), a thread going away, and a chain move inside the thread (an
+  older transcript rewritten). A thread's epoch is fixed at build time (`chatThread.epoch`) and
+  `chatThread.ChatSince` compares against it, so a move is caught by the fresh resolution, never by
+  the constant in the stream.
 - **Degradation**: no transcript path, an unreadable directory, a chain of one segment, or a file
   that fails to parse (that segment is dropped, not an error) → the plain hub, exactly today's page,
-  stream and epoch. Not a degradation and so **not logged**: the live transcript has no first user
-  turn yet — the window between a handoff's bookkeeping lines and its prompt — where chat serves the
-  plain hub and the thread appears once the prompt lands (`server/runs_chat.go:81`). The real
-  fallbacks are logged once per run id per process: one `Info` line `super chat chain` (`run`,
-  `crew`, `segments`, `matched`, `err`). `err` is why the chain could not be built where that is a
-  failure — the transcript directory listing error, a transcript path or hub epoch that cannot be
-  read, an unreadable hub page — and `""` when it was not (`server/runs_chat.go:135`).
-  `segments`/`matched` describe the chain the scan found (older + 1,
-  and the older count) even when no thread could be built, and are 0/0 when the call errored. Never
-  transcript or prompt text — so drift in either engine's prompt or directory shape shows at the
-  default log level.
+  stream and epoch. Three cases a reader must tell apart (`chatSourceFor`): a live transcript with no
+  first user turn yet — the window between a handoff's bookkeeping lines and its prompt, where chat
+  serves the plain hub and the next request builds the thread once the prompt lands — is **not
+  logged** and leaves the once-per-run guard unspent, whatever older segments the chain already
+  holds; a live transcript the reader cannot read at all is a real failure and **is** logged, once,
+  with that error in `err`; a chain that cannot be scanned at all — no chat reader for the run's
+  agent, or a transcript directory that cannot be listed — is logged once with `segments=0
+  matched=0` and, for the listing failure, the error in `err`. The line is one `Info` `super chat
+  chain` (`run`, `crew`, `segments`, `matched`, `err`) per run id per process, so a poll cannot
+  flood the log; `err` is also set for a transcript path or a hub epoch that cannot be read and for
+  an unreadable hub page, and is `""` when the fallback was no failure
+  (`superChainLoggedOnce`). `segments`/`matched` describe the chain the scan found — older + 1 (so
+  `segments=1` for the one segment that is not a thread) and the older count — whenever the
+  directory could be listed, even when no thread could be built from it. Never transcript or prompt
+  text — so drift in either engine's prompt or directory shape shows at the default log level.
 - **Residual: the first session**: the crew's initial launch session is not in the chain — its
   launch prompt names no crew id (and `handoff/<crew>.session` keeps only the newest session), so
   the thread starts at the first handoff.

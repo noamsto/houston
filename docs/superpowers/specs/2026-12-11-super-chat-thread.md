@@ -243,10 +243,13 @@ In scope (item 1, 2, 3; item 4 cut as "skip if it adds risk"):
 - Bounded cost: no full re-read of old transcripts on each poll (size/mtime cached counts); old
   pages read on demand; measured 1.7 s / 178 MB for this crew's whole history, once. A full scroll
   through 22 428 updates costs ~224 one-file decodes — the hub's own precedent for pages past its
-  ring, and the task allows paging older sessions on scroll. A 2 s tick per open stream costs one
-  source re-resolution: the cached chain scan (a `stat` and one cached classification per older
-  file, plus the live classification cached on `(path, hub epoch)`) and one hub page for the live
-  segment's count; a hub-served run pays a single mode check.
+  ring, and the task allows paging older sessions on scroll. A 2 s tick per open stream re-resolves
+  the run's source, and the source decides what the tick costs: a *super* run pays one `os.ReadDir`
+  of the live session's transcript directory, one `stat` and a canonical-path resolution per
+  `*.jsonl` in it, a first-line hash for every file the version cache does not answer, and (once a
+  thread builds) one hub page for the live segment's count — every tick, even while the plain hub
+  is what answers, because the scan is what decides that; a non-super run pays a mode check and
+  nothing else.
 
 **Files this branch may touch** (and nothing else): `server/chat_chain.go`,
 `server/chat_thread.go`, `server/runs_chat.go`, `server/speech.go`, `hub/chat.go` (the accessor),
@@ -293,12 +296,16 @@ gated on `crew.super`, and widening it later is a one-line predicate.
   **`Info`, counts only** (`super chat chain`, `run`, `crew`, `segments`, `matched`, `err` — the
   empty string when there is no error) — one line per run id per houston process, and no transcript
   text — so drift in either engine's prompt or directory shape is observable at the default log
-  level rather than silent. `segments` and `matched` describe the chain *the scan found*: the older
-  segments plus one (`segments`) and the older ones alone (`matched`), and 0/0 when the scan itself
-  failed (an unreadable directory, no reader for the agent). The transient window in which the live
-  transcript holds only bookkeeping lines and the handoff prompt has not landed yet is **not logged
-  at all**: it is not a degradation — the next request builds the thread — and a line there would
-  describe the chain as one segment and burn the once-per-run guard.
+  level rather than silent. Three cases stay distinct: the live transcript has no first user turn yet
+  — the window between a handoff's bookkeeping lines and its prompt landing, where chat serves the
+  plain hub — is **not logged at all**, whatever older segments the chain already holds, and it
+  spends none of the once-per-run guard (it is not a degradation; the next request builds the
+  thread); a live transcript the reader cannot read at all is a real failure and is logged once with
+  that error in `err`; and a chain that cannot be scanned at all — no chat reader for the run's
+  agent, or a transcript directory that cannot be listed — is logged once with `segments=0
+  matched=0` and, for the listing failure, the error in `err`. When the scan did run, `segments` and
+  `matched` describe the chain it found: the older segments plus one (`segments`) and the older ones
+  alone (`matched`).
 - Nodes: a chain file that changes after its session ended (rewritten by the engine) renumbers the
   global axis and bumps the epoch once; the client reloads once.
 - A thread page's tool rows resolve through the chain; `/chat/tool` for an id that exists in two

@@ -77,15 +77,21 @@ type chatThread struct {
 var _ chatSource = (*chatThread)(nil)
 
 // threadShape is what a build saw in the chain, whether or not it could compose
-// one: the older segments the scan matched, and whether the live transcript
-// already had a first user turn to classify. A thread needs both, so the shape
-// is the whole reason a build declined — and the chat route reports it, because
-// a decline with no older segment is drift (no chain at all) while a decline
-// with one is only the window between a handoff writing its bookkeeping lines and
-// the handoff prompt landing.
+// one: the older segments the scan matched, whether the live transcript already had
+// a first user turn to classify, and whether a scan ran at all. A thread needs the
+// first two, so the shape is the whole reason a build declined — and the chat route
+// reports it, because a decline with no older segment is drift (no chain at all)
+// while a decline with no live prompt is only the window between a handoff writing
+// its bookkeeping lines and the handoff prompt landing.
+//
+// scanned is what keeps those two apart from an engine houston cannot read: with no
+// chat reader, or a transcript directory that does not exist, nothing was scanned,
+// so older and prompt carry no information and the counts a caller derives from
+// them must be 0 rather than "the live session alone".
 type threadShape struct {
-	older  int  // older transcripts that are segments of this chain
-	prompt bool // the live transcript's first user turn is in the file
+	older   int  // older transcripts that are segments of this chain
+	prompt  bool // the live transcript's first user turn is in the file
+	scanned bool // scanChainEpoch listed the directory: older and prompt describe a real scan
 }
 
 // buildThread composes the chain of the live session liveSID into a thread, or
@@ -97,12 +103,16 @@ type threadShape struct {
 // places its last boundary marker at that turn's time, so building one before
 // the prompt landed would ship a fabricated ts and leave the handoff turn
 // visible; the next request builds the thread once the prompt is in the file.
-// The shape it returns says which of the two it saw, so a caller can tell that
+// The shape it returns says which of those it saw, so a caller can tell that
 // transient window from a chain that is really gone.
 //
+// An engine with no chat reader (chat.For answers nil) is no shape at all: nothing
+// was scanned, and the build says so rather than answering an empty chain that
+// reads exactly like one real segment.
+//
 // A real failure (no transcript path, no hub epoch, an unreadable hub page, a
-// transcript directory that cannot be listed) is returned; the caller degrades
-// to today's behavior.
+// transcript directory that cannot be listed, a live transcript the reader cannot
+// read) is returned; the caller degrades to today's behavior.
 func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThread, threadShape, error) {
 	path, err := hubSource.ChatPath(liveSID)
 	if err != nil {
@@ -116,11 +126,11 @@ func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThre
 	if reader == nil {
 		return nil, threadShape{}, nil
 	}
-	older, live, err := scanChainEpoch(filepath.Dir(path), agent, crewID, path, liveEpoch)
+	older, live, scanned, err := scanChainEpoch(filepath.Dir(path), agent, crewID, path, liveEpoch)
 	if err != nil {
-		return nil, threadShape{}, err // a directory that cannot be listed is no shape at all
+		return nil, threadShape{}, err // a directory that cannot be listed, or a live transcript that cannot be read, is no shape at all
 	}
-	shape := threadShape{older: len(older), prompt: live.firstID != ""}
+	shape := threadShape{older: len(older), prompt: live.firstID != "", scanned: scanned}
 	if len(older) == 0 || live.firstID == "" {
 		return nil, shape, nil
 	}

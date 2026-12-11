@@ -98,8 +98,13 @@ type liveClass struct {
 // (recomputed per request until it turns positive); an older file's lives on its
 // version, so the file is decoded once per version and re-decoded as soon as it
 // grows.
+//
+// A fourth map is not a classification cache: it memoizes each path spelling's
+// canonical spelling, so the symlink walk is done once per path rather than once
+// per scan per file.
 var (
 	chainMu    sync.Mutex
+	chainCanon = map[string]string{}
 	chainOlder = map[string]fileClass{}
 	chainHead  = map[string]headClass{}
 	chainLive  = map[string]liveClass{}
@@ -117,11 +122,13 @@ var (
 //
 // Only a directory that cannot be listed at all is an error, and only when the
 // cause is not that it does not exist: a missing transcript directory means no
-// chain, the same answer as an empty one. An unknown agent and an unparsable
+// chain, the same answer as an empty one. The live transcript's own read failure
+// is the other error (see scanChainEpoch). An unknown agent and an unparsable
 // line degrade to empty or skipped results, so an owner's chat view never fails
 // because one transcript is odd.
 func scanChain(dir, agent, crewID, livePath string) (older []segment, live chainInfo, err error) {
-	return scanChainEpoch(dir, agent, crewID, livePath, "")
+	older, live, _, err = scanChainEpoch(dir, agent, crewID, livePath, "")
+	return older, live, err
 }
 
 // scanChainEpoch is scanChain with the live session's hub epoch folded into the
@@ -129,17 +136,22 @@ func scanChain(dir, agent, crewID, livePath string) (older []segment, live chain
 // it so that a rewritten live transcript is re-classified; a caller that does not
 // ("" here) still gets the live classification, cached for as long as the path
 // names it.
-func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segment, live chainInfo, err error) {
+//
+// scanned reports whether the directory was actually listed, which is what makes
+// the returned shape a shape: a directory that is gone classifies nothing at all,
+// so no caller may read its empty result as "the live session alone" — only as
+// "nothing was scanned".
+func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segment, live chainInfo, scanned bool, err error) {
 	reader := chat.For(agent)
 	if reader == nil {
-		return nil, chainInfo{}, nil
+		return nil, chainInfo{}, false, nil
 	}
 	entries, readErr := os.ReadDir(dir)
 	if readErr != nil {
 		if errors.Is(readErr, fs.ErrNotExist) {
-			return nil, chainInfo{}, nil // no transcripts yet is no chain
+			return nil, chainInfo{}, false, nil // no transcripts yet is no chain
 		}
-		return nil, chainInfo{}, readErr // a permission or type failure is drift, not an empty chain
+		return nil, chainInfo{}, false, readErr // a permission or type failure is drift, not an empty chain
 	}
 
 	liveCanon := ""
@@ -191,11 +203,19 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 
 	if livePath != "" {
 		live = chainInfo{path: livePath}
-		if class, ok := classifyLiveChainFile(reader, livePath, hubEpoch); ok {
+		class, ok, classErr := classifyLiveChainFile(reader, livePath, hubEpoch)
+		if classErr != nil {
+			// The live transcript cannot be read at all, which is not the same answer
+			// as "its first user turn has not landed yet": only this one is drift, and
+			// the caller has to be able to say so. The older segments already matched
+			// are still returned.
+			return matched, live, true, classErr
+		}
+		if ok {
 			live.firstID, live.startTS, live.crew = class.firstID, class.startTS, class.crew
 		}
 	}
-	return matched, live, nil
+	return matched, live, true, nil
 }
 
 // classifyChainFile returns one older file's classification, decoding the file
@@ -234,16 +254,19 @@ func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool
 		return fileClass{size: size, mtime: mtime, startTS: byHead.startTS, firstID: byHead.firstID, crew: byHead.crew}, true
 	}
 
-	class, ok := readFirstUserTurn(reader, path)
-	if !ok {
-		// No user turn yet: not a segment, and the negative goes on the version,
-		// never on the head. A head is the file's FIRST line, so a session that
-		// opened with bookkeeping (a pi `session` header, a claude `system` or
-		// `permission-mode` line) would latch "no such crew" for its whole life
-		// and could never become a segment once its handoff prompt lands — the
-		// same no-latch rule the live file keeps. On the version it is decoded
-		// once per version and re-decoded when the file grows, which is exactly
-		// when the prompt arrives.
+	class, ok, readErr := readFirstUserTurn(reader, path)
+	if readErr != nil || !ok {
+		// Either no user turn yet or a file this reader cannot read: not a segment
+		// either way, and the negative goes on the version, never on the head. A head
+		// is the file's FIRST line, so a session that opened with bookkeeping (a pi
+		// `session` header, a claude `system` or `permission-mode` line) would latch
+		// "no such crew" for its whole life and could never become a segment once its
+		// handoff prompt lands — the same no-latch rule the live file keeps. On the
+		// version it is decoded once per version and re-decoded when the file grows,
+		// which is exactly when the prompt arrives.
+		//
+		// A read failure is a skip, never the scan's error: one unreadable transcript
+		// in the project directory must not fail the owner's whole chain.
 		chainMu.Lock()
 		chainOlder[path] = fileClass{size: size, mtime: mtime}
 		chainMu.Unlock()
@@ -289,36 +312,47 @@ func chainHeadHash(path string) string {
 
 // classifyLiveChainFile returns the live file's classification from the cache
 // keyed by (path, hub epoch), reading the file at most once per key.
-func classifyLiveChainFile(reader chat.Reader, path, hubEpoch string) (liveClass, bool) {
+//
+// The third result is the reader's own failure, and it is the ONE thing that
+// tells a live transcript that cannot be read from one whose first user turn has
+// just not been written yet: the latter is answered ok=false with no error and
+// recomputed on the next request, while a failure must reach the caller as itself
+// (a durable failure that stayed silent would be re-decoded on every request
+// forever with nothing to show for it).
+func classifyLiveChainFile(reader chat.Reader, path, hubEpoch string) (liveClass, bool, error) {
 	key := path + "\x00" + hubEpoch
 
 	chainMu.Lock()
 	cached, hit := chainLive[key]
 	chainMu.Unlock()
 	if hit {
-		return cached, true
+		return cached, true, nil
 	}
 
-	class, ok := readFirstUserTurn(reader, path)
+	class, ok, err := readFirstUserTurn(reader, path)
+	if err != nil {
+		return liveClass{}, false, err
+	}
 	if !ok {
-		return liveClass{}, false // recomputed on the next request until it turns positive
+		return liveClass{}, false, nil // recomputed on the next request until it turns positive
 	}
 	live := liveClass{firstID: class.firstID, startTS: class.startTS, crew: class.crew}
 
 	chainMu.Lock()
 	chainLive[key] = live
 	chainMu.Unlock()
-	return live, true
+	return live, true, nil
 }
 
 // readFirstUserTurn decodes one transcript, counting its updates and classifying
 // its first user_message_chunk. A malformed line is skipped by the reader, so a
-// damaged file still classifies; a file the reader cannot open is no
-// classification at all.
-func readFirstUserTurn(reader chat.Reader, path string) (fileClass, bool) {
+// damaged file still classifies; ok is false when the file holds no user turn at
+// all, and err is the reader's own failure — the two are deliberately different
+// answers, because only the second one can never become a chain.
+func readFirstUserTurn(reader chat.Reader, path string) (fileClass, bool, error) {
 	updates, _, _, err := reader.Read(path, chat.Cursor{})
 	if err != nil {
-		return fileClass{}, false
+		return fileClass{}, false, err
 	}
 	class := fileClass{count: uint64(len(updates))}
 	for _, update := range updates {
@@ -328,9 +362,9 @@ func readFirstUserTurn(reader chat.Reader, path string) (fileClass, bool) {
 		class.firstID = update.ID
 		class.startTS = update.TS
 		class.crew = handoffCrew(updateText(update))
-		return class, true
+		return class, true, nil
 	}
-	return fileClass{}, false
+	return fileClass{}, false, nil
 }
 
 // handoffCrew returns the crew id the opening turn names, or "" when the turn
@@ -376,9 +410,26 @@ func updateText(update chat.Update) string {
 // however it is spelled or aliased, so a file listed twice — or the live file
 // named both by the directory and by the caller — is one entry. Paths that
 // cannot be resolved fall back to their cleaned spelling.
+//
+// The resolved spelling is memoized under the chain mutex, keyed by the spelling
+// asked for: a chain scan runs once per chat request (and once per open stream's
+// tick), so walking the symlink chain per file per request is pure per-tick cost —
+// the spelling of a transcript path never changes, and neither does what it
+// resolves to. Only a successful resolution is memoized; a failure keeps falling
+// back to the cleaned spelling, so a path that appears later is resolved properly
+// instead of latching a spelling that was only missing at the time.
 func canonicalChainPath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	chainMu.Lock()
+	resolved, hit := chainCanon[path]
+	chainMu.Unlock()
+	if hit {
 		return resolved
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		chainMu.Lock()
+		chainCanon[path] = real
+		chainMu.Unlock()
+		return real
 	}
 	return filepath.Clean(path)
 }

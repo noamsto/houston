@@ -1152,6 +1152,20 @@ func claudeResultLine(ts, callID, text string) string {
 	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`, ts, callID, text)
 }
 
+// superChatDeltasForAgent is superChatDeltas over another engine, so a case can
+// pin the super run whose engine has no chat reader at all. Only the layers that
+// already name an agent are switched: the crew layer keeps its own silence about
+// it, exactly as a real crew record does.
+func superChatDeltasForAgent(pane, session, agent string) []runs.Delta {
+	deltas := superChatDeltas(pane, session)
+	for i := range deltas {
+		if deltas[i].Source != "crew" {
+			deltas[i].Run.Agent = agent
+		}
+	}
+	return deltas
+}
+
 // superChatFixture is a super crew's chain on disk plus the fake hub holding the
 // live session's ring. Both transcripts are hand-written in a fresh
 // t.TempDir(); their ids and counts come from the files' own reader, never from
@@ -1226,7 +1240,14 @@ func newSuperChatFixture(t *testing.T, pane string) *superChatFixture {
 // race-free.
 func newSuperChatServer(t *testing.T, fx *superChatFixture, src chatSource, tune ...func(*Server)) (*Server, *httptest.Server, string) {
 	t.Helper()
-	s := newReplyServer(t, nil, superChatDeltas(fx.pane, fx.session)...)
+	return newSuperChatServerForAgent(t, fx, "claude", src, tune...)
+}
+
+// newSuperChatServerForAgent is newSuperChatServer over another engine, so a case
+// can pin a run whose engine has no chat reader.
+func newSuperChatServerForAgent(t *testing.T, fx *superChatFixture, agent string, src chatSource, tune ...func(*Server)) (*Server, *httptest.Server, string) {
+	t.Helper()
+	s := newReplyServer(t, nil, superChatDeltasForAgent(fx.pane, fx.session, agent)...)
 	s.chat = src
 	for _, fn := range tune {
 		fn(s)
@@ -1463,12 +1484,15 @@ func TestRunChatSuperCrewToolFromAnEarlierSession(t *testing.T) {
 
 // TestRunChatSuperCrewChainDegradesToTheHub pins today's behavior when the chain
 // has nothing to compose — one segment, a sibling that does not parse, a
-// directory that is gone — and the counts-only line that makes that drift
-// visible once per run id.
+// directory that is gone, an engine houston cannot read — and the counts-only
+// line that makes that drift visible once per run id.
 func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 	cases := []struct {
-		name   string
-		pane   string
+		name string
+		pane string
+		// agent is the engine the run's layers name; empty is claude, the engine
+		// every hand-written fixture here speaks.
+		agent  string
 		detach func(t *testing.T, fx *superChatFixture)
 		// line is what the degradation line must carry beyond the run id and the
 		// crew id: the chain's length as resolved, and the reason a directory
@@ -1476,7 +1500,7 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 		// which is what a missing directory is).
 		line []string
 	}{
-		{"a chain with one segment", "%43", func(t *testing.T, fx *superChatFixture) {
+		{"a chain with one segment", "%43", "", func(t *testing.T, fx *superChatFixture) {
 			// The sibling transcript still exists, but its first turn is not a
 			// handoff for this crew, so it is not part of the chain.
 			writeTranscript(t, fx.oldPath,
@@ -1484,15 +1508,18 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 				claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
 			)
 		}, []string{"segments=1", "matched=0", `err=""`}},
-		{"a sibling transcript that does not parse", "%44", func(t *testing.T, fx *superChatFixture) {
+		{"a sibling transcript that does not parse", "%44", "", func(t *testing.T, fx *superChatFixture) {
 			writeTranscript(t, fx.oldPath, "not json at all")
 		}, []string{"segments=1", "matched=0", `err=""`}},
-		{"a transcript directory that is gone", "%45", func(t *testing.T, fx *superChatFixture) {
+		{"a transcript directory that is gone", "%45", "", func(t *testing.T, fx *superChatFixture) {
 			if err := os.RemoveAll(fx.dir); err != nil {
 				t.Fatalf("remove %s: %v", fx.dir, err)
 			}
-		}, []string{"segments=1", "matched=0", `err=""`}},
-		{"a transcript path that is not a directory", "%47", func(t *testing.T, fx *superChatFixture) {
+			// Nothing can be scanned at all — not even the live session — so the line
+			// counts nothing rather than one segment: 0 is the shape of a scan that
+			// never ran, and a real no-chain reads as 1.
+		}, []string{"segments=0", "matched=0", `err=""`}},
+		{"a transcript path that is not a directory", "%47", "", func(t *testing.T, fx *superChatFixture) {
 			// A missing directory is benign; a path that exists but cannot be
 			// listed is drift, and the line has to say so.
 			if err := os.RemoveAll(fx.dir); err != nil {
@@ -1502,13 +1529,20 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 				t.Fatalf("write %s: %v", fx.dir, err)
 			}
 		}, []string{"segments=0", "matched=0", "not a directory"}},
+		{"an engine with no chat reader", "%50", "amp", nil, []string{"segments=0", "matched=0", `err=""`}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newSuperChatFixture(t, tc.pane)
-			tc.detach(t, fx)
+			if tc.detach != nil {
+				tc.detach(t, fx)
+			}
+			agent := tc.agent
+			if agent == "" {
+				agent = "claude"
+			}
 			logs := captureServerLogs(t)
-			s, ts, base := newSuperChatServer(t, fx, fx.src)
+			s, ts, base := newSuperChatServerForAgent(t, fx, agent, fx.src)
 
 			// The hub's own page, twice, exactly as today.
 			liveN := uint64(len(fx.liveIDs))
@@ -1546,7 +1580,7 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 	// A transient decline is not a degradation and must not spend the
 	// once-per-run guard: the chain is a chain, only the new live transcript's
 	// handoff prompt has not landed yet, and the next request builds the thread. The
-	// line describes what the scan found once the chain is really gone.
+	// line describes what the scan found once the prompt is in the file.
 	t.Run("a pending live prompt logs nothing", func(t *testing.T) {
 		const pane = "%48"
 		fx := newSuperChatFixture(t, pane)
@@ -1565,12 +1599,26 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 			t.Fatalf("a pending live prompt logged a degradation: %q", got)
 		}
 
-		// The chain then loses its older segment: a real no-chain, which logs once,
-		// with the counts the scan found.
+		// The chain then loses its older segment, and the prompt is still missing:
+		// still the transient window — a handoff whose live transcript has not been
+		// written yet — so still nothing logged, and the guard is intact.
 		writeTranscript(t, fx.oldPath,
 			claudeUserLine("2026-12-01T09:00:00Z", "fix the bug"),
 			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
 		)
+		for range 2 {
+			if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != chatEpoch {
+				t.Fatalf("page epoch = %q, want the hub's %q for a chain with no older segment", page.Epoch, chatEpoch)
+			}
+		}
+		if got := logs.String(); strings.Contains(got, "super chat chain") {
+			t.Fatalf("a chain whose live prompt has not landed logged a degradation: %q", got)
+		}
+
+		// The prompt lands: the scan can see a live turn, and with no older segment
+		// it found a chain of one — a real degradation, logged once with the counts
+		// the scan found.
+		appendTranscript(t, fx.livePath, claudeUserLine("2026-12-02T09:00:00Z", claudeHandoff(superChatCrew)))
 		for range 2 {
 			if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != chatEpoch {
 				t.Fatalf("page epoch = %q, want the hub's %q for a chain with no older segment", page.Epoch, chatEpoch)
@@ -1584,6 +1632,89 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 			if !strings.Contains(got, want) {
 				t.Errorf("the degradation line lacks %q: %q", want, got)
 			}
+		}
+	})
+
+	// A crew's FIRST handoff has no older segment yet, so the transient window is
+	// the only shape there is: it must stay silent instead of logging a phantom
+	// one-segment chain and burning the once-per-run guard.
+	t.Run("a first handoff with no prompt logs nothing", func(t *testing.T) {
+		const pane = "%51"
+		fx := newSuperChatFixture(t, pane)
+		// No older segment: the sibling is this crew's first session, not a segment
+		// of a chain.
+		writeTranscript(t, fx.oldPath,
+			claudeUserLine("2026-12-01T09:00:00Z", "fix the bug"),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		// And the live transcript holds only what the engine writes as it opens.
+		writeTranscript(t, fx.livePath,
+			claudeSystemLine("2026-12-02T09:00:00Z"),
+			claudePermissionModeLine("2026-12-02T09:00:00Z"),
+		)
+		logs := captureServerLogs(t)
+		s, _, base := newSuperChatServer(t, fx, fx.src)
+		for range 2 {
+			if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != chatEpoch {
+				t.Fatalf("page epoch = %q, want the hub's %q while the prompt is pending", page.Epoch, chatEpoch)
+			}
+		}
+		if got := logs.String(); strings.Contains(got, "super chat chain") {
+			t.Fatalf("a first handoff with no prompt logged a degradation: %q", got)
+		}
+
+		// The prompt lands, and the scan now sees a chain of one live session: the
+		// degradation is real and is logged once, because the guard was never spent.
+		appendTranscript(t, fx.livePath, claudeUserLine("2026-12-02T09:00:00Z", claudeHandoff(superChatCrew)))
+		for range 2 {
+			if page := getChatPage(t, s, base+"?limit=50"); page.Epoch != chatEpoch {
+				t.Fatalf("page epoch = %q, want the hub's %q for a chain with no older segment", page.Epoch, chatEpoch)
+			}
+		}
+		got := logs.String()
+		if n := strings.Count(got, "super chat chain"); n != 1 {
+			t.Fatalf("super chat chain logged %d times, want once the prompt landed: %q", n, got)
+		}
+		for _, want := range []string{"run=" + runs.PaneRunID(pane), "segments=1", "matched=0", `err=""`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the degradation line lacks %q: %q", want, got)
+			}
+		}
+	})
+
+	// A live transcript houston cannot read at all is not the transient window: the
+	// prompt will never land, so silence would hide the drift forever while every
+	// request re-decodes the file. It reaches the line as an error.
+	t.Run("an unreadable live transcript logs the error", func(t *testing.T) {
+		const pane = "%52"
+		fx := newSuperChatFixture(t, pane)
+		// A dangling symlink: the live path is still named by the run's hooks layer,
+		// but there is no file behind it for the reader to open.
+		if err := os.Remove(fx.livePath); err != nil {
+			t.Fatalf("remove %s: %v", fx.livePath, err)
+		}
+		if err := os.Symlink(filepath.Join(fx.dir, "gone.jsonl"), fx.livePath); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		logs := captureServerLogs(t)
+		s, _, base := newSuperChatServer(t, fx, fx.src)
+		for range 2 {
+			// The owner's chat still works: the run degrades to the hub, as every
+			// unbuildable chain does.
+			page := getChatPage(t, s, base+"?limit=50")
+			if page.Epoch != chatEpoch {
+				t.Fatalf("page epoch = %q, want the hub's %q", page.Epoch, chatEpoch)
+			}
+		}
+		got := logs.String()
+		if n := strings.Count(got, "super chat chain"); n != 1 {
+			t.Fatalf("super chat chain logged %d times, want once per run id: %q", n, got)
+		}
+		if !strings.Contains(got, "run="+runs.PaneRunID(pane)) {
+			t.Errorf("the degradation line lacks the run id: %q", got)
+		}
+		if strings.Contains(got, `err=""`) {
+			t.Errorf("the degradation line carries no error for an unreadable live transcript: %q", got)
 		}
 	})
 

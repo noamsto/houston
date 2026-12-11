@@ -137,18 +137,26 @@ touched: #445/#446/#447 own them.
   `run.Session` test and re-resolves the run's source every tick, comparing **that source's** epoch
   with the cursor's and resetting on a mismatch or an error (which covers a new session, a thread
   appearing when the handoff prompt lands, a thread going away, and a chain move — no separate
-  chain-moved probe); `server/speech.go`'s `chatRun` call site is updated in
+  chain-moved probe). The tick pays for that resolution, and the source decides the cost: a *super*
+  run pays one `os.ReadDir` of the live session's transcript directory, one `stat` and a
+  canonical-path resolution per `*.jsonl` in it, a first-line hash for every file the version cache
+  does not answer, and (once a thread builds) one hub page for the live segment's count — every
+  tick, even while the plain hub is what answers, because the scan is what decides; a non-super run
+  pays a mode check and nothing else; `server/speech.go`'s `chatRun` call site is updated in
   this step so the package still compiles (its two `s.chat.ChatPage` reads move in step 5). Emit the
   degradation line here: on a super run whose chain degrades to the plain hub for a real reason (one
-  segment, or a scan that failed), one **`Info`** line per run id
+  segment, no chat reader for the run's agent, a scan that failed, or a live transcript that cannot
+  be read at all), one **`Info`** line per run id
   per process (`super chat chain`, `run`, `crew`, `segments`, `matched`, `err` — the empty string
   when there is no error — counts only, no transcript text), `segments`/`matched` describing the
-  chain the scan found (older + 1 and the older count, 0/0 when the scan itself failed), pinned by
-  a slog-capture test via `captureServerLogs` (`server/pane_ws_partial_input_test.go:36`) asserting
+  chain the scan found (older + 1 and the older count when the directory could be listed, 0/0 when
+  the scan could not run at all), pinned by
+  a slog-capture test via `captureServerLogs` (`server/pane_ws_partial_input_test.go`) asserting
   the line appears once and holds no prompt text; the same assertion covers the broken-file (f) and
   missing-dir (g) shapes as well as the one-segment run, while the transient window in which the
-  live transcript has no first user turn yet is **not logged at all** (not a degradation — the next
-  request builds the thread). Prove:
+  live transcript has no first user turn yet is **not logged at all**, whatever older segments the
+  chain already holds (not a degradation — the next request builds the thread — and it spends none
+  of the once-per-run guard). Prove:
   `nix develop -c go test ./server -run 'TestRunChat|TestScanChain' -v` →
   PASS (old and new cases); `nix develop -c go build ./...`.
 
