@@ -20,6 +20,8 @@ import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } fr
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
+import { DrivingView } from './DrivingView'
+import { loadDriving, saveDriving } from './driving'
 import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
 import { preloadChatMarkdown } from './chatMarkdownLoader'
@@ -559,12 +561,31 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const narrationOn = speechEnabled && !run.id.startsWith('peer-')
   // Talk needs no Gemini key, so the super run keeps it when narration is off.
   const voiceOn = narrationOn || (run.crew?.super === true && !run.id.startsWith('peer-'))
+  // Driving mode is the super run's own: a peer's super dispatcher carries `crew.super` verbatim
+  // (peer/source.go), so the peer exclusion is what keeps a peer from narrating or showing Talk.
+  const superRun = run.crew?.super === true && run.caps.terminal && !run.id.startsWith('peer-')
+  const [driving, setDriving] = useState(() => superRun && loadDriving(run.id))
+  const drivingOn = superRun && driving
   const [hold, setHold] = useState(false)
-  const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold })
+  const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
+  const setDrivingMode = (on: boolean) => {
+    if (on) narration.prime() // iOS only unlocks play() inside the gesture
+    else narration.stop()
+    setDriving(on)
+    saveDriving(run.id, on)
+  }
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
   const answerable = canAnswer && isClaudeAgent(run.agent)
   const [promptShown, setPromptShown] = useState(false)
   const suggestion = useMemo(() => suggestedCommand(updates), [updates])
+  // The driving layout's one big reply: the last assistant block that is not commentary.
+  const latest = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]
+      if (item.kind === 'assistant' && !item.commentary) return item
+    }
+    return null
+  }, [items])
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set())
   const markRevealed = (id: string) => setRevealedIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
   const [revealVersion, setRevealVersion] = useState(0)
@@ -680,6 +701,9 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const header = (
     <>
       <RunStatusStrip run={run} now={now} />
+      {superRun && (
+        <button type="button" className="chat-driving-toggle" aria-pressed={drivingOn} title={`Driving mode: ${drivingOn ? 'on' : 'off'}`} onClick={() => setDrivingMode(!drivingOn)}>Driving</button>
+      )}
       {!(status === 'ready' && run.question?.kind === 'turn') && (
         <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} />
       )}
@@ -711,65 +735,71 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
       {header}
 
-      <div className="chat-timeline-wrap">
-        <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
-          {more && (
-            <button type="button" className="chat-earlier" onClick={handleShowEarlier}>
-              Show earlier
-            </button>
-          )}
+      {drivingOn ? (
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} voiceOn={voiceOn} latest={latest} questionMode={questionMode} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
+      ) : (
+        <>
+          <div className="chat-timeline-wrap">
+            <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
+              {more && (
+                <button type="button" className="chat-earlier" onClick={handleShowEarlier}>
+                  Show earlier
+                </button>
+              )}
 
-          {items.map((item) => (
-            <ChatItemRow
-              key={item.id}
-              item={item}
-              runId={run.id}
-              canAnswer={canAnswer}
-              answerable={answerable}
-              live={liveIds.has(item.id)}
-              reducedMotion={reducedMotion}
-              revealed={revealedIds}
-              onRevealed={markRevealed}
-              onTick={bumpReveal}
-              onInteractive={setInteractive}
-              speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
-            />
-          ))}
+              {items.map((item) => (
+                <ChatItemRow
+                  key={item.id}
+                  item={item}
+                  runId={run.id}
+                  canAnswer={canAnswer}
+                  answerable={answerable}
+                  live={liveIds.has(item.id)}
+                  reducedMotion={reducedMotion}
+                  revealed={revealedIds}
+                  onRevealed={markRevealed}
+                  onTick={bumpReveal}
+                  onInteractive={setInteractive}
+                  speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
+                />
+              ))}
 
-          {reconciled.bubbles.map((b) => (
-            <OptimisticBubble
-              key={b.key}
-              bubble={b}
-              canResend={canAnswer}
-              onResend={() => handleResend(b)}
-              onDismiss={() => dropBubble(b)}
-            />
-          ))}
+              {reconciled.bubbles.map((b) => (
+                <OptimisticBubble
+                  key={b.key}
+                  bubble={b}
+                  canResend={canAnswer}
+                  onResend={() => handleResend(b)}
+                  onDismiss={() => dropBubble(b)}
+                />
+              ))}
 
-          {provisional && (
-            <div className="chat-provisional" data-id="provisional">
-              <span className="chat-tool-name">{provisional.tool}</span>
-              {provisional.hint && <span className="chat-hint">{provisional.hint}</span>}
-              <span className="chat-provisional-marker" aria-hidden="true">⋯</span>
+              {provisional && (
+                <div className="chat-provisional" data-id="provisional">
+                  <span className="chat-tool-name">{provisional.tool}</span>
+                  {provisional.hint && <span className="chat-hint">{provisional.hint}</span>}
+                  <span className="chat-provisional-marker" aria-hidden="true">⋯</span>
+                </div>
+              )}
+
+              {(run.state === 'running' || run.state === 'thinking') && (
+                <div className="chat-working">
+                  <span className="chat-working-dot" aria-hidden="true">●</span>
+                  working…
+                </div>
+              )}
             </div>
-          )}
 
-          {(run.state === 'running' || run.state === 'thinking') && (
-            <div className="chat-working">
-              <span className="chat-working-dot" aria-hidden="true">●</span>
-              working…
-            </div>
-          )}
-        </div>
+            {!stuck && (
+              <button type="button" className="chat-latest" onClick={scrollToLatest}>
+                ↓ Latest
+              </button>
+            )}
+          </div>
 
-        {!stuck && (
-          <button type="button" className="chat-latest" onClick={scrollToLatest}>
-            ↓ Latest
-          </button>
-        )}
-      </div>
-
-      <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
+          <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
+        </>
+      )}
     </div>
   )
 }

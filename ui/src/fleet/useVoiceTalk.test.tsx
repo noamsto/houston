@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useVoiceTalk } from './useVoiceTalk'
+import { useEffect, type MouseEvent } from 'react'
+import { useVoiceTalk, type VoiceTalkMechanics } from './useVoiceTalk'
+import { graceSeconds } from './voiceTalk'
 import { setSuperAgentNameForTest } from '../api/mode'
 import { readPendingInput } from '../api/terminal'
 import { appendDraft } from '../components/useComposerDraft'
@@ -61,6 +63,7 @@ function narration(p: Partial<ReturnType<typeof useNarration>> = {}): ReturnType
     listening: false,
     toggleListen: vi.fn(),
     interrupt: vi.fn(),
+    prime: vi.fn(),
     ...p,
   }
 }
@@ -76,7 +79,11 @@ interface BarOpts {
   onHold?: (h: boolean) => void
   onSend?: (text: string) => Promise<string | null>
   questionMode?: boolean
+  mode?: 'driving'
 }
+
+/** Set by `Harness` on every render: the hook's `mechanics`, so a caller can drive it. */
+const probe: { mechanics?: VoiceTalkMechanics } = {}
 
 function Harness({ o }: { o: BarOpts }) {
   const t = useVoiceTalk({
@@ -87,6 +94,10 @@ function Harness({ o }: { o: BarOpts }) {
     enabled: true,
     onSend: o.onSend ?? (() => Promise.resolve(null)),
     onHold: o.onHold ?? (() => {}),
+    mode: o.mode,
+  })
+  useEffect(() => {
+    probe.mechanics = t?.mechanics
   })
   return <>{t?.listen}{t?.talk}{t?.panel}</>
 }
@@ -763,6 +774,87 @@ describe('useVoiceTalk', () => {
       await say()
       await tick(3000)
       expect(onSend).toHaveBeenCalledWith('[voice] merge the thing')
+    })
+  })
+
+  describe('mechanics', () => {
+    const on = () => narration({ listening: true })
+    const talk = () => screen.getByRole('button', { name: /^(Talk|Stop)/ }) as HTMLButtonElement
+    const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    const settle = () => act(async () => {})
+    const click = (detail: number) => ({ detail } as MouseEvent<HTMLButtonElement>)
+
+    beforeEach(() => vi.useFakeTimers())
+
+    it('exposes the machine and marks a driving send with the driving voice', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const onHold = vi.fn()
+      const r = renderBar({ narration: on(), onSend, onHold, mode: 'driving' })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      expect(onHold).toHaveBeenCalledWith(true)
+      voice.listening = true
+      r.update({})
+      await tick(400)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+      voice.listening = false
+      voice.transcribing = true
+      r.update({})
+      expect(probe.mechanics?.stage).toBe('transcribing')
+      expect(probe.mechanics?.busy).toBe(true)
+      act(() => voice.onTranscript('merge the thing'))
+      await settle()
+      voice.transcribing = false
+      r.update({})
+
+      expect(probe.mechanics?.stage).toBe('grace')
+      expect(probe.mechanics?.count).toBe(graceSeconds('merge the thing'))
+      expect(probe.mechanics?.text).toBe('merge the thing')
+      expect(probe.mechanics?.recording).toBe(false)
+      act(() => probe.mechanics?.act.holdNow())
+      expect(probe.mechanics?.stage).toBe('held')
+      act(() => probe.mechanics?.act.sendNow())
+      await settle()
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledWith('[voice:driving] merge the thing')
+      expect(onHold).toHaveBeenLastCalledWith(false)
+      await tick(10_000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(probe.mechanics?.stage).toBe('none')
+    })
+
+    it('mirrors the recording state and carries the unsupported reason', () => {
+      const r = renderBar()
+      expect(probe.mechanics?.recording).toBe(false)
+      expect(probe.mechanics?.supported).toBe(true)
+      expect(probe.mechanics?.unavailable).toBeNull()
+      voice.listening = true
+      r.update({})
+      expect(probe.mechanics?.recording).toBe(true)
+      voice.listening = false
+      voice.supported = false
+      voice.unavailable = 'needs https for the microphone'
+      r.update({})
+      expect(probe.mechanics?.recording).toBe(false)
+      expect(probe.mechanics?.supported).toBe(false)
+      expect(probe.mechanics?.unavailable).toBe('needs https for the microphone')
+    })
+
+    it('ignores the click that trails a pointer release, and keeps the keyboard click', async () => {
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      act(() => probe.mechanics?.press.click(click(0)))
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      act(() => probe.mechanics?.press.click(click(1)))
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      await tick(500)
+      act(() => probe.mechanics?.press.click(click(0)))
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+      act(() => probe.mechanics?.press.click(click(1)))
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
     })
   })
 })

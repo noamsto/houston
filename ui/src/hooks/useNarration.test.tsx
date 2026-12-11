@@ -53,9 +53,10 @@ interface Props {
   liveIds: ReadonlySet<string>
   runState: string | undefined
   hold: boolean
+  forced?: boolean
 }
 
-const base: Props = { enabled: true, runId: 'r1', epoch: 'e1', items: [], liveIds: new Set(), runState: 'idle', hold: false }
+const base: Props = { enabled: true, runId: 'r1', epoch: 'e1', items: [], liveIds: new Set(), runState: 'idle', hold: false, forced: false }
 
 let lastProps: Props
 function mount(over: Partial<Props> = {}, opts: { strict?: boolean } = {}) {
@@ -319,6 +320,70 @@ describe('useNarration listening', () => {
     act(() => m.result.current.toggleListen())
     m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
     await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+  })
+})
+
+describe('useNarration forced (driving mode)', () => {
+  it('speaks a reply that arrives after the settle without the owner toggling Listen', async () => {
+    const m = mount({ forced: true })
+    expect(m.result.current.listening).toBe(true)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(699)
+    expect(player().play).not.toHaveBeenCalled()
+    await advance(1)
+    expect(ids(player())).toEqual(['a'])
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+  })
+
+  it('does not speak an item that already existed when forced listening began', async () => {
+    const m = mount({ items: [asst('old', 3), user(4)], liveIds: new Set(['old']) })
+    m.update({ forced: true })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ items: [asst('old', 3), user(4), asst('new', 5)], liveIds: new Set(['old', 'new']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['new'])
+  })
+
+  it('leaving the forced mode stops playback and plays nothing further', async () => {
+    const m = mount({ forced: true })
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+
+    const stops = player().stop.mock.calls.length
+    m.update({ forced: false })
+    expect(m.result.current.listening).toBe(false)
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+
+    await finishPlay(player())
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+  })
+
+  it('the owner toggling Listen off inside the forced mode leaves it off and stopped after exit', async () => {
+    const m = mount({ forced: true })
+    act(() => m.result.current.toggleListen())
+    expect(m.result.current.listening).toBe(true)
+
+    const stops = player().stop.mock.calls.length
+    act(() => m.result.current.toggleListen())
+    // The owner's own setting is off again, but forced listening keeps the hook listening until exit.
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+
+    const stopsBeforeExit = player().stop.mock.calls.length
+    m.update({ ...base, forced: false })
+    expect(m.result.current.listening).toBe(false)
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stopsBeforeExit)
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(2000)
+    expect(m.result.current.listening).toBe(false)
     expect(player().play).not.toHaveBeenCalled()
   })
 })

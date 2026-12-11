@@ -1,0 +1,12 @@
+direction: down
+chat: "ChatTab.tsx\ncomposer + timeline, desk-sized" {
+  direction: down
+  composer: "Composer\nsmall controls (44 px)"
+  voice: "useVoiceTalk.tsx\none press machine\ncountdown, transcript, cues"
+  narr: "useNarration.ts\nlistening off by default"
+  wake: "no wake lock:\nscreen sleeps mid-drive" {style.stroke: red}
+}
+composer -> voice -> narr
+chat -> wake
+gap: "voice is only reachable\nat a desk-sized control" {style.stroke: red}
+voice -> gap
