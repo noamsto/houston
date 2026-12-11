@@ -49,7 +49,24 @@
 // Other Meta keys: "tool" names the tool on a tool_call (the human-readable
 // hint rides Title instead — see ToolTitle); "origin" marks a
 // user_message_chunk that came from something other than a typed human
-// prompt (e.g. "task-notification", "pi-branch", "pi-compaction",
-// "claude-compaction"); "subagent" names the agent id a tool_call_update's
-// result spawned, when that subagent's transcript file is known to exist.
+// prompt. An origin falls into one of three classes. A wake is
+// harness-injected input that starts a turn unless it rides inside the
+// current owner turn: "task-notification" (rendered as a divider),
+// "system-reminder" (no item of its own — a harness-injected turn) and
+// "pi-custom" (no item of its own — harness-injected, hookyard's advisory
+// included). A neutral divider continues the turn it lands in:
+// "claude-compaction", "pi-compaction", "pi-branch". A user chunk with no
+// origin at all is the owner's own prompt.
+//
+// Two ids connect a chunk to the raw transcript: "entryId" is the raw
+// transcript entry id of the record a user chunk came from (absent when the
+// reader does not know it — claude's injected chunks carry only parentId), and
+// "parentId" is the entry id of the record an injected chunk was appended to.
+// Every user chunk's entryId joins the current turn's parentable ids, and only
+// an origin-less chunk resets that set and starts a new turn; an injected chunk
+// whose parentId equals one of those ids continues the turn instead of starting
+// a new one. Neither key is ever written with an empty value. "customType" (pi
+// only) is the kind of the extension that injected the message. "subagent"
+// names the agent id a tool_call_update's result spawned, when that subagent's
+// transcript file is known to exist.
 package chat

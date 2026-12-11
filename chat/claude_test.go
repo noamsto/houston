@@ -32,6 +32,8 @@ var goldenFixtures = []string{
 	"unknown_origin",
 	"queue_operation",
 	"noise",
+	"system_reminder",
+	"task_notification_legacy",
 }
 
 func fixturePath(name string) string {
@@ -609,6 +611,111 @@ func findText(cs []Content) string {
 		}
 	}
 	return ""
+}
+
+// TestClaudeSystemReminderOrigin: a standalone <system-reminder> user record
+// with no origin is a harness-injected turn, not a dropped line — it carries
+// origin "system-reminder" and the id of the record it was appended to. The
+// fixture's reminder record is isMeta: true, the shape real transcripts carry.
+func TestClaudeSystemReminderOrigin(t *testing.T) {
+	raw, err := os.ReadFile(fixturePath("system_reminder"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	path := copyToTemp(t, t.TempDir(), "s1", raw)
+
+	got, _, _, err := NewClaude(nil).Read(path, Cursor{})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	var reminders, owners []Update
+	for _, u := range got {
+		if u.SessionUpdate != SessionUpdateUserMessageChunk {
+			continue
+		}
+		if u.Meta["origin"] == "system-reminder" {
+			reminders = append(reminders, u)
+		} else if _, ok := u.Meta["origin"]; !ok {
+			owners = append(owners, u)
+		}
+	}
+
+	if len(reminders) != 1 {
+		t.Fatalf("got %d system-reminder chunks, want 1: %+v", len(reminders), got)
+	}
+	r := reminders[0]
+	if r.Meta["parentId"] != "s1" {
+		t.Errorf("reminder parentId = %v, want s1", r.Meta["parentId"])
+	}
+	if _, ok := r.Meta["entryId"]; ok {
+		t.Errorf("injected chunk carries entryId: %+v", r.Meta)
+	}
+	if text := findText(r.Content); !strings.Contains(text, "ignore me") {
+		t.Errorf("reminder text = %q, want the <system-reminder> body", text)
+	}
+
+	if len(owners) != 1 {
+		t.Fatalf("got %d owner chunks, want 1: %+v", len(owners), got)
+	}
+	if got := owners[0].Meta["entryId"]; got != "u1" {
+		t.Errorf("owner chunk entryId = %v, want u1", got)
+	}
+}
+
+// TestClaudeTaskNotificationTurnOrigin: older Claude Code writes the wake-up
+// notice with no origin at all, marking it only with turnOrigin. It reads the
+// third record of the legacy_no_origin fixture, whose content is deliberately
+// plain text, so the content-prefix clause of the same case cannot match: only
+// turnOrigin can produce the origin. (task_notification_legacy keeps the real
+// <task-notification> envelope with no origin, which pins the prefix clause.)
+func TestClaudeTaskNotificationTurnOrigin(t *testing.T) {
+	raw, err := os.ReadFile(fixturePath("legacy_no_origin"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	path := copyToTemp(t, t.TempDir(), "s1", raw)
+
+	got, _, _, err := NewClaude(nil).Read(path, Cursor{})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	var notifications []Update
+	for _, u := range got {
+		if u.SessionUpdate == SessionUpdateUserMessageChunk && u.Meta["origin"] == "task-notification" {
+			notifications = append(notifications, u)
+		}
+	}
+	if len(notifications) != 1 {
+		t.Fatalf("got %d task-notification chunks, want 1: %+v", len(notifications), got)
+	}
+	if text := findText(notifications[0].Content); !strings.Contains(text, "build finished") {
+		t.Errorf("notification text = %q", text)
+	}
+	if _, ok := notifications[0].Meta["entryId"]; ok {
+		t.Errorf("injected chunk carries entryId: %+v", notifications[0].Meta)
+	}
+}
+
+// TestClaudeIsMetaOtherDropped: an isMeta record with plain text is not a
+// prompt and not a harness envelope, so it emits nothing at all.
+func TestClaudeIsMetaOtherDropped(t *testing.T) {
+	line := `{"type":"user","uuid":"i1","parentUuid":"u1","timestamp":"2024-01-01T00:00:00.000Z","isMeta":true,"message":{"role":"user","content":"pasted context"}}` + "\n"
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s1.jsonl")
+	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _, _, err := NewClaude(nil).Read(path, Cursor{})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %d updates, want 0 for an isMeta record that is no harness envelope: %+v", len(got), got)
+	}
 }
 
 func TestClaudeCompactSummary(t *testing.T) {
