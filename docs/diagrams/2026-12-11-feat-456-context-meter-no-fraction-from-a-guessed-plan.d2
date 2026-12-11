@@ -1,0 +1,26 @@
+direction: down
+
+classes: {
+  store: { style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  extern: { style: { stroke: "#6A1B9A"; stroke-width: 2 } }
+}
+
+title: "Plan #456 - a fraction only from a window the id settles" { near: top-center }
+
+transcript: "Claude transcript line\nmodel: claude-opus-5-5\n(no [1m] for a 1M run)" { class: extern }
+
+parse: "hub/transcript.go parseLine -> hub/hub.go\napplyTranscriptEvent: peak = max(peak, ContextTokens)"
+
+limit: "hub/context.go contextLimit(model, peak)\nversioned table: claude-3 / 4.x\n[1m] -> 1M, peak guard stays" { class: good }
+
+five: "5.x and fable ids: no limit\n(no table row)" { class: good }
+
+wire: "runs.Context: Used 188_000,\nLimit 0 -> omitted (omitempty)" { class: store }
+
+strip: "ui RunStatusStrip ContextMeter\n\"188k ctx\", no bar, no fraction\nfill colour is fixed, never a warning" { class: good }
+
+transcript -> parse: model id
+parse -> limit: ContextTokens
+limit -> five: id not settled
+five -> wire
+wire -> strip: run.context
