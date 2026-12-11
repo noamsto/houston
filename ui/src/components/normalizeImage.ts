@@ -26,23 +26,30 @@ const decode = (file: File) =>
     ? createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null)
     : Promise.resolve(null)
 
+// Never rejects: a huge canvas allocation or a memory abort throws, and the callers
+// are fire-and-forget, so a throw would become an unhandled rejection that silently
+// drops the pick.
 const encode = (bitmap: ImageBitmap, width: number, height: number, type: string) =>
   new Promise<Blob | null>((resolve) => {
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        resolve(null)
+        return
+      }
+      // JPEG has no alpha; a transparent source would otherwise come out black.
+      if (type === 'image/jpeg') {
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, width, height)
+      }
+      ctx.drawImage(bitmap, 0, 0, width, height)
+      canvas.toBlob((blob) => resolve(blob), type, type === 'image/jpeg' ? 0.85 : undefined)
+    } catch {
       resolve(null)
-      return
     }
-    // JPEG has no alpha; a transparent source would otherwise come out black.
-    if (type === 'image/jpeg') {
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, width, height)
-    }
-    ctx.drawImage(bitmap, 0, 0, width, height)
-    canvas.toBlob(resolve, type, type === 'image/jpeg' ? 0.85 : undefined)
   })
 
 /** The image as the agent should get it: readable type, long edge at most MAX_IMAGE_EDGE,
@@ -56,8 +63,10 @@ export async function normalizeImage(file: File): Promise<File> {
     const scale = longEdge > MAX_IMAGE_EDGE ? MAX_IMAGE_EDGE / longEdge : 1
     const type = outputType(file.type)
     if (scale === 1 && type === file.type && file.size <= KEEP_BYTES) return file
-    const width = Math.round(bitmap.width * scale)
-    const height = Math.round(bitmap.height * scale)
+    // A sliver of an image can round its short edge to 0; a 0-height canvas yields
+    // no blob and the uncapped original would come back.
+    const width = Math.max(1, Math.round(bitmap.width * scale))
+    const height = Math.max(1, Math.round(bitmap.height * scale))
     const blob = await encode(bitmap, width, height, type)
     if (!blob) return file
     return new File([blob], rename(file.name, type), { type })
@@ -66,6 +75,11 @@ export async function normalizeImage(file: File): Promise<File> {
   }
 }
 
-/** Normalizes every image among `files`; anything else passes through untouched. */
-export const normalizeImages = (files: File[]): Promise<File[]> =>
-  Promise.all(files.map((f) => (f.type.startsWith('image/') ? normalizeImage(f) : f)))
+/** Normalizes every image among `files`; anything else passes through untouched.
+ *  One at a time: decoding a whole phone selection in parallel keeps a full-resolution
+ *  bitmap plus a cap-sized canvas alive per file, and iOS Safari kills the tab. */
+export async function normalizeImages(files: File[]): Promise<File[]> {
+  const out: File[] = []
+  for (const file of files) out.push(file.type.startsWith('image/') ? await normalizeImage(file) : file)
+  return out
+}

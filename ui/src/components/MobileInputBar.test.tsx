@@ -486,6 +486,31 @@ describe('MobileInputBar staged attachment', () => {
   })
 })
 
+describe('MobileInputBar pick still normalizing', () => {
+  it('Send does nothing while a picked image is still decoding', async () => {
+    let resolveBitmap!: (bitmap: ImageBitmap) => void
+    const decode = vi.fn(() => new Promise<ImageBitmap>((r) => { resolveBitmap = r }))
+    vi.stubGlobal('createImageBitmap', decode)
+    render(<MobileInputBar address={runAddress} />)
+    fireEvent.change(field(), { target: { value: 'look at this' } })
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['heic'], 'IMG_1234.HEIC', { type: 'image/heic' })] } })
+    expect(decode).toHaveBeenCalled()
+
+    // No chip yet, and a Send now would type a bare Enter into the agent's terminal.
+    await click(sendBtn())
+    expect(fetch).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('send-error')).toBeNull()
+    expect(screen.queryByTestId('staged-image')).toBeNull()
+
+    await act(async () => {
+      resolveBitmap({ width: 4000, height: 3000, close: () => {} } as unknown as ImageBitmap)
+    })
+    await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
+  })
+})
+
 describe('composer auto-grow', () => {
   it('caps at 40% of the viewport', () => {
     expect(composerMaxHeight(800)).toBe(320)

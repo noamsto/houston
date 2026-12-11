@@ -376,9 +376,12 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   // gate; only text/image sends do. A failure is shown until the next action
   // starts, and a success never clears another action's error.
   const sendingRef = useRef(false)
+  // An image pick is still decoding; a Send now would type a bare Enter into the
+  // agent's terminal and then wipe the images that land afterwards.
+  const normalizingRef = useRef(false)
 
   const prefill = (value: string) => {
-    if (text.trim() || staged.length > 0) return false
+    if (text.trim() || staged.length > 0 || normalizingRef.current) return false
     setText(value)
     textareaRef.current?.focus()
     return true
@@ -414,6 +417,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   }
 
   const handleSend = () => {
+    if (normalizingRef.current) return
     const trimmed = text.trim()
     const opts = clearFirst && typedInTerminal ? { clearFirst: true } : undefined
     if (staged.length > 0) {
@@ -441,8 +445,15 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
       setError('busy — pick the file again')
       return
     }
-    const skipped = await stageFiles(files)
-    if (skipped > 0) setError(skippedMessage(skipped))
+    normalizingRef.current = true
+    try {
+      const skipped = await stageFiles(files)
+      if (skipped > 0) setError(skippedMessage(skipped))
+    } catch {
+      setError('could not attach that image')
+    } finally {
+      normalizingRef.current = false
+    }
   }
 
   const composerRef = useRef<HTMLDivElement>(null)
@@ -451,7 +462,14 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
       setError('busy — attach the file again')
       return
     }
-    setError(stageDropped(await normalizeImages(files), stage))
+    normalizingRef.current = true
+    try {
+      setError(stageDropped(await normalizeImages(files), stage))
+    } catch {
+      setError('could not attach that image')
+    } finally {
+      normalizingRef.current = false
+    }
   }, [stage])
   // A question hides the composer, so a drop has nowhere to land.
   const dropping = useFileDrop(composerRef, !questionMode && !disabled, attachFiles)

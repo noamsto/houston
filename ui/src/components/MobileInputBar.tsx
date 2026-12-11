@@ -78,13 +78,16 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   const [confirmInterrupt, setConfirmInterrupt] = useState(false)
   const [interactive, setInteractive] = useState(false)
   const sendingRef = useRef(false)
+  // An image pick is still decoding; a Send now would fire a bare Enter into the
+  // agent's terminal and then wipe the images that land afterwards.
+  const normalizingRef = useRef(false)
   const keyErrorTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(keyErrorTimer.current), [])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleSend = async () => {
-    if (sendingRef.current) return
+    if (sendingRef.current || normalizingRef.current) return
     const sent = text
     const line = sent.trim()
     sendingRef.current = true
@@ -131,7 +134,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   }, [address, reportKeyError])
 
   const prefill = (value: string) => {
-    if (text.trim() || staged.length > 0) return false
+    if (text.trim() || staged.length > 0 || normalizingRef.current) return false
     setText(value)
     textareaRef.current?.focus()
     return true
@@ -153,8 +156,15 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
       setSendError('busy — pick the file again')
       return
     }
-    const skipped = await stageFiles(files)
-    if (skipped > 0) setSendError(skippedMessage(skipped))
+    normalizingRef.current = true
+    try {
+      const skipped = await stageFiles(files)
+      if (skipped > 0) setSendError(skippedMessage(skipped))
+    } catch {
+      setSendError('could not attach that image')
+    } finally {
+      normalizingRef.current = false
+    }
   }
 
   const composerRef = useRef<HTMLDivElement>(null)
@@ -163,7 +173,14 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
       setSendError('busy — attach the file again')
       return
     }
-    setSendError(stageDropped(await normalizeImages(files), stage))
+    normalizingRef.current = true
+    try {
+      setSendError(stageDropped(await normalizeImages(files), stage))
+    } catch {
+      setSendError('could not attach that image')
+    } finally {
+      normalizingRef.current = false
+    }
   }, [stage])
   const dropping = useFileDrop(composerRef, true, attachFiles)
 
