@@ -55,18 +55,16 @@ func (n *Narrator) SetLexicon(l *Lexicon) {
 	n.lex = l
 }
 
-// firstPartRunes caps the first spoken part. A part may hold MaxPartRunes, and
-// a full one is about forty seconds of speech, so the first clip is the
-// shortest synthesis the model can return: part 0 is cut at a sentence
-// boundary well below MaxPartRunes, which lets audio start sooner.
+// firstPartRunes caps the first spoken part. A part may hold MaxPartRunes,
+// about forty seconds of speech, and the first clip cannot play until the
+// model has generated all of it.
 const firstPartRunes = 200
 
 // partsFor returns the parts to serve: Speakable's parts with the first one
 // split at a sentence boundary when it exceeds firstPartRunes, so the served
 // count may be one higher than Speakable's. Content is unchanged, and the
 // split is prefix-stable (the head depends only on part 0's own text, so a
-// growing reply keeps part 0's audio identical) and size-gated (a change to
-// Speakable that keeps part 0 under the cap only makes this a no-op).
+// growing reply keeps part 0's audio identical).
 func partsFor(text string) ([]string, bool) {
 	parts, truncated := Speakable(text)
 	if len(parts) == 0 || utf8.RuneCountInString(parts[0]) <= firstPartRunes {
