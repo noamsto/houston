@@ -86,7 +86,7 @@ type CaptureBase = {
 }
 
 type Capture =
-  | (CaptureBase & { kind: 'starting' })
+  | (CaptureBase & { kind: 'starting'; stopWhenStarted: boolean })
   | (CaptureBase & { kind: 'clip'; recorder: MediaRecorder; stream: MediaStream; timer: ReturnType<typeof setTimeout> })
   | (CaptureBase & { kind: 'speech'; recognition: SpeechRecognitionLike; stopped: boolean })
 
@@ -157,22 +157,37 @@ function hidePage() {
 
 function deliver(capture: Capture, text: string) {
   const owner = capture.owner
-  if (!capture.forced && owner && subscribed.has(owner)) {
+  // A hidden page must never feed a mounted sink, which would send.
+  if (capture.forced || document.visibilityState === 'hidden') {
+    appendDraft(capture.key, text)
+    return
+  }
+  if (owner && subscribed.has(owner)) {
     owner.sink.onTranscript(text)
     return
   }
   appendDraft(capture.key, text)
 }
 
-function report(owner: DictationHandle | null, message: string) {
-  if (owner && subscribed.has(owner)) owner.sink.onError(message)
+function report(key: string, owner: DictationHandle | null, message: string) {
+  if (owner && subscribed.has(owner)) {
+    owner.sink.onError(message)
+    return
+  }
+  // The starting handle can be gone (a run switch) while this key's composer is mounted anew.
+  for (const handle of subscribed) {
+    if (handle.key === key) {
+      handle.sink.onError(message)
+      return
+    }
+  }
 }
 
 async function transcribe(capture: Capture, clip: Blob) {
   if (clip.size === 0) {
     transcribing.delete(capture.key)
     publish()
-    report(capture.owner, 'no speech detected')
+    report(capture.key, capture.owner, 'no speech detected')
     return
   }
   const result = await transcribeClip(clip)
@@ -180,18 +195,23 @@ async function transcribe(capture: Capture, clip: Blob) {
   transcribing.delete(capture.key)
   publish()
   if (!result.ok) {
-    report(capture.owner, result.error)
+    report(capture.key, capture.owner, result.error)
     return
   }
   const text = result.text.trim()
   if (text) deliver(capture, text)
-  else report(capture.owner, 'no speech detected')
+  else report(capture.key, capture.owner, 'no speech detected')
 }
 
 function finish(capture: Capture, forced: boolean) {
   if (forced) capture.forced = true
   if (capture.kind === 'starting') {
-    // No audio yet: drop the pending stream rather than start recording on a suspended page.
+    // A stop that spans a first-use permission prompt still has the utterance: record it and
+    // finish as soon as the stream arrives. A forced finish has nothing to record on that page.
+    if (!forced) {
+      capture.stopWhenStarted = true
+      return
+    }
     bumpGeneration(capture.key)
     live = null
     publish()
@@ -222,13 +242,15 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     if (generation !== generationOf(key)) return
     live = null
     publish()
-    report(handle, e instanceof DOMException && e.name === 'NotAllowedError' ? 'microphone permission denied' : 'microphone unavailable')
+    report(key, handle, e instanceof DOMException && e.name === 'NotAllowedError' ? 'microphone permission denied' : 'microphone unavailable')
     return
   }
   if (generation !== generationOf(key)) {
     stopTracks(stream)
     return
   }
+  const pending = live
+  const stopWhenStarted = pending?.kind === 'starting' && pending.stopWhenStarted
   live = null
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -255,12 +277,13 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     live = capture
     recorder.start()
     publish()
+    if (stopWhenStarted) finish(capture, false)
   } catch {
     if (timer) clearTimeout(timer)
     live = null
     stopTracks(stream)
     publish()
-    report(handle, 'microphone unavailable')
+    report(key, handle, 'microphone unavailable')
   }
 }
 
@@ -295,7 +318,7 @@ function startSpeech(handle: DictationHandle, label: string, generation: number)
     publish()
     const code = e.error
     if (code !== 'no-speech' && code !== 'aborted') {
-      report(capture.owner, code === 'not-allowed' || code === 'service-not-allowed' ? 'microphone permission denied' : 'speech recognition failed')
+      report(capture.key, capture.owner, code === 'not-allowed' || code === 'service-not-allowed' ? 'microphone permission denied' : 'speech recognition failed')
     }
   }
   rec.onend = () => {
@@ -313,14 +336,16 @@ function start(handle: DictationHandle, opts: { label?: string; capture: 'clip' 
   const key = handle.key
   if (live?.key === key) return
   if (transcribing.has(key)) return
-  if (live) finish(live, false)
+  // Another key starting supersedes a pending getUserMedia (nothing recorded yet); a live clip still
+  // goes to its owner.
+  if (live) finish(live, live.kind === 'starting')
   const generation = bumpGeneration(key)
   const label = opts.label ?? ''
   if (opts.capture === 'speech') {
     startSpeech(handle, label, generation)
     return
   }
-  live = { kind: 'starting', key, label, owner: handle, generation, forced: false }
+  live = { kind: 'starting', key, label, owner: handle, generation, forced: false, stopWhenStarted: false }
   publish()
   void startClip(handle, label, generation)
 }

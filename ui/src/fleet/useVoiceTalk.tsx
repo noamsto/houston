@@ -308,8 +308,15 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') saveDraft.current()
     }
+    // `pagehide` carries no visibilityState and fires where `visibilitychange` may not
+    // (Safari's back/forward cache, older iOS app switch), so it always saves.
+    const onPageHide = () => saveDraft.current()
     document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', onPageHide)
+    }
   }, [draftKey])
 
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase

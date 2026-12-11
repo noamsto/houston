@@ -247,6 +247,7 @@ describe('useVoiceInput recorded path', () => {
     expect(transcribeClip).not.toHaveBeenCalled()
     expect(view.onTranscript).not.toHaveBeenCalled()
     expect(view.onError).not.toHaveBeenCalled()
+    expect(draftText('chat:A')).toBeNull()
   })
 
   it('cancel while transcribing drops the late result', async () => {
@@ -402,6 +403,41 @@ describe('useVoiceInput recorded path', () => {
     expect(vi.mocked(transcribeClip).mock.calls[0][0].size).toBeGreaterThan(0)
     expect(view.onTranscript).not.toHaveBeenCalled()
     expect(draftText('chat:A')).toBe('hello world')
+  })
+
+  it('sends a clip the page hid while transcribing to the draft, not to the composer', async () => {
+    const view = setup()
+    await ready(view)
+    await toggle(view)
+
+    let finish: (r: { ok: true; text: string }) => void = () => {}
+    vi.mocked(transcribeClip).mockReturnValue(new Promise((r) => { finish = r }))
+    await toggle(view)
+    expect(view.result.current).toMatchObject({ listening: false, transcribing: true })
+
+    act(() => hidePage())
+    await act(async () => finish({ ok: true, text: 'hid while transcribing' }))
+
+    expect(view.onTranscript).not.toHaveBeenCalled()
+    expect(draftText('chat:A')).toBe('hid while transcribing')
+  })
+
+  it('reports a failed transcription to the composer mounted for the same key after a remount', async () => {
+    const first = setup()
+    await ready(first)
+    await toggle(first)
+    first.unmount()
+
+    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline' })
+    const second = setup()
+    await ready(second)
+
+    act(() => dictation.stop('chat:A'))
+
+    await waitFor(() => expect(second.onError).toHaveBeenCalledWith('offline'))
+    expect(transcribeClip).toHaveBeenCalledTimes(1)
+    expect(second.onTranscript).not.toHaveBeenCalled()
+    expect(draftText('chat:A')).toBeNull()
   })
 })
 
@@ -615,6 +651,7 @@ describe('useVoiceInput without a transcription endpoint', () => {
     // SpeechRecognition.stop still delivers a final result, via the handler if one is left.
     speech.instances[0].onresult?.({ results: [[{ transcript: 'late' }]] })
     expect(onTranscript).not.toHaveBeenCalled()
+    expect(draftText('chat:A')).toBeNull()
   })
 
   it('puts a Web Speech result that arrives after unmount in the draft', async () => {

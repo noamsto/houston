@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Run } from '../api/runs'
 import { isCrewHistory } from './crewsModel'
 import { isHistory, needsYou } from './staleness'
@@ -15,6 +15,8 @@ import { tabHash, useDetailRoute, useShellTab } from './routes'
 import { back, backLabel, selectRun, useNavEntry } from './nav'
 import type { ShellData } from './MobileShell'
 import { useGroupByProject } from '../hooks/useLayout'
+import { RecordingElsewhere } from '../components/ComposerControls'
+import { dictation } from '../components/dictation'
 import '../theme/mocha.css'
 import './fleet.css'
 
@@ -34,6 +36,9 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
   const [grouped, setGrouped] = useGroupByProject()
   const route = useDetailRoute()
   const entry = useNavEntry()
+  const dictated = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot)
+  // An open detail's composer already names the capture, so the rail speaks only when none is open.
+  const liveRecording = route ? null : dictated.recording
 
   const attentionCount = useMemo(
     () => runs.filter((r) => needsYou(r, now)).length,
@@ -210,6 +215,12 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
             <button type="button" className="console-rail-item" aria-pressed={section === 'dispatch'} onClick={() => goTab('dispatch')}>Dispatch</button>
           )}
         </div>
+
+        {liveRecording && (
+          <div className="console-dictation">
+            <RecordingElsewhere label={liveRecording.label} onStop={() => dictation.stop(liveRecording.key)} />
+          </div>
+        )}
 
       </nav>
 

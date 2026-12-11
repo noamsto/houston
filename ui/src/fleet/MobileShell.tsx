@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { Run } from '../api/runs'
 import type { Mode } from '../api/mode'
 import { needsYou } from './staleness'
@@ -10,6 +10,8 @@ import { tabHash, useDetailRoute, useShellTab, type ShellTab } from './routes'
 import { back, backLabel, openRun, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
 import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
+import { RecordingElsewhere } from '../components/ComposerControls'
+import { dictation } from '../components/dictation'
 import { BackIcon, ChatIcon, CrewIcon, DispatchIcon, FleetIcon, TerminalIcon, WorkspaceIcon } from './TabIcons'
 
 export interface ShellData {
@@ -89,6 +91,9 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
   const detailRun = detail && hasSnapshot ? runs.find((r) => r.id === detail.id) : undefined
   const runTabs = detailRun ? offeredTabs(detailRun, mode) : []
   const activeRunTab = detailRun ? activeTab(detailRun, mode, detail?.tab) : 'chat'
+  const dictated = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot)
+  // An open detail's composer already names the capture, so the shell speaks only for the views with none.
+  const liveRecording = detail ? null : dictated.recording
 
   return (
     <div
@@ -139,6 +144,12 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
           />
         )}
       </div>
+
+      {liveRecording && (
+        <div className="shell-dictation">
+          <RecordingElsewhere label={liveRecording.label} onStop={() => dictation.stop(liveRecording.key)} />
+        </div>
+      )}
 
       {detail ? (
         <div className="shell-tabs run-tabs">

@@ -489,6 +489,20 @@ describe('useVoiceTalk', () => {
       expect(screen.queryByText('merge the thing')).toBeNull()
     })
 
+    it('never sends when only pagehide fires during the countdown, and keeps the transcript in the draft', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      fireEvent.click(talk())
+      await say()
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      act(() => window.dispatchEvent(new Event('pagehide')))
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(appendDraft).toHaveBeenCalledTimes(1)
+      expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'merge the thing')
+      expect(screen.queryByText('merge the thing')).toBeNull()
+    })
+
     it('keeps a pending-input read that finishes after Listen is turned off', async () => {
       let read: (v: { ok: true; text: string }) => void = () => {}
       vi.mocked(readPendingInput).mockReturnValue(new Promise((r) => { read = r }))
