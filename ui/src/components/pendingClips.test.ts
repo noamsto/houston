@@ -11,6 +11,9 @@ const DAY = 24 * 60 * 60_000
 const MB = 1024 * 1024
 const PRUNE_NOTICE = 'Saved clips were cleared — a day old or storage full'
 const EMPTY_NOTICE = 'Saved dictation had no speech in it'
+const STORAGE_NOTICE = 'Saved dictation is kept in memory only — storage is unavailable'
+const LOAD_NOTICE = 'Saved dictation could not be loaded — storage is unavailable'
+const TOO_LARGE_NOTICE = 'Saved dictation is too large to keep'
 
 const clip = (over: Partial<PendingClip> = {}): PendingClip => ({
   id: 'c1',
@@ -95,17 +98,23 @@ describe('prune', () => {
 })
 
 describe('claim', () => {
-  it('lets one claim win, refuses a second while held, and allows one after the TTL', async () => {
+  it('lets one claim win, says held while it is, and allows one after the TTL', async () => {
     const backend = await seed(clip())
-    expect(await backend.claim('c1', NOW, 120_000)).not.toBeNull()
-    expect(await backend.claim('c1', NOW + 1000, 120_000)).toBeNull()
-    expect(await backend.claim('c1', NOW + 120_000, 120_000)).not.toBeNull()
+    expect(await backend.claim('c1', NOW, 120_000)).toEqual({
+      state: 'claimed',
+      record: expect.objectContaining({ id: 'c1', claimedAt: NOW }),
+    })
+    expect(await backend.claim('c1', NOW + 1000, 120_000)).toEqual({ state: 'held' })
+    expect(await backend.claim('c1', NOW + 120_000, 120_000)).toEqual({
+      state: 'claimed',
+      record: expect.objectContaining({ id: 'c1', claimedAt: NOW + 120_000 }),
+    })
   })
 
-  it('refuses a claim on a record that is gone', async () => {
+  it('says gone for a record that is no longer there', async () => {
     const backend = await seed(clip())
     await backend.remove('c1')
-    expect(await backend.claim('c1', NOW, 120_000)).toBeNull()
+    expect(await backend.claim('c1', NOW, 120_000)).toEqual({ state: 'gone' })
   })
 
   it('allows a new claim after a release, which counts the attempt', async () => {
@@ -113,7 +122,41 @@ describe('claim', () => {
     await backend.claim('c1', NOW, 120_000)
     await backend.release('c1')
     expect((await backend.all())[0]).toMatchObject({ claimedAt: null, attempts: 1 })
-    expect(await backend.claim('c1', NOW + 1000, 120_000)).not.toBeNull()
+    expect(await backend.claim('c1', NOW + 1000, 120_000)).toEqual({
+      state: 'claimed',
+      record: expect.objectContaining({ id: 'c1' }),
+    })
+  })
+})
+
+describe('resetAttempts', () => {
+  it('resets only the attempts, leaving a claim another tab holds alone', async () => {
+    const backend = await seed(clip({ attempts: 3, claimedAt: NOW - 1000 }))
+
+    await backend.resetAttempts('c1')
+
+    expect((await backend.all())[0]).toMatchObject({ attempts: 0, claimedAt: NOW - 1000 })
+  })
+
+  it('does not bring back a record the store no longer holds', async () => {
+    const backend = await seed(clip({ attempts: 3 }))
+    await backend.remove('c1')
+
+    await backend.resetAttempts('c1')
+
+    expect(await backend.all()).toEqual([])
+  })
+})
+
+describe('claimKey', () => {
+  it('lets one holder in at a time, and the next one after the release or the lease TTL', async () => {
+    const backend = memoryBackend()
+    expect(await backend.claimKey('run:1', NOW, 10_000)).toBe(true)
+    expect(await backend.claimKey('run:1', NOW + 1, 10_000)).toBe(false)
+
+    await backend.releaseKey('run:1')
+    expect(await backend.claimKey('run:1', NOW + 2, 10_000)).toBe(true)
+    expect(await backend.claimKey('run:1', NOW + 10_002, 10_000)).toBe(true)
   })
 })
 
@@ -176,6 +219,59 @@ describe('a retry', () => {
     expect(draftText('run:1')).toBe('')
   })
 
+  it('re-arms a clip another tab holds, so a dead tab cannot park it', async () => {
+    setOnline(false)
+    const backend = await seed(clip())
+    transcribe.mockResolvedValue({ ok: true, text: 'mine after all' })
+    await pendingClips.activate({ report: reporter() })
+
+    // Another tab claimed it a moment ago; its TTL is what this tab waits out.
+    await backend.claim('c1', NOW, 120_000)
+    await pendingClips.retry('c1')
+    expect(transcribe).not.toHaveBeenCalled()
+    expect(pendingClips.clips()).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(draftText('run:1')).toBe('mine after all')
+    expect(pendingClips.clips()).toEqual([])
+  })
+
+  it('drops a clip whose claim finds it gone', async () => {
+    setOnline(false)
+    const backend = await seed(clip())
+    transcribe.mockResolvedValue({ ok: true, text: 'nope' })
+    await pendingClips.activate({ report: reporter() })
+
+    // Another tab delivered it, so the note this tab still shows is a phantom.
+    await backend.remove('c1')
+    await pendingClips.retry('c1')
+
+    expect(transcribe).not.toHaveBeenCalled()
+    expect(pendingClips.clips()).toEqual([])
+    expect(draftText('run:1')).toBe('')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('appends both clips of one key, in sequence, without losing or doubling either', async () => {
+    setOnline(false)
+    const backend = await seed(clip({ id: 'a' }), clip({ id: 'b' }))
+    transcribe.mockResolvedValue({ ok: true, text: 'take' })
+    await pendingClips.activate({ report: reporter() })
+    expect(transcribe).not.toHaveBeenCalled()
+
+    // Both come due at once, the way a connection returning makes them.
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(draftText('run:1')).toBe('take')
+
+    // The loser of the key lease comes due again a moment later.
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(draftText('run:1')).toBe('take take')
+    expect(await backend.all()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('delivers exactly once under two concurrent retryAll calls', async () => {
     setOnline(false)
     const backend = await seed(clip())
@@ -186,6 +282,62 @@ describe('a retry', () => {
     expect(transcribe).toHaveBeenCalledTimes(1)
     expect(draftText('run:1')).toBe('once')
     expect(await backend.all()).toEqual([])
+  })
+})
+
+describe('a concurrent save', () => {
+  it('keeps both clips, and leaves no due behind for the one that loses', async () => {
+    const backend = memoryBackend()
+    setPendingClipsBackendForTest(backend)
+    transcribe.mockResolvedValue({ ok: true, text: 'both' })
+
+    await Promise.all([
+      pendingClips.save({ key: 'run:1', label: 'pane 1', blob: clip().blob }),
+      pendingClips.save({ key: 'run:2', label: 'pane 2', blob: clip().blob }),
+    ])
+
+    expect(pendingClips.clips().map((record) => record.key).sort()).toEqual(['run:1', 'run:2'])
+    expect(await backend.all()).toHaveLength(2)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(transcribe).toHaveBeenCalledTimes(2)
+    expect(draftText('run:1')).toBe('both')
+    expect(draftText('run:2')).toBe('both')
+    expect(pendingClips.clips()).toEqual([])
+    // Both were delivered, so no due is left to spin on.
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('the caps on save', () => {
+  it('keeps the store at ten clips when the eleventh is saved', async () => {
+    const backend = memoryBackend()
+    setPendingClipsBackendForTest(backend)
+    transcribe.mockResolvedValue({ ok: false, error: 'offline', retryable: true })
+
+    for (let i = 0; i < 11; i += 1) {
+      vi.setSystemTime(NOW + i * 1000)
+      await pendingClips.save({ key: `run:${i}`, label: `pane ${i}`, blob: clip().blob })
+    }
+
+    expect(await backend.all()).toHaveLength(10)
+    expect(pendingClips.clips()).toHaveLength(10)
+    expect(pendingClips.notice()).toBe(PRUNE_NOTICE)
+  })
+
+  it('does not keep a clip larger than the whole budget, and says so', async () => {
+    const backend = memoryBackend()
+    setPendingClipsBackendForTest(backend)
+    const huge = new Blob(['audio'], { type: 'audio/webm' })
+    // `size` is what the store budgets on, so it is the one thing that has to be oversized.
+    Object.defineProperty(huge, 'size', { value: 21 * MB })
+
+    await pendingClips.save({ key: 'run:1', label: 'pane 1', blob: huge })
+
+    expect(await backend.all()).toEqual([])
+    expect(pendingClips.clips()).toEqual([])
+    expect(pendingClips.notice()).toBe(TOO_LARGE_NOTICE)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
@@ -240,6 +392,61 @@ describe('activate', () => {
 
     await pendingClips.discard('fresh')
     expect(pendingClips.notice()).toBeNull()
+  })
+})
+
+describe('a store that refuses', () => {
+  it('does not latch when the load fails, and says why nothing is shown', async () => {
+    const backend = memoryBackend()
+    await backend.put(clip())
+    let blocked = true
+    setPendingClipsBackendForTest({ ...backend, all: () => (blocked ? Promise.reject(new Error('blocked')) : backend.all()) })
+    transcribe.mockResolvedValue({ ok: true, text: 'loaded after all' })
+
+    await pendingClips.activate({ report: reporter() })
+    expect(pendingClips.clips()).toEqual([])
+    expect(pendingClips.notice()).toBe(LOAD_NOTICE)
+
+    // Not latched: the next activation asks the store again, and finds the clip.
+    blocked = false
+    await pendingClips.activate({ report: reporter() })
+    expect(draftText('run:1')).toBe('loaded after all')
+    expect(await backend.all()).toEqual([])
+  })
+
+  it('keeps a clip whose write failed in memory, and still delivers it', async () => {
+    const backend = memoryBackend()
+    setPendingClipsBackendForTest({ ...backend, put: () => Promise.reject(new Error('quota')) })
+    transcribe.mockResolvedValue({ ok: true, text: 'kept after all' })
+
+    await expect(pendingClips.save({ key: 'run:1', label: 'pane 1', blob: clip().blob })).resolves.toBeUndefined()
+    expect(pendingClips.clips()).toHaveLength(1)
+    expect(pendingClips.notice()).toBe(STORAGE_NOTICE)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(draftText('run:1')).toBe('kept after all')
+    expect(pendingClips.clips()).toEqual([])
+  })
+  it('keeps a clip it already loaded when the store refuses a claim', async () => {
+    setOnline(false)
+    const backend = memoryBackend()
+    await backend.put(clip())
+    let blocked = false
+    setPendingClipsBackendForTest({
+      ...backend,
+      claim: (id, now, ttl) => (blocked ? Promise.reject(new Error('blocked')) : backend.claim(id, now, ttl)),
+    })
+    transcribe.mockResolvedValue({ ok: true, text: 'kept after all' })
+    await pendingClips.activate({ report: reporter() })
+    expect(pendingClips.clips()).toHaveLength(1)
+
+    // The store falls over between the load and the retry; the clip the page shows is not dropped for it.
+    blocked = true
+    await pendingClips.retry('c1')
+
+    expect(pendingClips.notice()).toBe(STORAGE_NOTICE)
+    expect(draftText('run:1')).toBe('kept after all')
+    expect(pendingClips.clips()).toEqual([])
   })
 })
 
@@ -350,6 +557,30 @@ describe('the backoff', () => {
 })
 
 describe('discard', () => {
+  it('appends nothing when the owner discards the clip while its request is in flight', async () => {
+    setOnline(false)
+    const backend = await seed(clip())
+    let deliver: (result: { ok: true; text: string }) => void = () => {}
+    transcribe.mockReturnValue(
+      new Promise((resolve) => {
+        deliver = resolve
+      }),
+    )
+    await pendingClips.activate({ report: reporter() })
+
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(transcribe).toHaveBeenCalledTimes(1)
+
+    await pendingClips.discard('c1')
+    deliver({ ok: true, text: 'too late' })
+    await settle()
+
+    expect(draftText('run:1')).toBe('')
+    expect(await backend.all()).toEqual([])
+    expect(pendingClips.clips()).toEqual([])
+  })
+
   it('removes the record without appending and without a timer', async () => {
     const backend = await seed(clip())
     transcribe.mockResolvedValue({ ok: false, error: 'offline', retryable: true })
@@ -367,6 +598,17 @@ describe('discard', () => {
 })
 
 describe('the pending notice', () => {
+  it('says why a saved clip was dropped, even when no composer is mounted for its key', async () => {
+    await seed(clip({ key: 'chat:A' }))
+    transcribe.mockResolvedValue({ ok: false, error: 'could not read the clip', retryable: false })
+    const report = reporter()
+
+    await pendingClips.activate({ report })
+
+    expect(pendingClips.clips()).toEqual([])
+    expect(pendingClips.notice()).toBe('Saved dictation could not be read: could not read the clip')
+  })
+
   it('dismissNotice clears it without touching the clips', async () => {
     const backend = memoryBackend()
     setPendingClipsBackendForTest(backend)

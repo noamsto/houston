@@ -98,6 +98,16 @@ describe('a failed transcription', () => {
     expect(dictation.getSnapshot().pending).toEqual([])
     expect(draftText('chat:A')).toBeNull()
   })
+
+  it('reports the error when the clip cannot even be kept', async () => {
+    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline', retryable: true })
+    const save = vi.spyOn(pendingClips, 'save').mockRejectedValueOnce(new Error('storage refused'))
+    const sink = await recordClip('chat:A')
+
+    await vi.waitFor(() => expect(sink.onError).toHaveBeenCalledWith('offline'))
+    expect(dictation.getSnapshot().pending).toEqual([])
+    save.mockRestore()
+  })
 })
 
 describe('a saved clip', () => {

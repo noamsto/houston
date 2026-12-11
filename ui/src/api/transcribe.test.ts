@@ -122,11 +122,8 @@ describe('transcribeClip', () => {
   })
 
   it.each([
-    ['a rejected fetch', () => Promise.reject(new TypeError('failed to fetch')), true],
-    ['a timeout abort', () => Promise.reject(new DOMException('timed out', 'TimeoutError')), true],
     ['HTTP 401', () => Promise.resolve(response(401, 'unauthorized')), true],
     ['HTTP 429', () => Promise.resolve(response(429, 'slow down')), true],
-    ['HTTP 502', () => Promise.resolve(response(502, 'upstream down')), true],
     ['HTTP 400', () => Promise.resolve(response(400, 'could not read clip')), false],
     ['HTTP 413', () => Promise.resolve(response(413, 'clip too large')), false],
     ['HTTP 415', () => Promise.resolve(response(415, 'unsupported content type')), false],

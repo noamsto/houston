@@ -241,7 +241,13 @@ async function transcribe(capture: Capture, clip: Blob) {
     if (result.retryable) {
       // Offline, a timeout or a 5xx: the clip is kept and nothing is reported, because the saved note
       // is the state and a retry may still deliver it.
-      await pendingClips.save({ key: capture.key, label: capture.label, blob: clip })
+      try {
+        await pendingClips.save({ key: capture.key, label: capture.label, blob: clip })
+      } catch {
+        // A clip that could not even be kept is still not silent: its error goes where the failure
+        // would have been reported had a retry not been possible.
+        report(capture.key, capture.owner, result.error)
+      }
       publish()
       return
     }
