@@ -249,9 +249,15 @@ func TestSpeechCacheHit(t *testing.T) {
 }
 
 func TestSpeechNotModified(t *testing.T) {
+	var buf lockedBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	up := &speechUpstream{}
 	s, _ := speechFixture(t, up)
 	etag := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3").Header().Get("ETag")
+	before := buf.String()
 	rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3", "If-None-Match", etag)
 	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
 		t.Fatalf("got %d with %d body bytes, want 304 and none", rec.Code, rec.Body.Len())
@@ -261,6 +267,16 @@ func TestSpeechNotModified(t *testing.T) {
 	}
 	if up.count() != 1 {
 		t.Fatalf("upstream called %d times, want 1", up.count())
+	}
+
+	lines := narrationLines(before, buf.String())
+	if len(lines) != 1 {
+		t.Fatalf("got %d narration clip lines for one 304, want 1: %q", len(lines), buf.String())
+	}
+	for k, want := range map[string]string{"status": "304", "cache": "not-modified"} {
+		if got := lines[0][k]; got != want {
+			t.Errorf("304 line %s = %q, want %q: %q", k, got, want, buf.String())
+		}
 	}
 }
 

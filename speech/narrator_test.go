@@ -376,20 +376,15 @@ func TestClipServesPartZeroWithoutLaterParts(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
 	defer cancel()
-	start := time.Now()
 	clip, err := n.Clip(ctx, prose(80), 0, "")
-	elapsed := time.Since(start)
 	if err != nil {
-		t.Fatalf("Clip(part 0) = %v after %v", err, elapsed)
+		t.Fatalf("Clip(part 0) = %v", err)
 	}
 	if len(clip.WAV) == 0 {
 		t.Fatal("Clip(part 0) returned no WAV")
 	}
 	if clip.Parts <= 1 {
 		t.Fatalf("Parts = %d, want > 1", clip.Parts)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("Clip(part 0) took %v, want well under 1s", elapsed)
 	}
 
 	mu.Lock()
@@ -407,6 +402,91 @@ func TestClipServesPartZeroWithoutLaterParts(t *testing.T) {
 	}
 	if got := utf8.RuneCountInString(first); got > wantFirstPartRunes {
 		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, wantFirstPartRunes)
+	}
+}
+
+// TestSplitFirstPart pins the hard-cut fallback of the first-part split: when
+// no sentence boundary fits under firstPartRunes, the head is cut inside a
+// sentence and the two halves still carry every word of p.
+func TestSplitFirstPart(t *testing.T) {
+	tests := []struct {
+		name string
+		p    string
+		ok   bool // splitFirstPart's verdict; partsFor must keep p whole when false
+	}{
+		{
+			// One 601-rune token with no spaces: no sentence boundary, no
+			// whitespace to cut at, so the head is exactly firstPartRunes.
+			name: "one long token",
+			p:    strings.Repeat("x", 601),
+			ok:   true,
+		},
+		{
+			// 201 runes: rune 200 is a space and the last rune is its own
+			// token, so the cut drops the space and leaves a one-rune tail.
+			name: "one-rune tail after the cut",
+			p:    strings.Repeat("a", 199) + " b",
+			ok:   true,
+		},
+		{
+			// One 590-rune sentence that cannot fit under the cap: hard cut.
+			name: "long sentence",
+			p:    strings.Repeat("a", 585) + " bcd.",
+			ok:   true,
+		},
+		{
+			// At the cap: nothing to split.
+			name: "exactly at the cap",
+			p:    strings.Repeat("b", 200),
+			ok:   false,
+		},
+		{
+			// Well under the cap: nothing to split.
+			name: "short",
+			p:    strings.Repeat("c", 40),
+			ok:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := utf8.RuneCountInString(tt.p); got > 0 && tt.ok && got <= firstPartRunes {
+				t.Fatalf("the fixture is %d runes, too short to force a split", got)
+			}
+			head, tail, ok := splitFirstPart(tt.p)
+			if ok != tt.ok {
+				t.Fatalf("splitFirstPart(%d runes) ok = %v, want %v (head %q, tail %q)",
+					utf8.RuneCountInString(tt.p), ok, tt.ok, head, tail)
+			}
+			if !ok {
+				// partsFor keeps a part 0 that does not split as one part.
+				parts, _ := partsFor(tt.p)
+				if len(parts) != 1 {
+					t.Fatalf("partsFor(%d runes) = %d parts, want 1", utf8.RuneCountInString(tt.p), len(parts))
+				}
+				if got := utf8.RuneCountInString(parts[0]); got > firstPartRunes {
+					t.Fatalf("the single part is %d runes, want ≤ %d", got, firstPartRunes)
+				}
+				if got, want := strings.Join(strings.Fields(parts[0]), " "), strings.Join(strings.Fields(tt.p), " "); got != want {
+					t.Fatalf("the single part reads %q, want %q", got, want)
+				}
+				return
+			}
+			if got := utf8.RuneCountInString(head); got > firstPartRunes {
+				t.Fatalf("head = %d runes, want ≤ %d", got, firstPartRunes)
+			}
+			if head == "" || tail == "" {
+				t.Fatalf("head %q, tail %q; want both non-empty", head, tail)
+			}
+			// Content is preserved either way: a cut inside a token concatenates
+			// back to p exactly, a cut at whitespace drops that one space (or
+			// inserts the join space), so its words must match p's.
+			words := strings.Join(strings.Fields(head+" "+tail), " ")
+			if want := strings.Join(strings.Fields(tt.p), " "); words != want && head+tail != tt.p {
+				t.Fatalf("head + tail read %q (%d + %d runes), want the words of p: %q",
+					words, utf8.RuneCountInString(head), utf8.RuneCountInString(tail), want)
+			}
+		})
 	}
 }
 

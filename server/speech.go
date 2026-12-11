@@ -214,12 +214,16 @@ type speechLog struct {
 	split, wait, model, decode, store, evict time.Duration
 }
 
-// addClip records the served clip's times.
+// addClip records the served clip's times. A 304 has no clip to read or make,
+// so its line says not-modified instead of a hit/miss/shared outcome.
 func (l *speechLog) addClip(clip speech.Clip) {
 	l.parts = clip.Parts
 	l.truncated = clip.Truncated
 	l.bytes = len(clip.WAV)
 	l.cache = clip.Timing.Cache
+	if clip.NotModified {
+		l.cache = "not-modified"
+	}
 	l.split = clip.Timing.Split
 	l.wait = clip.Timing.Wait
 	l.model = clip.Timing.Model

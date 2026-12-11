@@ -54,25 +54,25 @@ type Cache struct {
 	closed   bool
 }
 
-// call is one synthesis shared by every waiter for its key. wav, err, synth,
-// store and evict are written before done is closed. waiters and started are
-// guarded by Cache.mu.
+// call is one synthesis shared by every waiter for its key. wav, err, store
+// and evict are written before done is closed. waiters and started are guarded
+// by Cache.mu.
 type call struct {
 	done      chan struct{}
 	abandoned chan struct{}
 	wav       []byte
 	err       error
-	synth     time.Duration
 	store     time.Duration
 	evict     time.Duration
 	waiters   int
 	started   bool
 }
 
-// CacheStats reports one Get's outcome and where its time went.
+// CacheStats reports one Get's outcome and where its time went. It does not
+// time the synthesis: the caller's own closure measures that.
 type CacheStats struct {
 	Hit, Shared  bool          // Hit: read from disk. Shared: waited on another request's synthesis.
-	Wait, Synth  time.Duration // Wait: whole call. Synth: the upstream synthesis (zero on a hit or when Shared).
+	Wait         time.Duration // the whole Get.
 	Store, Evict time.Duration // disk write, then the eviction scan (disjoint; zero unless this call stored)
 }
 
@@ -156,13 +156,12 @@ func (c *Cache) get(ctx context.Context, key string, synth func(context.Context)
 
 	select {
 	case <-cl.done:
-		// cl.synth, cl.store and cl.evict were written before done was
-		// closed, and only this frame ran the closure, so only this frame
-		// reports them.
+		// cl.store and cl.evict were written before done was closed, and only
+		// this frame ran the closure, so only this frame reports them.
 		if joined {
 			stats.Shared = true
 		} else {
-			stats.Synth, stats.Store, stats.Evict = cl.synth, cl.store, cl.evict
+			stats.Store, stats.Evict = cl.store, cl.evict
 		}
 		return cl.wav, stats, cl.err
 	case <-ctx.Done():
@@ -235,9 +234,7 @@ func (c *Cache) run(key string, cl *call, synth func(context.Context) ([]byte, e
 	}
 
 	ctx, cancel := context.WithTimeout(c.base, c.timeout)
-	synthStart := time.Now()
 	cl.wav, cl.err = synth(ctx)
-	cl.synth = time.Since(synthStart)
 	cancel()
 	if cl.err == nil && c.base.Err() == nil {
 		cl.store, cl.evict = c.store(key, cl.wav)
