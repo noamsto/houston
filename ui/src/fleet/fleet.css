@@ -1513,9 +1513,18 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   display: block;
   width: 100%;
   height: auto;
+  /* The tile is its own frame: `.media-thumb`'s cap and its own border do not
+     apply inside it, or a narrow column would leave the image left-aligned in
+     a box that is wider than the picture. */
+  max-width: 100%;
   max-height: 160px;
   object-fit: contain;
   background: var(--bg-sunken);
+}
+.media-tile .media-thumb {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .media-tile-name {
   padding: 6px 8px 0;
@@ -1623,7 +1632,11 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   overflow: hidden;
   touch-action: none;
   overscroll-behavior: contain;
+  /* No drag, no selection, and no iOS long-press callout: a slow pinch or pan
+     would otherwise pop the system image sheet and cancel the gesture. */
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .media-lightbox-image {
   display: block;

@@ -6,6 +6,7 @@ import type { Run } from '../api/runs'
 import { installFakeEventSource } from '../testing/fakeEventSource'
 import type { FakeEventSourceHandle } from '../testing/fakeEventSource'
 import { ChatTab } from './ChatTab'
+import { MediaStrip } from './ChatMedia'
 
 const now = 1_800_000_000_000
 
@@ -169,5 +170,52 @@ describe('ChatTab inline media', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(container.querySelector('.media-lightbox')).toBeNull())
+  })
+})
+
+// The strip owns the viewer's open item, so a refetch of the listing is what
+// these drive: the same array, replaced with a newer one.
+describe('MediaStrip', () => {
+  it('keeps the same entry when a refetch rebuilds the list', () => {
+    const before = [shot, media({ id: 'new-1', name: 'newer.png', kind: 'image', ts: 5000 })]
+    const { rerender } = render(<MediaStrip items={before} runId="r1" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open shot.png' }))
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('shot.png')
+    expect(screen.getByText('1 / 2')).toBeDefined()
+
+    // A live refetch prepends a file, so the open item's index moves: only the
+    // id keeps the viewer on the file the user tapped.
+    const after = [media({ id: 'new-2', name: 'newest.png', kind: 'image', ts: 6000 }), ...before]
+    rerender(<MediaStrip items={after} runId="r1" />)
+
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('shot.png')
+    expect(screen.getByText('2 / 3')).toBeDefined()
+  })
+
+  it('closes the viewer when the open entry is no longer listed', () => {
+    const { rerender } = render(<MediaStrip items={[shot, diagram]} runId="r1" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open shot.png' }))
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('shot.png')
+
+    // A reaped upload leaves nothing to show, and an index would point at
+    // whatever slid into its place.
+    rerender(<MediaStrip items={[diagram]} runId="r1" />)
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('pages the viewer over the refetched order after a refetch', () => {
+    const before = [shot, media({ id: 'new-1', name: 'newer.png', kind: 'image', ts: 5000 })]
+    const { rerender } = render(<MediaStrip items={before} runId="r1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open shot.png' }))
+
+    const after = [media({ id: 'new-2', name: 'newest.png', kind: 'image', ts: 6000 }), ...before]
+    rerender(<MediaStrip items={after} runId="r1" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('newer.png')
+    expect(screen.getByText('3 / 3')).toBeDefined()
   })
 })

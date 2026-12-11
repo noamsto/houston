@@ -96,27 +96,42 @@ func (c *Cache) Stats() (hits, misses int) {
 
 // rows returns o's merged rows: the cached ones on a fresh hit, freshly built
 // ones on a miss, an expiry, or a nil cache.
+//
+// Building the rows — reading and parsing the transcript — happens outside the
+// cache mutex: holding it there would make one busy run's fetch block every
+// other run's request. The lock is taken twice, to look up and to publish; a
+// race that builds the same listing twice costs one parse and is harmless,
+// because both results are the same.
 func (c *Cache) rows(o Options) []row {
 	if c == nil {
 		return rowsFor(o)
 	}
 	key := cacheKey(o)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := c.now()
 	if run, ok := c.runs[key]; ok {
-		if c.ttl > 0 && !now.Before(run.expires) {
+		if c.ttl > 0 && !c.now().Before(run.expires) {
 			delete(c.runs, key)
 			c.dropUsed(key)
 		} else {
 			c.hits++
 			c.touchLocked(key)
+			c.mu.Unlock()
 			return run.rows
 		}
 	}
 	c.misses++
+	c.mu.Unlock()
+
 	rows := rowsFor(o)
-	c.runs[key] = &cacheRun{rows: rows, expires: now.Add(c.ttl)}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// A concurrent request may have published this key while we parsed. Either
+	// listing is o's, so keep the published one and skip a second insert.
+	if _, ok := c.runs[key]; ok {
+		return rows
+	}
+	c.runs[key] = &cacheRun{rows: rows, expires: c.now().Add(c.ttl)}
 	c.used = append(c.used, key)
 	if len(c.used) > c.maxRuns {
 		evict := c.used[0]

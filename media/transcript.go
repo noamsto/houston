@@ -1,6 +1,9 @@
 package media
 
 import (
+	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,8 +19,10 @@ import (
 // The transcript is optional and its reader is too: an empty Transcript, or an
 // engine chat.For does not know (codex, cursor, amp — the hub still answers
 // Transcript for their hook sessions) contributes nothing rather than failing
-// the listing. A read error is the same kind of silence: a transcript houston
-// cannot parse must not take the manifest half of the gallery down with it.
+// the listing. A read error is the same kind of silence, and is logged unless
+// the transcript is merely absent: a transcript houston cannot parse must not
+// take the manifest half of the gallery down with it, but "this run has no
+// media" and "the transcript could not be read" must stay distinguishable.
 //
 // Two shapes are picked out of the replayed updates:
 //
@@ -47,6 +52,9 @@ func transcriptRows(o Options) []row {
 	}
 	updates, _, _, err := r.Read(o.Transcript, chat.Cursor{})
 	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("media transcript unreadable", "path", o.Transcript, "err", err)
+		}
 		return nil
 	}
 

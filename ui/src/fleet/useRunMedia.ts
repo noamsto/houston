@@ -24,6 +24,13 @@ function mediaKey(run: Run): string {
   return [run.activity.tool, run.activity.message, run.activity.turn, run.state, run.updated_at].join('\u0000')
 }
 
+/** A listing and the run it was fetched for. */
+interface Listing {
+  runId: string
+  media: MediaItem[]
+  status: RunMediaStatus
+}
+
 /**
  * One run's media: fetched on mount, refetched (debounced) when the run's
  * activity, state or `updated_at` moves. No polling and no stream of its own —
@@ -32,14 +39,18 @@ function mediaKey(run: Run): string {
  * state settles.
  */
 export function useRunMedia(run: Run): UseRunMediaResult {
-  const [media, setMedia] = useState<MediaItem[]>([])
-  const [status, setStatus] = useState<RunMediaStatus>('loading')
+  const runId = run.id
+  const key = mediaKey(run)
+  // The listing is tagged with the run it came from, so a detail switch that
+  // does not unmount this tab (a hashchange to another run's /media) reads as
+  // empty-and-loading rather than as the previous run's names over the new
+  // run's URLs — which would 404 until the listing lands. Derived on read: the
+  // reset needs no effect, so a switch costs no extra render pass.
+  const [state, setState] = useState<Listing>({ runId, media: [], status: 'loading' })
   // Bumped by every effect run, so a listing that arrives after a newer fetch
   // started (or after unmount) is dropped instead of overwriting newer state.
   const generationRef = useRef(0)
   const runIdRef = useRef<string | null>(null)
-  const runId = run.id
-  const key = mediaKey(run)
 
   useEffect(() => {
     const generation = ++generationRef.current
@@ -49,20 +60,23 @@ export function useRunMedia(run: Run): UseRunMediaResult {
       void fetchMedia(runId).then(
         (items) => {
           if (cancelled || generation !== generationRef.current) return
-          setMedia(items)
-          setStatus('ready')
+          setState({ runId, media: items, status: 'ready' })
         },
         () => {
           if (cancelled || generation !== generationRef.current) return
-          setStatus('error')
+          // A refetch of the same run keeps the thumbnails already on screen;
+          // an error for a run this state does not belong to keeps nothing.
+          setState((current) => ({
+            runId,
+            media: current.runId === runId ? current.media : [],
+            status: 'error',
+          }))
         },
       )
     }
 
-    // First sight of a run is the tab opening, so it fetches now; every later
-    // change (and a switch to another run) waits out the debounce. The status
-    // is left alone on a refetch: the thumbnails already on screen stay until
-    // the new listing arrives, rather than blanking on every turn.
+    // First sight of a run is the tab opening (or a switch to another run), so
+    // it fetches now; every later change waits out the debounce.
     const firstSight = runIdRef.current !== runId
     runIdRef.current = runId
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -75,5 +89,7 @@ export function useRunMedia(run: Run): UseRunMediaResult {
     }
   }, [runId, key])
 
-  return { media, status }
+  // Another run's state is no listing for this one.
+  if (state.runId !== runId) return { media: [], status: 'loading' }
+  return { media: state.media, status: state.status }
 }

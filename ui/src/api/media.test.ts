@@ -71,6 +71,35 @@ describe('fetchMedia', () => {
     await expect(fetchMedia('r')).resolves.toEqual([])
   })
 
+  it('drops a malformed row instead of handing it to the renderer', async () => {
+    const good = media({ id: 'a' })
+    const rows = [
+      good,
+      null,
+      'junk',
+      42,
+      { variants: ['dark'] },
+      { id: '', variants: ['dark'] },
+      { id: 'no-variants' },
+      { id: 'variants-is-a-string', variants: 'dark' },
+    ]
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, { media: rows }))))
+
+    // A peer on another version answers rows of another shape: dropping them
+    // keeps `pickVariant`'s `.includes` from throwing inside render.
+    await expect(fetchMedia('r')).resolves.toEqual([good])
+  })
+
+  it('fills the fields a listing row leaves out', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, {
+      media: [{ id: 'x', variants: ['dark', 7], ts: 'later', name: null, kind: 'video', source: 3 }],
+    }))))
+
+    await expect(fetchMedia('r')).resolves.toEqual([
+      { id: 'x', name: 'x', kind: 'image', source: '', ts: 0, variants: ['dark'] },
+    ])
+  })
+
   it('throws on a 500', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(500, 'boom'))))
 

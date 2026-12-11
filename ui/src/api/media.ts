@@ -13,6 +13,30 @@ export interface MediaItem {
 }
 
 /**
+ * One entry, or null for a row that is not one. A peer houston on another
+ * version can answer with rows of another shape; dropping the bad one keeps the
+ * rest of the gallery rendering, whereas trusting it would make `pickVariant`'s
+ * `variants.includes` throw inside render.
+ */
+function toMediaItem(value: unknown): MediaItem | null {
+  if (typeof value !== 'object' || value === null) return null
+  const row = value as Record<string, unknown>
+  if (typeof row.id !== 'string' || row.id === '') return null
+  if (!Array.isArray(row.variants)) return null
+  return {
+    id: row.id,
+    // A missing field is filled rather than rejected: the id and the variants
+    // are what the client builds a URL from.
+    name: typeof row.name === 'string' ? row.name : row.id,
+    kind: row.kind === 'diagram' ? 'diagram' : 'image',
+    source: typeof row.source === 'string' ? row.source : '',
+    ts: typeof row.ts === 'number' && Number.isFinite(row.ts) ? row.ts : 0,
+    anchor: typeof row.anchor === 'string' ? row.anchor : undefined,
+    variants: row.variants.filter((v): v is string => typeof v === 'string'),
+  }
+}
+
+/**
  * One run's media, oldest first. 404 means no media at all (no session, no
  * reader for its engine, no image) — not a failure. A body that is not
  * `{"media":[…]}` is no listing either: several test stubs answer every
@@ -24,7 +48,8 @@ export async function fetchMedia(runId: string): Promise<MediaItem[]> {
   if (!res.ok) throw new Error(`fetchMedia: ${res.status} ${await res.text()}`)
   try {
     const body = (await res.json()) as { media?: unknown }
-    return Array.isArray(body?.media) ? (body.media as MediaItem[]) : []
+    if (!Array.isArray(body?.media)) return []
+    return body.media.map(toMediaItem).filter((item): item is MediaItem => item !== null)
   } catch {
     return []
   }

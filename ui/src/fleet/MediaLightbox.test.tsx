@@ -77,6 +77,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   Reflect.deleteProperty(navigator, 'share')
+  Reflect.deleteProperty(navigator, 'canShare')
   document.documentElement.classList.remove('light')
   document.body.style.overflow = ''
 })
@@ -265,7 +266,7 @@ describe('MediaLightbox', () => {
   it('shares the file bytes when a share sheet exists', async () => {
     const share = vi.fn<(data?: ShareData) => Promise<void>>(async () => undefined)
     Object.defineProperty(navigator, 'share', { configurable: true, value: share })
-    const fetchMock = vi.fn(async () => ({ blob: async () => new Blob(['x'], { type: 'image/svg+xml' }) }) as unknown as Response)
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['x'], { type: 'image/svg+xml' }) }) as unknown as Response)
     vi.stubGlobal('fetch', fetchMock)
 
     open([media({ id: 'd1', kind: 'diagram', name: 'flow.svg', variants: ['dark', 'dark.svg'] })])
@@ -278,5 +279,114 @@ describe('MediaLightbox', () => {
     const shared = share.mock.calls[0][0]
     expect(shared?.files?.[0]?.name).toBe('flow.svg')
     expect(shared?.files?.[0]?.type).toBe('image/svg+xml')
+  })
+
+  it('leaves no stale pointer after a cancelled pinch', () => {
+    open(two)
+
+    // The pinch the system stole: a long-press callout, a page scroll.
+    fireEvent.pointerDown(stage(), { pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerDown(stage(), { pointerId: 2, clientX: 200, clientY: 100 })
+    fireEvent.pointerCancel(stage(), { pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerCancel(stage(), { pointerId: 2, clientX: 200, clientY: 100 })
+
+    // A cancelled pointer is never a tap, a swipe or a close.
+    expect(document.querySelector('.media-lightbox')).not.toBeNull()
+    expect(screen.getByText('first.png')).toBeDefined()
+
+    // The next finger is one pointer again, so it pans instead of re-entering
+    // the two-pointer zoom branch with a stale id.
+    doubleTap()
+    expect(transform().scale).toBe(2.5)
+    fireEvent.pointerDown(stage(), { pointerId: 3, clientX: 50, clientY: 50 })
+    fireEvent.pointerMove(stage(), { pointerId: 3, clientX: 120, clientY: 90 })
+    expect(transform()).toEqual({ x: 70, y: 40, scale: 2.5 })
+  })
+
+  it('does not close or swipe on a cancelled swipe-down', () => {
+    open(two)
+
+    fireEvent.pointerDown(stage(), { pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(stage(), { pointerId: 1, clientX: 100, clientY: 300 })
+    fireEvent.pointerCancel(stage(), { pointerId: 1, clientX: 100, clientY: 300 })
+
+    expect(document.querySelector('.media-lightbox')).not.toBeNull()
+    expect(screen.getByText('first.png')).toBeDefined()
+  })
+
+  it('captures the pointer so a drag released off the stage still ends', () => {
+    open(two)
+    const el = stage()
+    const capture = vi.fn()
+    const release = vi.fn()
+    Object.defineProperty(el, 'setPointerCapture', { configurable: true, value: capture })
+    Object.defineProperty(el, 'hasPointerCapture', { configurable: true, value: () => true })
+    Object.defineProperty(el, 'releasePointerCapture', { configurable: true, value: release })
+
+    fireEvent.pointerDown(el, { pointerId: 7, clientX: 50, clientY: 50 })
+    expect(capture).toHaveBeenCalledWith(7)
+
+    fireEvent.pointerUp(el, { pointerId: 7, clientX: 50, clientY: 50 })
+    expect(release).toHaveBeenCalledWith(7)
+  })
+
+  it('probes the share sheet for files when canShare exists', () => {
+    const canShare = vi.fn(() => false)
+    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn(async () => undefined) })
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: canShare })
+
+    open([media({ id: 'i1', variants: ['light'] })])
+
+    // A sheet that refuses files is no better than none: offer the download.
+    expect(canShare).toHaveBeenCalled()
+    expect((canShare.mock.calls[0] as unknown as [ShareData])[0].files?.length).toBe(1)
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Download' }).getAttribute('href')).toBe('/api/runs/run-1/media/i1/light')
+  })
+
+  it('never shares a file when the image does not load', async () => {
+    const share = vi.fn<(data?: ShareData) => Promise<void>>(async () => undefined)
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 404, blob: async () => new Blob(['gone'], { type: 'text/plain' }) }) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+
+    open([media({ id: 'i1', variants: ['light'] })])
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+
+    // A reaped upload must not be shared as an error text named like the image.
+    const link = await screen.findByRole('link', { name: 'Download' })
+    expect(link.getAttribute('download')).toBe('diagram.png')
+    expect(share).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the download when the share sheet rejects the file', async () => {
+    const share = vi.fn<(data?: ShareData) => Promise<void>>(async () => {
+      throw new Error('unsupported type')
+    })
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['x'], { type: 'image/png' }) }) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+
+    open([media({ id: 'i1', variants: ['light'] })])
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+
+    await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1))
+    const link = await screen.findByRole('link', { name: 'Download' })
+    expect(link.getAttribute('href')).toBe('/api/runs/run-1/media/i1/light')
+  })
+
+  it('keeps the download after the user backs out of the sheet', async () => {
+    const share = vi.fn<(data?: ShareData) => Promise<void>>(async () => {
+      throw new DOMException('cancelled', 'AbortError')
+    })
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['x'], { type: 'image/png' }) }) as unknown as Response))
+
+    open([media({ id: 'i1', variants: ['light'] })])
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+
+    await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1))
+    // A cancellation is the user's choice: the Share button stays.
+    expect(screen.getByRole('button', { name: 'Share' })).toBeDefined()
   })
 })

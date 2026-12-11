@@ -13,7 +13,7 @@ interface MediaTabProps {
 /**
  * The per-run gallery: every image and diagram the run produced, newest first,
  * with the file's name and the label of what produced it. The viewer is owned
- * here — `RunDetail` only mounts the tab — so the open index survives a
+ * here — `RunDetail` only mounts the tab — so the open entry survives a
  * live-listing refetch and the lightbox always pages over the same order the
  * grid shows.
  */
@@ -21,10 +21,25 @@ export function MediaTab({ run }: MediaTabProps) {
   const { media, status } = useRunMedia(run)
   const light = useThemeLight()
   const items = useMemo(() => newestFirst(media), [media])
-  // The open tile's index, or null while the viewer is closed.
-  const [open, setOpen] = useState<number | null>(null)
+  // The open tile's id, not its index: the listing is live, so a newer entry
+  // prepends and every index below it shifts — a stored index would silently
+  // swap the viewer onto a different file mid-pinch.
+  const [openId, setOpenId] = useState<string | null>(null)
+  // Derived from the id, so the viewer follows the same entry through a
+  // refetch; -1 means it is not in the current listing (closed, replaced, or
+  // a switch to another run).
+  const openIndex = openId === null ? -1 : items.findIndex((item) => item.id === openId)
+  // An entry the listing dropped takes the viewer with it: a lightbox left
+  // mounted over a missing entry would render nothing and still lock the body
+  // scroll. Clearing the id here — the render-phase "adjust state when the
+  // inputs change" pattern, which re-renders before the DOM is touched — means
+  // a later entry reusing the id does not reopen a viewer nobody asked for.
+  if (openId !== null && openIndex < 0) setOpenId(null)
 
-  if (status === 'error') {
+  // The error state is for "nothing to show": a failed background refetch of a
+  // run whose gallery is already up keeps the tiles (and an open viewer) rather
+  // than blanking the tab.
+  if (status === 'error' && media.length === 0) {
     return (
       <div className="media-error" role="alert">
         Could not load this run's media.
@@ -40,7 +55,7 @@ export function MediaTab({ run }: MediaTabProps) {
   return (
     <>
       <div className="media-grid">
-        {items.map((item, index) => (
+        {items.map((item) => (
           // Keyed by id, not index: a new listing prepends, and an index key
           // would repaint every tile below it.
           <button
@@ -48,7 +63,7 @@ export function MediaTab({ run }: MediaTabProps) {
             type="button"
             className="media-tile"
             aria-label={item.name}
-            onClick={() => setOpen(index)}
+            onClick={() => setOpenId(item.id)}
           >
             <span className="media-thumb">
               <img
@@ -70,13 +85,15 @@ export function MediaTab({ run }: MediaTabProps) {
           </button>
         ))}
       </div>
-      {open !== null && (
+      {/* Only while the open entry is in the listing: a viewer mounted over a
+          missing entry would render nothing and still lock the body scroll. */}
+      {openIndex >= 0 && (
         <MediaLightbox
           items={items}
-          index={open}
+          index={openIndex}
           runId={run.id}
-          onClose={() => setOpen(null)}
-          onIndex={setOpen}
+          onClose={() => setOpenId(null)}
+          onIndex={(index) => setOpenId(items[index]?.id ?? null)}
         />
       )}
     </>

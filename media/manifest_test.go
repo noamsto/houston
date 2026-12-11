@@ -101,9 +101,27 @@ func TestManifestTS(t *testing.T) {
 	})
 
 	t.Run("empty ts and no mtime", func(t *testing.T) {
-		got := manifestTS(manifestRow{})
+		got := manifestTS(manifestRow{}, "")
 		if got != 0 {
-			t.Fatalf("ts = %d, want 0", got)
+			t.Fatalf("ts = %d, want 0 with no manifest file to stat", got)
+		}
+	})
+
+	t.Run("no ts and no mtime falls back to the manifest mtime", func(t *testing.T) {
+		dir := t.TempDir()
+		shot := writeFile(t, filepath.Join(dir, "shot.png"), "png")
+		manifest := writeManifest(t, dir, "pane",
+			`{"type":"image","path":`+strconv.Quote(shot)+`,"source":"Read","ts":""}`)
+		stamp := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(manifest, stamp, stamp); err != nil {
+			t.Fatalf("chtimes: %v", err)
+		}
+		rows := manifestRows(Options{ManifestDir: dir, IDs: []string{"pane"}}, []Root{{Path: dir}})
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows, want 1", len(rows))
+		}
+		if got, want := rows[0].TS, stamp.UnixMilli(); got != want {
+			t.Fatalf("ts = %d, want the manifest's own mtime %d (never 0)", got, want)
 		}
 	})
 }
@@ -321,12 +339,9 @@ func TestManifestDiagram(t *testing.T) {
 		dir := t.TempDir()
 		light := writeFile(t, filepath.Join(dir, "ab12-light.png"), "png")
 		lightSVG := writeFile(t, filepath.Join(dir, "ab12-light.svg"), "svg")
-		full := row{
-			Entry:  Entry{Variants: diagramVariants},
-			path:   writeFile(t, filepath.Join(dir, "ab12-dark.png"), "png"),
-			vector: writeFile(t, filepath.Join(dir, "ab12-dark.svg"), "svg"),
-		}
-		writeManifest(t, dir, "pane", diagRow("pipeline", full.path, full.vector, "2026-12-11T13:05:02+0200", 0))
+		dark := writeFile(t, filepath.Join(dir, "ab12-dark.png"), "png")
+		darkSVG := writeFile(t, filepath.Join(dir, "ab12-dark.svg"), "svg")
+		writeManifest(t, dir, "pane", diagRow("pipeline", dark, darkSVG, "2026-12-11T13:05:02+0200", 0))
 		got := manifestRows(Options{ManifestDir: dir, IDs: []string{"pane"}}, []Root{{Path: dir}})
 		if len(got) != 1 {
 			t.Fatalf("got %d rows, want 1", len(got))
@@ -339,6 +354,72 @@ func TestManifestDiagram(t *testing.T) {
 			if !ok || p != eval(t, want) {
 				t.Fatalf("variant %q = %q, %v; want %q", variant, p, ok, want)
 			}
+		}
+	})
+
+	t.Run("light pair resolved beside the resolved dark", func(t *testing.T) {
+		dir := t.TempDir()
+		renders := filepath.Join(dir, "renders")
+		writeFile(t, filepath.Join(renders, "ef56-dark.png"), "png")
+		writeFile(t, filepath.Join(renders, "ef56-dark.svg"), "svg")
+		light := writeFile(t, filepath.Join(renders, "ef56-light.png"), "png")
+		lightSVG := writeFile(t, filepath.Join(renders, "ef56-light.svg"), "svg")
+
+		// aeye names the render through a symlink, and the light siblings exist
+		// only next to the real file: they must be listed from the resolved dark
+		// path, not from the name the manifest spelled.
+		shots := filepath.Join(dir, "shots")
+		if err := os.MkdirAll(shots, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		for _, name := range []string{"ef56-dark.png", "ef56-dark.svg"} {
+			if err := os.Symlink(filepath.Join("..", "renders", name), filepath.Join(shots, name)); err != nil {
+				t.Fatalf("symlink: %v", err)
+			}
+		}
+		writeManifest(t, dir, "pane", diagRow("linked",
+			filepath.Join(shots, "ef56-dark.png"),
+			filepath.Join(shots, "ef56-dark.svg"),
+			"2026-12-11T13:05:02+0200", 0))
+
+		got := manifestRows(Options{ManifestDir: dir, IDs: []string{"pane"}}, []Root{{Path: dir}})
+		if len(got) != 1 {
+			t.Fatalf("got %d rows, want 1", len(got))
+		}
+		if !slices.Equal(got[0].Variants, []string{"dark", "dark.svg", "light", "light.svg"}) {
+			t.Fatalf("variants = %v, want all four from the resolved dark path", got[0].Variants)
+		}
+		for variant, want := range map[string]string{"light": light, "light.svg": lightSVG} {
+			p, ok := variantPath(got[0], variant)
+			if !ok || p != eval(t, want) {
+				t.Fatalf("variant %q = %q, %v; want the resolved sibling %q", variant, p, ok, want)
+			}
+		}
+
+		// Every listed variant resolves to a file that exists: a listed light
+		// variant is never one the serving step would 404.
+		for _, variant := range got[0].Variants {
+			p, ok := variantPath(got[0], variant)
+			if !ok {
+				t.Fatalf("listed variant %q has no file", variant)
+			}
+			if _, err := os.Stat(p); err != nil {
+				t.Fatalf("listed variant %q points at %q: %v", variant, p, err)
+			}
+		}
+	})
+
+	t.Run("refused dark raster drops the row", func(t *testing.T) {
+		dir := t.TempDir()
+		// The vector resolves but the dark png does not exist: with no raster
+		// there is no thumbnail, so the whole row is dropped rather than listed
+		// with an empty path.
+		svg := writeFile(t, filepath.Join(dir, "cd34-dark.svg"), "svg")
+		writeManifest(t, dir, "pane", diagRow("orphan",
+			filepath.Join(dir, "cd34-dark.png"), svg, "2026-12-11T13:05:02+0200", 0))
+		got := manifestRows(Options{ManifestDir: dir, IDs: []string{"pane"}}, []Root{{Path: dir}})
+		if len(got) != 0 {
+			t.Fatalf("a diagram without its dark raster was listed: %+v", got)
 		}
 	})
 }

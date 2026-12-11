@@ -163,6 +163,48 @@ describe('useRunMedia', () => {
     expect(fetchMediaMock).toHaveBeenCalledTimes(2)
   })
 
+  it('clears the previous listing when the detail run changes', async () => {
+    fetchMediaMock.mockResolvedValueOnce([item('a')])
+    const { result, rerender } = renderHook(({ r }) => useProbe(r), { initialProps: { r: run() } })
+    await settleFetch(0)
+    expect(result.current.media).toEqual([item('a')])
+    expect(result.current.status).toBe('ready')
+
+    // The tab is not keyed, so another run's /media reuses this hook: the old
+    // run's names must not sit over the new run's URLs while it loads.
+    const second = deferred<MediaItem[]>()
+    fetchMediaMock.mockReturnValueOnce(second.promise)
+    rerender({ r: run({ id: 'r2' }) })
+
+    expect(fetchMediaMock).toHaveBeenLastCalledWith('r2')
+    expect(result.current.media).toEqual([])
+    expect(result.current.status).toBe('loading')
+
+    await act(async () => {
+      second.resolve([item('b')])
+    })
+    expect(result.current.media).toEqual([item('b')])
+    expect(result.current.status).toBe('ready')
+  })
+
+  it('resets an error status to loading when the detail run changes', async () => {
+    fetchMediaMock.mockRejectedValueOnce(new Error('boom'))
+    const { result, rerender } = renderHook(({ r }) => useProbe(r), { initialProps: { r: run() } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(result.current.status).toBe('error')
+
+    fetchMediaMock.mockResolvedValueOnce([item('b')])
+    rerender({ r: run({ id: 'r2' }) })
+    expect(result.current.status).toBe('loading')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(result.current.media).toEqual([item('b')])
+    expect(result.current.status).toBe('ready')
+  })
+
   it('does not overwrite a newer response with a stale one', async () => {
     const first = deferred<MediaItem[]>()
     const second = deferred<MediaItem[]>()

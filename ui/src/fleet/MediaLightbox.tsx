@@ -44,6 +44,21 @@ function clampScale(n: number): number {
 }
 
 /**
+ * Whether this browser can hand a file to its own sheet. `share` alone is not
+ * the answer: some browsers expose it and refuse files, and only `canShare`
+ * can say so without the real bytes.
+ */
+function shareSheetAvailable(): boolean {
+  if (typeof navigator.share !== 'function') return false
+  if (typeof navigator.canShare !== 'function') return true
+  try {
+    return navigator.canShare({ files: [new File([], 'probe.png', { type: 'image/png' })] })
+  } catch {
+    return false
+  }
+}
+
+/**
  * The file to show. A diagram zooms into its vector when the entry lists one —
  * that is the whole point of the zoom — and everything else, including a
  * diagram without a vector, uses the raster variant the thumbs use.
@@ -86,8 +101,20 @@ function Stage({ src, alt, onSwipe, onClose }: StageProps) {
     else setScale(ZOOM_SCALE)
   }
 
+  /** Release a capture the stage may hold. A browser ends it on pointerup
+   *  itself, and asking again for a pointer it no longer holds throws. */
+  function releasePointer(e: React.PointerEvent<HTMLDivElement>): void {
+    const el = e.currentTarget
+    if (typeof el.hasPointerCapture !== 'function' || !el.hasPointerCapture(e.pointerId)) return
+    el.releasePointerCapture(e.pointerId)
+  }
+
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>): void {
     const g = gesture.current
+    // Capture keeps a drag whose finger leaves the stage delivering its moves
+    // and its pointerup here: without it the id would stay in the gesture and
+    // the next one-finger drag would read as a pinch.
+    e.currentTarget.setPointerCapture?.(e.pointerId)
     g.points.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const points = [...g.points.values()]
     if (points.length === 2) {
@@ -124,6 +151,7 @@ function Stage({ src, alt, onSwipe, onClose }: StageProps) {
   }
 
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>): void {
+    releasePointer(e)
     const g = gesture.current
     const wasPinch = g.points.size >= 2
     g.points.delete(e.pointerId)
@@ -159,6 +187,22 @@ function Stage({ src, alt, onSwipe, onClose }: StageProps) {
     if (dy > SWIPE_DOWN_PX && dy > Math.abs(dx)) onClose()
   }
 
+  /**
+   * The browser took the pointer — a long-press callout, a system gesture, a
+   * scroll. Drop that one id and end the gesture where the remaining fingers
+   * are; a cancelled pointer is never a tap, a swipe or a close.
+   */
+  function onPointerCancel(e: React.PointerEvent<HTMLDivElement>): void {
+    const g = gesture.current
+    g.points.delete(e.pointerId)
+    g.swipeFrom = null
+    g.startDist = 0
+    g.lastTap = null
+    const rest = [...g.points.values()][0]
+    g.start = rest ? { ...rest } : null
+    g.startOffset = offset
+  }
+
   function onDoubleClick(): void {
     // A real mouse double-click already toggled through its pointer pair.
     if (Date.now() - gesture.current.zoomedAt < TAP_MS * 2) return
@@ -171,7 +215,7 @@ function Stage({ src, alt, onSwipe, onClose }: StageProps) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onDoubleClick={onDoubleClick}
     >
       <img
@@ -202,6 +246,9 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
   const light = useThemeLight()
   const closeRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<Element | null>(null)
+  // Once a share fails or offers nothing, the download link takes its place:
+  // the requirement is share *or* download, and a swallowed error is neither.
+  const [shareFailed, setShareFailed] = useState(false)
   const item = items[index]
 
   const navigate = useCallback(
@@ -249,17 +296,26 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
   const url = mediaURL(runId, item, variantFor(item, light))
   // The share sheet is the phone's own; without one, saving the file is the
   // same gesture done by the browser.
-  const canShare = typeof navigator.share === 'function'
+  const canShare = !shareFailed && shareSheetAvailable()
 
   async function share(): Promise<void> {
     try {
       // The sheet takes the bytes, not the URL: a peer's media URL means
       // nothing to whatever device receives the file.
       const res = await fetch(url)
+      // A 404 here is a reaped upload or an unreachable peer, and sharing the
+      // error text under the image's name would be worse than nothing.
+      if (!res.ok) {
+        setShareFailed(true)
+        return
+      }
       const blob = await res.blob()
       await navigator.share({ files: [new File([blob], item.name, { type: blob.type || 'image/png' })] })
-    } catch {
-      // A cancelled share, or a type the sheet refuses, is not an error.
+    } catch (err) {
+      // Backing out of the sheet is the user's choice, not a failure.
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      // Anything else (no bytes, a type the sheet refuses) leaves the download.
+      setShareFailed(true)
     }
   }
 

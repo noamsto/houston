@@ -804,34 +804,19 @@ func TestPeerCloseIsForwarded(t *testing.T) {
 	}
 }
 
-// peerMediaHandler wires the two media forwards the way server.go will once the
-// media routes exist. This step lands before them, so the test builds that
-// little mux itself; its local half answers 418, so a peer id that reached a
-// local handler instead of the peer is visible.
-func peerMediaHandler(s *Server) http.Handler {
-	local := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "local media handler", http.StatusTeapot)
-	})
-	api := http.NewServeMux()
-	api.HandleFunc("GET /api/runs/{id}/media", s.peerOr(fwdMedia, local))
-	api.HandleFunc("GET /api/runs/{id}/media/{mediaId}/{variant}", s.peerOr(fwdMediaFile, local))
-	mux := http.NewServeMux()
-	mux.Handle("/api/", s.auth.middleware(api))
-	return s.hosts.middleware(mux)
-}
-
+// doPeerMedia drives a media request through the real registration
+// (Server.Handler), so the tests below exercise the routes server.go wires —
+// peerOr over the local media handlers — rather than a stand-in mux.
 func doPeerMedia(t *testing.T, s *Server, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	peerMediaHandler(s).ServeHTTP(rec, req)
-	return rec
+	return doReply(t, s, req)
 }
 
-// startPeerMediaServer serves the media forwards over a real listener, for
+// startPeerMediaServer serves the media routes over a real listener, for
 // streaming.
 func startPeerMediaServer(t *testing.T, s *Server) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(peerMediaHandler(s))
+	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -859,6 +844,13 @@ func TestPeerForwardMediaListingIsForwarded(t *testing.T) {
 	}
 	if a := got[0].header.Values("Authorization"); !slices.Equal(a, []string{"Bearer " + fwdPeerToken}) {
 		t.Errorf("upstream Authorization %q, want only the peer token", a)
+	}
+
+	// The same route's other half is the real local handler: a local id is
+	// answered here (this server lists no such run) and nothing is forwarded.
+	wantRefusal(t, doPeerMedia(t, s, browserRequest("GET", "/api/runs/nope/media", "")), http.StatusNotFound, "no such run")
+	if n := len(p.requests()); n != 1 {
+		t.Fatalf("peer saw %d requests, want still 1 (the local id must not be forwarded)", n)
 	}
 }
 

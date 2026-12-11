@@ -1,10 +1,13 @@
 package media
 
 import (
+	"bytes"
 	"encoding/hex"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/noamsto/houston/chat"
@@ -192,9 +195,11 @@ func TestVariantPath(t *testing.T) {
 	}
 	variants := []string{"dark", "light", "dark.svg", "light.svg"}
 	r := row{
-		Entry:  Entry{Name: "pipeline", Kind: "diagram", Source: "d2", Variants: variants},
-		path:   files["dark"],
-		vector: files["dark.svg"],
+		Entry:    Entry{Name: "pipeline", Kind: "diagram", Source: "d2", Variants: variants},
+		path:     files["dark"],
+		vector:   files["dark.svg"],
+		light:    files["light"],
+		lightSVG: files["light.svg"],
 	}
 
 	t.Run("all four names", func(t *testing.T) {
@@ -245,7 +250,7 @@ func TestVariantPath(t *testing.T) {
 			path:  filepath.Join(dir, "plain.png"),
 		}
 		if got, ok := variantPath(plain, "light"); ok {
-			t.Fatalf("a path without a -dark. marker resolved light to %q", got)
+			t.Fatalf("a row with no light file resolved light to %q", got)
 		}
 	})
 
@@ -542,6 +547,73 @@ func TestList(t *testing.T) {
 		}
 		if entries, err := List(Options{}); err != nil || len(entries) != 0 {
 			t.Fatalf("List(Options{}) = %v, %v; want an empty listing", entryNames(entries), err)
+		}
+	})
+}
+
+// captureLogs redirects the process logger into the returned buffer for the
+// rest of the test, so a test can prove a read failure is reported instead of
+// looking exactly like "this run has no media".
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &buf
+}
+
+// TestReadFailuresAreLogged pins the difference between an absent source (the
+// normal case: quiet, and an empty listing) and one that exists but cannot be
+// read (logged, still an empty listing).
+func TestReadFailuresAreLogged(t *testing.T) {
+	t.Run("manifest", func(t *testing.T) {
+		dir := t.TempDir()
+		// The manifest path exists but is a directory, so reading it fails with
+		// something that is not fs.ErrNotExist.
+		if err := os.MkdirAll(filepath.Join(dir, "pane.jsonl"), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		logs := captureLogs(t)
+		if rows := manifestRows(Options{ManifestDir: dir, IDs: []string{"pane"}}, []Root{{Path: dir}}); len(rows) != 0 {
+			t.Fatalf("an unreadable manifest listed %+v", rows)
+		}
+		if !strings.Contains(logs.String(), "media manifest unreadable") {
+			t.Fatalf("an unreadable manifest was not logged: %q", logs.String())
+		}
+	})
+
+	t.Run("transcript", func(t *testing.T) {
+		dir := t.TempDir()
+		// A self-referencing symlink exists as a name but cannot be opened.
+		transcript := filepath.Join(dir, "loop.jsonl")
+		if err := os.Symlink("loop.jsonl", transcript); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+		logs := captureLogs(t)
+		o := Options{Worktree: dir, Transcript: transcript, Engine: "claude"}
+		if rows := transcriptRows(o); len(rows) != 0 {
+			t.Fatalf("an unreadable transcript listed %+v", rows)
+		}
+		if !strings.Contains(logs.String(), "media transcript unreadable") {
+			t.Fatalf("an unreadable transcript was not logged: %q", logs.String())
+		}
+	})
+
+	t.Run("absent sources are quiet", func(t *testing.T) {
+		logs := captureLogs(t)
+		gone := Options{
+			ManifestDir: filepath.Join(t.TempDir(), "no-images"),
+			Transcript:  filepath.Join(t.TempDir(), "gone.jsonl"),
+			Engine:      "claude",
+			Worktree:    t.TempDir(),
+		}
+		entries, err := List(gone)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("List of an absent run = %v, %v; want an empty listing", entryNames(entries), err)
+		}
+		if logs.Len() != 0 {
+			t.Fatalf("an absent source logged %q", logs.String())
 		}
 	})
 }

@@ -55,12 +55,19 @@ type Entry struct {
 	Variants []string `json:"variants"`         // subset of dark, light, dark.svg, light.svg
 }
 
-// row is an Entry's raw source. The manifest's path and vector live here and
-// never on the wire: they are the files the variant table maps onto.
+// row is an Entry's raw source. The manifest's files live here and never on the
+// wire: they are the files the variant table maps onto.
+//
+// All four are resolved (symlink-free) paths handed out by allowedPath at the
+// time the row was built, so a light variant is judged in the directory its
+// resolved dark sibling actually lives in — not in the unresolved name the
+// manifest happened to spell.
 type row struct {
 	Entry
-	path   string // the source file (the -dark.png of a diagram)
-	vector string // the diagram's SVG vector, "" when there is none
+	path     string // the source file (the -dark.png of a diagram)
+	vector   string // the diagram's SVG vector, "" when there is none
+	light    string // the diagram's -light.png, "" when there is none
+	lightSVG string // the diagram's -light.svg, "" when there is none
 }
 
 // imageExts are the extensions houston lists and serves. It is also the
@@ -130,30 +137,35 @@ func allowedPath(p string, rs []Root) (string, bool) {
 
 // variantPath maps one listed variant of r to its file. The table is fixed:
 //
-//	dark      → r.path    (the -dark.png)
-//	dark.svg  → r.vector  (the -dark.svg)
-//	light     → r.path    with -dark. rewritten to -light.
-//	light.svg → r.vector  with -dark. rewritten to -light.
+//	dark      → r.path      (the -dark.png)
+//	dark.svg  → r.vector    (the -dark.svg)
+//	light     → r.light     (the -light.png)
+//	light.svg → r.lightSVG  (the -light.svg)
 //
-// ok is false when the variant is not listed on r, and false when a light
-// variant has no -dark. marker to rewrite — never a silent fallback to the dark
-// file. Callers build Entry.Variants with this same table, so a listed variant
-// always has a file.
+// ok is false when the variant is not listed on r, and false when the field is
+// empty — never a silent fallback to the dark file. The light fields are filled
+// by diagramRow from lightPath of the resolved dark files, so the same judgement
+// that listed a variant is the one that produces its path.
 func variantPath(r row, variant string) (path string, ok bool) {
 	if !slices.Contains(r.Variants, variant) {
 		return "", false
 	}
 	switch variant {
 	case "dark":
-		return r.path, true
+		path = r.path
 	case "dark.svg":
-		return r.vector, true
+		path = r.vector
 	case "light":
-		return lightPath(r.path)
+		path = r.light
 	case "light.svg":
-		return lightPath(r.vector)
+		path = r.lightSVG
+	default:
+		return "", false
 	}
-	return "", false
+	if path == "" {
+		return "", false
+	}
+	return path, true
 }
 
 // lightPath rewrites a content-addressed diagram render's -dark. marker to

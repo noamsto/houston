@@ -86,6 +86,67 @@ describe('MediaTab', () => {
     expect(screen.getByRole('alert').className).toBe('media-error')
   })
 
+  it('keeps the tiles and the open viewer when a refetch fails', () => {
+    setMedia({ media: [item({ id: 'a', name: 'a.png', ts: 1000 })] })
+    const { rerender } = renderTab()
+    expect(tiles()).toHaveLength(1)
+    fireEvent.click(tiles()[0])
+
+    // The gallery is already on screen: a failed background refetch must not
+    // blank it, and must not unmount the viewer either.
+    setMedia({ media: [item({ id: 'a', name: 'a.png', ts: 1000 })], status: 'error' })
+    rerender(<MediaTab run={run()} />)
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(tileNames()).toEqual(['a.png'])
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('a.png')
+  })
+
+  it('keeps the viewer on the same entry when a newer one prepends', () => {
+    setMedia({
+      media: [item({ id: 'a', name: 'a.png', ts: 1000 }), item({ id: 'b', name: 'b.png', ts: 2000 })],
+    })
+    const { rerender } = renderTab()
+    // Newest first: `b.png` opens at index 0.
+    fireEvent.click(tiles()[0])
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('b.png')
+    expect(screen.getByText('1 / 2')).toBeTruthy()
+
+    // A new image lands at the top, so every index below it shifts; the open
+    // entry is held by id, so the viewer stays on the same file.
+    setMedia({
+      media: [
+        item({ id: 'a', name: 'a.png', ts: 1000 }),
+        item({ id: 'b', name: 'b.png', ts: 2000 }),
+        item({ id: 'c', name: 'c.png', ts: 3000 }),
+      ],
+    })
+    rerender(<MediaTab run={run()} />)
+
+    expect(tileNames()).toEqual(['c.png', 'b.png', 'a.png'])
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('b.png')
+    expect(screen.getByText('2 / 3')).toBeTruthy()
+  })
+
+  it('closes the viewer when the open entry drops out of the listing', () => {
+    setMedia({
+      media: [item({ id: 'a', name: 'a.png', ts: 1000 }), item({ id: 'b', name: 'b.png', ts: 2000 })],
+    })
+    const { rerender } = renderTab()
+    fireEvent.click(tiles()[0])
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('b.png')
+    expect(document.body.style.overflow).toBe('hidden')
+
+    setMedia({ media: [item({ id: 'a', name: 'a.png', ts: 1000 })] })
+    rerender(<MediaTab run={run()} />)
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // No viewer left mounted over a missing entry: the page is not left
+    // scroll-locked with nothing to close.
+    expect(document.body.style.overflow).toBe('')
+    expect(tileNames()).toEqual(['a.png'])
+  })
+
   it('opens the lightbox on the tapped tile', () => {
     setMedia({
       media: [

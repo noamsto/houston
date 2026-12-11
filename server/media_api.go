@@ -50,6 +50,11 @@ const (
 	mediaShortCache = "private, max-age=60"
 )
 
+// mediaBeforeOpen is nil in production. A test sets it to swap the file
+// between Resolve's judgement and the open, proving that the open judges the
+// descriptor it holds rather than a path that was judged a moment earlier.
+var mediaBeforeOpen func(path string)
+
 // mediaContentTypes is the extension → Content-Type allowlist of a served file.
 // It mirrors media's image extensions; an extension outside it is not served,
 // so a listed path can never arrive with a type the browser would interpret.
@@ -209,6 +214,12 @@ func (s *Server) mediaEntries(o media.Options) ([]media.Entry, error) {
 // at this point of use (media.Resolve re-checks root containment and the
 // regular-file rule), so a path that has become a symlink leaving the roots
 // since the listing is refused rather than opened.
+//
+// The open itself is judged too, because the descriptor is what gets served:
+// it refuses to follow a symlink (O_NOFOLLOW) and refuses to block on a FIFO
+// (O_NONBLOCK), and then re-checks the regular-file rule and the size cap on
+// the file it actually opened. A path that becomes a symlink or a FIFO between
+// Resolve and this open is therefore refused instead of served or waited on.
 func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 	run, o, ok := s.mediaRun(w, r)
 	if !ok {
@@ -234,12 +245,20 @@ func (s *Server) handleRunMediaFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	f, err := os.Open(path) //nolint:gosec // path is an entry media.Resolve admitted, never a request value
+	// See the flags' comment: no symlink is followed and nothing can block.
+	// An open that fails — including ELOOP, a symlink where the file was — is
+	// the same refusal as an unlisted id.
+	if mediaBeforeOpen != nil {
+		mediaBeforeOpen(path) // test seam: swaps the file after Resolve judged it
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|mediaOpenFlags(), 0) //nolint:gosec // path is an entry media.Resolve admitted, never a request value
 	if err != nil {
 		mediaRefusal(w, run.ID, http.StatusNotFound, "no such media")
 		return
 	}
 	defer f.Close()
+	// The file that was opened is the one judged: a FIFO opened non-blocking
+	// fails here, and so does a socket or a device.
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		mediaRefusal(w, run.ID, http.StatusNotFound, "no such media")

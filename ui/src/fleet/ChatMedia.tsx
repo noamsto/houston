@@ -19,21 +19,32 @@ function MediaThumb({ item, runId, onOpen }: { item: MediaItem; runId: string; o
 
 /**
  * The thumbnails a run's media puts after a chat row. The strip owns the
- * viewer's open index, so a chat row (and `ChatTab`) needs no state of its own
+ * viewer's open item, so a chat row (and `ChatTab`) needs no state of its own
  * to show a full-screen image.
  */
 export function MediaStrip({ items, runId }: { items: MediaItem[]; runId: string }) {
-  const [open, setOpen] = useState<number | null>(null)
+  // The open item's id, not its index: a live refetch rebuilds (and reorders)
+  // this list, and an index would silently swap the file under the viewer or
+  // point past the end.
+  const [openId, setOpenId] = useState<string | null>(null)
   if (items.length === 0) return null
+  // A reaped entry leaves nothing to show, so the viewer closes with it.
+  const openIndex = openId === null ? -1 : items.findIndex((item) => item.id === openId)
   return (
     <>
       <div className="media-strip">
-        {items.map((item, i) => (
-          <MediaThumb key={item.id} item={item} runId={runId} onOpen={() => setOpen(i)} />
+        {items.map((item) => (
+          <MediaThumb key={item.id} item={item} runId={runId} onOpen={() => setOpenId(item.id)} />
         ))}
       </div>
-      {open !== null && (
-        <MediaLightbox items={items} index={open} runId={runId} onClose={() => setOpen(null)} onIndex={setOpen} />
+      {openIndex >= 0 && (
+        <MediaLightbox
+          items={items}
+          index={openIndex}
+          runId={runId}
+          onClose={() => setOpenId(null)}
+          onIndex={(index) => setOpenId(items[index]?.id ?? null)}
+        />
       )}
     </>
   )

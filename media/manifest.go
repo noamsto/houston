@@ -16,6 +16,8 @@ package media
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,7 +58,9 @@ type manifestRow struct {
 //
 // A key that has no manifest, or one another pane owns, is skipped and the next
 // key is tried; when none is accepted the source contributes nothing, and the
-// transcript source still does.
+// transcript source still does. A manifest that exists but cannot be read is
+// logged (an absent one is the normal case) and skipped the same way: the
+// gallery must never fail because a source is unreadable.
 func manifestRows(o Options, rs []Root) []row {
 	if o.ManifestDir == "" {
 		return nil
@@ -65,22 +69,30 @@ func manifestRows(o Options, rs []Root) []row {
 		if key == "" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(o.ManifestDir, key+".jsonl")) //nolint:gosec // the images dir comes from startup config and key from the run, never from a request path
+		path := filepath.Join(o.ManifestDir, key+".jsonl")
+		data, err := os.ReadFile(path) //nolint:gosec // the images dir comes from startup config and key from the run, never from a request path
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				// "no media" and "the manifest could not be read" stay
+				// different things: one is quiet, the other is not.
+				slog.Warn("media manifest unreadable", "path", path, "err", err)
+			}
 			continue // no manifest under this key, try the next
 		}
 		if !ownerOK(o.ManifestDir, key, o.Session) {
 			continue // a recycled pane's manifest, try the next
 		}
-		return rowsFromManifest(data, rs)
+		return rowsFromManifest(data, path, rs)
 	}
 	return nil
 }
 
 // rowsFromManifest parses manifest bytes into rows. A blank or malformed line is
 // skipped (aeye's contract: consumers tolerate unknown rows), as is a row whose
-// type is not "image" and a row whose path may not be listed.
-func rowsFromManifest(data []byte, rs []Root) []row {
+// type is not "image" and a row whose path may not be listed. manifestPath is
+// the file the bytes came from, the last-resort timestamp of a row that carries
+// none.
+func rowsFromManifest(data []byte, manifestPath string, rs []Root) []row {
 	rows := make([]row, 0, 8)
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -91,7 +103,7 @@ func rowsFromManifest(data []byte, rs []Root) []row {
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
 			continue
 		}
-		if r, ok := rowFromManifest(m, rs); ok {
+		if r, ok := rowFromManifest(m, manifestPath, rs); ok {
 			rows = append(rows, r)
 		}
 	}
@@ -101,15 +113,16 @@ func rowsFromManifest(data []byte, rs []Root) []row {
 // rowFromManifest turns one parsed manifest row into a row, or reports false
 // when it may not be listed: a non-image row, a path that is not an image
 // extension, or a path allowedPath refuses (missing, not a regular file, or
-// outside every root).
-func rowFromManifest(m manifestRow, rs []Root) (row, bool) {
+// outside every root). manifestPath is the manifest's own file, the timestamp
+// fallback of a row with neither ts nor mtime.
+func rowFromManifest(m manifestRow, manifestPath string, rs []Root) (row, bool) {
 	if m.Type != "image" {
 		return row{}, false
 	}
 	if m.Path == "" || !isImageExt(m.Path) {
 		return row{}, false
 	}
-	ts := manifestTS(m)
+	ts := manifestTS(m, manifestPath)
 	if m.Source == "d2" {
 		return diagramRow(m, ts, rs)
 	}
@@ -131,64 +144,79 @@ func rowFromManifest(m manifestRow, rs []Root) (row, bool) {
 }
 
 // diagramRow builds a diagram row from a d2 row: the row's name, and the
-// variants whose files pass allowedPath. The stored path and vector are the
-// resolved dark files, so LightPath's rewrites land in the same (resolved)
-// directory the dark file was admitted from.
+// variants whose files pass allowedPath. Every variant is resolved here and
+// stored resolved, the light pair included: the light siblings are looked up
+// from the resolved dark files, so a manifest whose dark path is a symlink (or
+// otherwise spelled differently from where the render lives) still offers the
+// light files sitting next to it, and a listed light variant is always a file
+// that will be served.
+//
+// The resolved dark raster is required: a diagram with no thumbnail has no row
+// (row.path is never empty, the invariant rowsFor's dedupe relies on), and the
+// vectors are variants of it.
 func diagramRow(m manifestRow, ts int64, rs []Root) (row, bool) {
-	probe := row{Entry: Entry{Variants: diagramVariants}, path: m.Path, vector: m.Vector}
-	files := make(map[string]string, len(diagramVariants))
-	for _, variant := range diagramVariants {
-		p, ok := variantPath(probe, variant)
-		if !ok || !isImageExt(p) {
-			continue
-		}
-		resolved, ok := allowedPath(p, rs)
-		if !ok {
-			continue
-		}
-		files[variant] = resolved
-	}
-	// A light variant is only a variant of a pair: without its dark sibling
-	// there is no file the table could rewrite, and no name to list.
-	if _, ok := files["dark"]; !ok {
-		delete(files, "light")
-	}
-	if _, ok := files["dark.svg"]; !ok {
-		delete(files, "light.svg")
-	}
-	if len(files) == 0 {
+	dark, ok := allowedPath(m.Path, rs)
+	if !ok {
 		return row{}, false
 	}
+	r := row{path: dark}
+	if m.Vector != "" && isImageExt(m.Vector) {
+		r.vector, _ = allowedPath(m.Vector, rs)
+	}
+	r.light = lightVariant(dark, rs)
+	r.lightSVG = lightVariant(r.vector, rs)
 
-	variants := make([]string, 0, len(files))
+	// A light variant is only a variant of a pair: lightVariant already refuses
+	// a dark file whose name has no -dark. marker, so it is only ever set when
+	// the dark sibling it is rewritten from is listed too.
+	files := map[string]string{
+		"dark":      r.path,
+		"dark.svg":  r.vector,
+		"light":     r.light,
+		"light.svg": r.lightSVG,
+	}
+	variants := make([]string, 0, len(diagramVariants))
 	for _, variant := range diagramVariants {
-		if _, ok := files[variant]; ok {
+		if files[variant] != "" {
 			variants = append(variants, variant)
 		}
 	}
+
 	name := m.Name
 	if name == "" {
 		name = filepath.Base(m.Path)
 	}
-	r := row{
-		Entry: Entry{
-			ID:       mediaID(files[variants[0]]),
-			Name:     name,
-			Kind:     "diagram",
-			Source:   m.Source,
-			TS:       ts,
-			Variants: variants,
-		},
-		path:   files["dark"],
-		vector: files["dark.svg"],
+	r.Entry = Entry{
+		ID:       mediaID(dark),
+		Name:     name,
+		Kind:     "diagram",
+		Source:   m.Source,
+		TS:       ts,
+		Variants: variants,
 	}
 	return r, true
 }
 
+// lightVariant returns the resolved -light. sibling of a resolved dark file, or
+// "" when the name has no -dark. marker, the rewritten name is not an image
+// extension, or allowedPath refuses it (absent, or outside every root).
+func lightVariant(dark string, rs []Root) string {
+	light, ok := lightPath(dark)
+	if !ok || !isImageExt(light) {
+		return ""
+	}
+	resolved, ok := allowedPath(light, rs)
+	if !ok {
+		return ""
+	}
+	return resolved
+}
+
 // manifestTS is a row's timestamp in unix ms: its parsed ts, else its mtime
-// (epoch seconds) scaled to ms, so a row never lands at TS 0 and before the
-// whole thread.
-func manifestTS(m manifestRow) int64 {
+// (epoch seconds) scaled to ms, else the manifest file's own mtime. A row never
+// lands at TS 0 unless there is nothing left to read, so it is not placed before
+// the whole thread.
+func manifestTS(m manifestRow, manifestPath string) int64 {
 	if s, ok := rawString(m.TS); ok {
 		for _, layout := range []string{time.RFC3339Nano, manifestLayout} {
 			if t, err := time.Parse(layout, s); err == nil {
@@ -198,6 +226,11 @@ func manifestTS(m manifestRow) int64 {
 	}
 	if secs, ok := rawFloat(m.Mtime); ok {
 		return int64(secs * 1000)
+	}
+	if manifestPath != "" {
+		if info, err := os.Stat(manifestPath); err == nil {
+			return info.ModTime().UnixMilli()
+		}
 	}
 	return 0
 }
