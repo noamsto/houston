@@ -56,7 +56,7 @@ export const WorkerRow = memo(function WorkerRow({ run, now, onOpen, selected, g
           <span className="worker-row-title" dir="auto">{run.crew?.title || run.issue?.title || run.branch}</span>
           <span className={`run-age${stale ? ' stale' : ''}`}>{agoLabel(run.updated_at, now)}</span>
         </span>
-        <span className="worker-row-sub" dir="auto">
+        <span className="worker-row-sub">
           <span className="run-dot" style={{ background: `var(--state-${run.state}, var(--text-faint))` }} />
           {attention && <span className={`run-chip worker-row-attention ${attention}`}>{ATTENTION_LABEL[attention]}</span>}
           {!attention && run.state === 'idle' && <span className="run-chip worker-row-idle">idle</span>}

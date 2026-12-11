@@ -2149,7 +2149,17 @@ describe('narration', () => {
       vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'status please' })
       const view = await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
       expect(screen.queryByRole('button', { name: /^Listen/ })).toBeNull()
-      fireEvent.click(await screen.findByRole('button', { name: /^Talk/ }))
+      const talk = await screen.findByRole('button', { name: /^Talk/ })
+      expect(talk.getAttribute('aria-pressed')).toBe('false')
+      expect(talk.className).not.toContain('composer-btn--recording')
+      expect(talk.getAttribute('title')).toBe('Talk: off')
+
+      fireEvent.click(talk)
+      await act(async () => {})
+      expect(talk.getAttribute('aria-pressed')).toBe('true')
+      expect(talk.className).toContain('composer-btn--recording')
+      expect(talk.getAttribute('title')).toBe('Talk: recording')
+
       fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
 
       vi.useFakeTimers()
@@ -2180,41 +2190,6 @@ describe('narration', () => {
       await act(async () => {})
       expect(listen.className).toContain('composer-btn--speaking')
       expect(listen.getAttribute('aria-pressed')).toBe('true')
-    })
-
-    it('marks the Talk toggle on while it records', async () => {
-      transcribe.enabled = true
-      const track = { stop: vi.fn() }
-      vi.stubGlobal('navigator', {
-        ...navigator,
-        mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
-      })
-      vi.stubGlobal('MediaRecorder', class {
-        static isTypeSupported = () => true
-        mimeType = 'audio/webm'
-        ondataavailable: ((e: { data: Blob }) => void) | null = null
-        onstop: (() => void) | null = null
-        start() {}
-        stop() {
-          this.ondataavailable?.({ data: new Blob(['audio']) })
-          this.onstop?.()
-        }
-      })
-      vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'status please' })
-      await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
-
-      const talk = await screen.findByRole('button', { name: /^Talk/ })
-      expect(talk.getAttribute('aria-pressed')).toBe('false')
-      expect(talk.className).not.toContain('composer-btn--recording')
-      expect(talk.getAttribute('title')).toBe('Talk: off')
-
-      fireEvent.click(talk)
-      await act(async () => {})
-      expect(talk.getAttribute('aria-pressed')).toBe('true')
-      expect(talk.className).toContain('composer-btn--recording')
-      expect(talk.getAttribute('title')).toBe('Talk: recording')
-
-      fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     })
 
     it('narrates a reply that arrived during the turn once, after the run goes idle and the delay passes', async () => {

@@ -179,7 +179,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const reasonId = `chat-voice-reason-${run.id}`
   const name = run.crew?.super === true ? ` ${superName}` : ''
   const talkLabel = busy ? 'Transcribing…' : stage === 'recording' ? 'Stop' : `Talk${name ? ` to${name}` : ''}`
-  // The title states the toggle's state; the accessible name stays stable for tests and screen readers.
+  // The title carries the on/off state; the button's name keeps the action (Talk / Stop / Transcribing…).
   const talkTitle = unavailable ?? (busy ? talkLabel : stage === 'recording' ? 'Talk: recording' : 'Talk: off')
   const showReason = unavailable && reasonShown
 

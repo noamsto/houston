@@ -163,8 +163,7 @@
 .crews-title,
 .chat-tool-title,
 .chat-question-pick .chat-question-option-body,
-.worker-row-title,
-.worker-row-sub { text-align: start; }
+.worker-row-title { text-align: start; }
 .run-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .run-chip {
   font-size: 11px; padding: 2.5px 7px; border-radius: 5px;
