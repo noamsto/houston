@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/noamsto/houston/chat"
 	"github.com/noamsto/houston/mode"
@@ -411,6 +412,30 @@ func TestSpeechUpstreamFailure(t *testing.T) {
 	}
 }
 
+// narrationLines returns the "narration clip" lines logged after the first
+// len(before) bytes of out, each as its key/value pairs.
+func narrationLines(before, out string) []map[string]string {
+	since, ok := strings.CutPrefix(out, before)
+	if !ok {
+		return nil
+	}
+	var lines []map[string]string
+	for line := range strings.SplitSeq(since, "\n") {
+		if !strings.Contains(line, `msg="narration clip"`) {
+			continue
+		}
+		fields := map[string]string{}
+		for tok := range strings.FieldsSeq(line) {
+			k, v, ok := strings.Cut(tok, "=")
+			if ok {
+				fields[k] = strings.Trim(v, `"`)
+			}
+		}
+		lines = append(lines, fields)
+	}
+	return lines
+}
+
 func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	var buf lockedBuffer
 	prev := slog.Default()
@@ -418,16 +443,72 @@ func TestSpeechLogsNoTextOrKey(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	s, _ := speechFixture(t, &speechUpstream{})
-	if rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"); rec.Code != http.StatusOK {
+	before := buf.String()
+	rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3")
+	if rec.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", rec.Code)
 	}
+
+	lines := narrationLines(before, buf.String())
+	if len(lines) != 1 {
+		t.Fatalf("got %d narration clip lines for one 200, want 1: %q", len(lines), buf.String())
+	}
+	line := lines[0]
+	for _, key := range []string{
+		"run", "part", "parts", "truncated", "runes", "bytes", "cache", "split", "wait",
+		"model", "decode", "store", "evict", "total", "status",
+	} {
+		if v, ok := line[key]; !ok || v == "" {
+			t.Errorf("200 line has no %s: %q", key, buf.String())
+		}
+	}
+	for k, want := range map[string]string{
+		"status":    "200",
+		"part":      "0",
+		"parts":     "1",
+		"truncated": "false",
+		"runes":     strconv.Itoa(utf8.RuneCountInString(speechText)),
+		"bytes":     strconv.Itoa(rec.Body.Len()),
+		"cache":     "miss",
+	} {
+		if got := line[k]; got != want {
+			t.Errorf("200 line %s = %q, want %q", k, got, want)
+		}
+	}
+	if d, err := time.ParseDuration(line["split"]); err != nil || d <= 0 {
+		t.Errorf("200 line split = %q, want a non-zero duration", line["split"])
+	}
+
+	before = buf.String()
+	rec = doSpeech(t, s, "epoch="+chatEpoch+"&seq=3")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second request: got %d, want 200", rec.Code)
+	}
+	hits := narrationLines(before, buf.String())
+	if len(hits) != 1 {
+		t.Fatalf("got %d narration clip lines for the cached request, want 1: %q", len(hits), buf.String())
+	}
+	for k, want := range map[string]string{"cache": "hit", "model": "0s", "decode": "0s"} {
+		if got := hits[0][k]; got != want {
+			t.Errorf("cache-hit line %s = %q, want %q", k, got, want)
+		}
+	}
+
 	failing := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, `{"error":{"message":"rejected key `+speechKey+` for `+speechText+`"}}`)
 	})
 	s, _ = speechFixture(t, failing)
+	before = buf.String()
 	if rec := doSpeech(t, s, "epoch="+chatEpoch+"&seq=3"); rec.Code != http.StatusBadGateway {
 		t.Fatalf("got %d, want 502", rec.Code)
+	}
+	failed := narrationLines(before, buf.String())
+	if len(failed) != 1 {
+		t.Fatalf("got %d narration clip lines for one 502, want 1: %q", len(failed), buf.String())
+	}
+	if got := failed[0]["status"]; got != "502" {
+		t.Errorf("502 line status = %q, want 502", got)
 	}
 
 	out := buf.String()

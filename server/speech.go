@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/noamsto/houston/chat"
 	"github.com/noamsto/houston/speech"
@@ -97,6 +99,15 @@ func (s *Server) handleSpeechInfo(w http.ResponseWriter, _ *http.Request) {
 //
 //	GET /api/runs/{id}/chat/speech?epoch=<epoch>&seq=<seq>&part=<n> → audio/wav
 func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
+	l := &speechLog{run: r.PathValue("id")}
+	start := time.Now()
+	sw := &speechStatus{ResponseWriter: w}
+	w = sw
+	defer func() {
+		l.status = sw.code
+		l.emit(start)
+	}()
+
 	if s.speech == nil {
 		http.Error(w, "narration not configured", http.StatusNotFound)
 		return
@@ -117,6 +128,7 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 			chatRefusal(w, run.ID, http.StatusBadRequest, "bad part")
 			return
 		}
+		l.part = part
 	}
 
 	// ChatPage serves at most speechWindow updates, so the updates before seq
@@ -147,12 +159,14 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 		chatRefusal(w, run.ID, http.StatusNotFound, "no such message")
 		return
 	}
+	l.runes = utf8.RuneCountInString(text)
 
 	clip, err := s.speech.Clip(r.Context(), text, part, r.Header.Get("If-None-Match"))
 	if err != nil {
 		s.speechFailed(w, r, run.ID, err)
 		return
 	}
+	l.addClip(clip)
 	h := w.Header()
 	h.Set("ETag", clip.ETag)
 	h.Set("Cache-Control", "private, no-cache")
@@ -166,6 +180,61 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Houston-Speech-Parts", strconv.Itoa(clip.Parts))
 	h.Set("X-Houston-Speech-Truncated", map[bool]string{false: "0", true: "1"}[clip.Truncated])
 	_, _ = w.Write(clip.WAV)
+}
+
+// speechStatus records the status the handler wrote, so the narration log can
+// report the code a shared helper (chatRun, chatFailed, speechFailed) chose.
+type speechStatus struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *speechStatus) WriteHeader(code int) {
+	if s.code == 0 {
+		s.code = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *speechStatus) Write(p []byte) (int, error) {
+	if s.code == 0 {
+		s.code = http.StatusOK
+	}
+	return s.ResponseWriter.Write(p)
+}
+
+// speechLog accumulates one narration request's stages for a single slog.Info
+// call. It carries counts and durations only: the message text, the spoken
+// text, the prompt and the key never reach it. A zero status means no response
+// was written (the client went away).
+type speechLog struct {
+	run, cache                               string
+	part, parts, runes, bytes, status        int
+	truncated                                bool
+	split, wait, model, decode, store, evict time.Duration
+}
+
+// addClip records the served clip's times.
+func (l *speechLog) addClip(clip speech.Clip) {
+	l.parts = clip.Parts
+	l.truncated = clip.Truncated
+	l.bytes = len(clip.WAV)
+	l.cache = clip.Timing.Cache
+	l.split = clip.Timing.Split
+	l.wait = clip.Timing.Wait
+	l.model = clip.Timing.Model
+	l.decode = clip.Timing.Decode
+	l.store = clip.Timing.Store
+	l.evict = clip.Timing.Evict
+}
+
+func (l *speechLog) emit(start time.Time) {
+	slog.Info("narration clip",
+		"run", l.run, "part", l.part, "parts", l.parts, "truncated", l.truncated,
+		"runes", l.runes, "bytes", l.bytes, "cache", l.cache,
+		"split", l.split, "wait", l.wait, "model", l.model, "decode", l.decode,
+		"store", l.store, "evict", l.evict, "total", time.Since(start), "status", l.status,
+	)
 }
 
 // speechFailed writes the response for a narration error. It logs the run and
