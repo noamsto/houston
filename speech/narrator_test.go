@@ -294,9 +294,6 @@ func TestClipLexiconRewritesSpokenText(t *testing.T) {
 	}
 }
 
-// wantFirstPartRunes is the rune bound the first served part must stay under.
-const wantFirstPartRunes = 200
-
 func TestClipFirstPartIsShort(t *testing.T) {
 	up := newSpeechUpstream(t)
 	n := newTestNarrator(t, up, "Kore")
@@ -307,8 +304,8 @@ func TestClipFirstPartIsShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := utf8.RuneCountInString(spokenText(t, up)); got > wantFirstPartRunes {
-		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, wantFirstPartRunes)
+	if got := utf8.RuneCountInString(spokenText(t, up)); got > firstPartRunes {
+		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, firstPartRunes)
 	}
 	if want := len(parts) + 1; first.Parts != want {
 		t.Fatalf("Parts = %d, want %d (Speakable gives %d)", first.Parts, want, len(parts))
@@ -400,8 +397,8 @@ func TestClipServesPartZeroWithoutLaterParts(t *testing.T) {
 	if first == "" {
 		t.Fatal("the upstream request carried no text")
 	}
-	if got := utf8.RuneCountInString(first); got > wantFirstPartRunes {
-		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, wantFirstPartRunes)
+	if got := utf8.RuneCountInString(first); got > firstPartRunes {
+		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, firstPartRunes)
 	}
 }
 

@@ -4,6 +4,7 @@ classes: {
   svc:   { style: { stroke: "#1565C0"; stroke-width: 2 } }
   ext:   { style: { stroke: "#E65100"; stroke-width: 2; stroke-dash: 3 } }
   store: { shape: cylinder; style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  warn:  { style: { stroke: "#d33"; stroke-width: 2 } }
 }
 
 title: "Voice paths today: no stage timings, and the first clip waits for a whole part"
@@ -21,7 +22,7 @@ narration: NARRATION (unmeasured) {
   route: "server/speech.go\nhandleRunChatSpeech\n(no timing line)" { class: warn }
   clip: "speech/narrator.go\nNarrator.Clip" { class: svc }
   speak: "speech.Speakable\npart 0 = up to 600 runes" { class: warn }
-  cache: "speech/cache.go\nstore + evict hold\na synthesis slot" { class: store; class: warn }
+  cache: "speech/cache.go\nstore + evict hold\na synthesis slot" { shape: cylinder; class: warn }
   tts: "Gemini\ngemini-3.8-flash-lite-tts\nwhole part 0 before any audio" { class: ext }
   play: "narration.ts\naudio.play()\n(part N+1 prefetched)"
 }

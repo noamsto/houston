@@ -60,11 +60,10 @@ func (n *Narrator) SetLexicon(l *Lexicon) {
 // model has generated all of it.
 const firstPartRunes = 200
 
-// partsFor returns the parts to serve: Speakable's parts with the first one
-// split at a sentence boundary when it exceeds firstPartRunes, so the served
-// count may be one higher than Speakable's. Content is unchanged, and the
-// split is prefix-stable (the head depends only on part 0's own text, so a
-// growing reply keeps part 0's audio identical).
+// partsFor returns the parts to serve: Speakable's parts, with its first part
+// split under firstPartRunes (the cut rule is splitFirstPart's), so the served
+// count is one higher than Speakable's and may exceed MaxParts.
+// Words and order are unchanged; a growing reply only moves text into part 1.
 func partsFor(text string) ([]string, bool) {
 	parts, truncated := Speakable(text)
 	if len(parts) == 0 || utf8.RuneCountInString(parts[0]) <= firstPartRunes {
