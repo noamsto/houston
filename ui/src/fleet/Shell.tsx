@@ -2,6 +2,7 @@ import { useRuns } from '../hooks/useRuns'
 import { useIsDesktop } from '../hooks/useMediaQuery'
 import { useMode } from '../hooks/useMode'
 import { useNow } from './useNow'
+import { useAppBadge } from './useAppBadge'
 import { ConsoleShell } from './ConsoleShell'
 import { MobileShell } from './MobileShell'
 import '../theme/mocha.css'
@@ -12,6 +13,7 @@ import './fleet.css'
 export function Shell() {
   const { runs, connected, hasSnapshot } = useRuns()
   const now = useNow()
+  useAppBadge(runs, now)
   const isDesktop = useIsDesktop()
   const mode = useMode()
   const Layout = isDesktop ? ConsoleShell : MobileShell

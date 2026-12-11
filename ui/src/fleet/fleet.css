@@ -44,6 +44,32 @@
 .fleet-badge.stuck { background: color-mix(in srgb, var(--state-failed) 22%, transparent); color: var(--state-failed); }
 .fleet-badge.quiet { background: var(--bg-raised); color: var(--text-faint); }
 
+/* The notifications control rides in the header's action row. Its long states
+   (insecure context, not installed, denied) are a compact wrapped hint rather
+   than a button that cannot work. */
+.fleet-notify { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.fleet-notify-hint {
+  margin: 0; max-width: 13rem;
+  font-size: 11px; line-height: 1.25; text-align: right; color: var(--text-faint);
+}
+.fleet-notify-on { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.fleet-notify-state { font-size: 11px; font-weight: 600; color: var(--state-running); }
+.fleet-notify-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--text-faint); cursor: pointer;
+}
+.fleet-notify-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--state-running); }
+.fleet-notify-off {
+  min-height: var(--tap); padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg-raised); color: var(--text-faint);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.fleet-notify-off:disabled, .fleet-notify .fleet-badge:disabled { opacity: 0.6; cursor: default; }
+.fleet-notify-error {
+  margin: 0; max-width: 15rem;
+  font-size: 11px; line-height: 1.25; text-align: right; color: var(--state-blocked);
+}
+
 .fleet-filters {
   display: flex; flex-wrap: nowrap; gap: 3px; padding: 10px 8px 4px;
   overflow-x: auto; scrollbar-width: none;

@@ -213,6 +213,23 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inputOutcome(w, id, pane, in, http.StatusNoContent, "delivered")
+	// Only a message arms the reply push. A key is a keystroke, not a question
+	// (an Esc, a Ctrl+C, or the Enter an empty composer sends), so it must not
+	// make the run's next settled turn look like an answer to the owner.
+	if in.Type == "text" || in.Type == "image" {
+		s.stampOwnerAsked(id)
+	}
+}
+
+// stampOwnerAsked records that the owner sent this run its own input, which is
+// what earns the reply push (trigger (a) in notify.go). The notifier is nil when
+// push is unavailable — no sender — and the handler tests build a Server without
+// one, so the three owner-input handlers share this guard.
+func (s *Server) stampOwnerAsked(id string) {
+	if s.notifier == nil {
+		return
+	}
+	s.notifier.ownerAsked(id)
 }
 
 // clearFirst honours in.ClearFirst, writing the refusal itself; false means

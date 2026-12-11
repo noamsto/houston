@@ -143,6 +143,9 @@ func (s *Server) handleRunReply(w http.ResponseWriter, r *http.Request) {
 		replyOutcome(w, id, run.Branch, http.StatusConflict, reason)
 	default:
 		replyOutcome(w, id, run.Branch, http.StatusNoContent, "delivered")
+		// The owner just answered this worker's question: the worker's next
+		// working → settled edge is a reply to them (trigger (a)).
+		s.stampOwnerAsked(id)
 	}
 }
 
