@@ -91,12 +91,18 @@ function anchoredIndex(p: Placement, anchor: string): number {
   return found
 }
 
-/** Index of the last item whose update precedes `ts`, or -1 when none does. */
+/**
+ * Index of the item `ts` renders after. The last item whose update precedes
+ * `ts`; an entry older than the first item — or level with it — anchors on
+ * that first item, since the loaded window can start mid-history and a
+ * manifest ts can precede the run's transcript clock. -1 only when the items
+ * cannot be dated or there are none.
+ */
 function tsIndex(p: Placement, ts: number): number {
-  if (!p.dated) return -1
+  if (!p.dated || p.items.length === 0) return -1
   let found = -1
   for (let i = 0; i < p.items.length; i++) if (p.ts[i] < ts) found = i
-  return found
+  return found < 0 ? 0 : found
 }
 
 /** Index of the item `entry` renders after, or -1 for "after the last item". */
@@ -115,8 +121,10 @@ function placement(p: Placement, entry: MediaItem): number {
  * `ChatItem.id` (a collapsed tool row keeps only its first call's id), so the
  * anchor is resolved to a seq and then to the item with the greatest seq not
  * past it. An entry with no anchor — a manifest diagram — follows the last item
- * whose update ts precedes its own; one newer than every item is left to
- * `trailingMedia`, which is where it belongs on screen.
+ * whose update ts precedes its own, and one older than (or level with) the
+ * first item follows that first item rather than disappearing from the
+ * thread. One newer than every item is placed on the last item here and then
+ * dropped by `trailingMedia`'s caller, which renders it after the thread.
  */
 export function mediaForItem(items: ChatItem[], updates: ChatUpdate[], media: MediaItem[]): Map<string, MediaItem[]> {
   const p = placementOf(items, updates)

@@ -121,6 +121,29 @@ describe('mediaForItem', () => {
 
     expect(mediaForItem(items, updates, [entry]).get('a1')).toEqual([entry])
   })
+
+  it('places an unanchored entry older than every item on the first one', () => {
+    const entry = media({ id: 'm', ts: 500 })
+
+    const strips = mediaForItem(items, updates, [entry])
+
+    expect(strips.get('u1')).toEqual([entry])
+    expect(strips.size).toBe(1)
+    expect(trailingMedia(items, [entry], updates)).toEqual([])
+  })
+
+  it('places an unanchored entry level with the oldest item’s ts on the first one', () => {
+    const entry = media({ id: 'm', ts: 1000 })
+
+    expect(mediaForItem(items, updates, [entry]).get('u1')).toEqual([entry])
+    expect(trailingMedia(items, [entry], updates)).toEqual([])
+  })
+
+  it('places nothing when the items cannot be dated', () => {
+    const entry = media({ id: 'm', ts: 500 })
+
+    expect(mediaForItem(items, [], [entry]).size).toBe(0)
+  })
 })
 
 describe('trailingMedia', () => {

@@ -1429,10 +1429,17 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
    lays any children out in a column, so an unnamed caption still reads. */
 
 /* Inline strip after a chat row: never wider than the timeline, and it
-   scrolls sideways itself rather than pushing the timeline wide. */
+   scrolls sideways itself rather than pushing the timeline wide. `flex: none`
+   keeps it from shrinking: the chat timeline is a column flex container and a
+   scroll container's automatic minimum size is 0, so the default `flex-shrink:
+   1` would collapse the strip to zero height and clip its buttons.
+   `align-items: flex-start` sizes each button to its image instead of
+   stretching it to a zero-height box. */
 .media-strip {
   display: flex;
+  flex: none;
   align-self: flex-start;
+  align-items: flex-start;
   gap: 6px;
   max-width: 100%;
   padding: 2px 0;
