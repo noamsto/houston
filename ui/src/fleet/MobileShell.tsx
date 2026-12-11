@@ -92,8 +92,8 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
   const runTabs = detailRun ? offeredTabs(detailRun, mode) : []
   const activeRunTab = detailRun ? activeTab(detailRun, mode, detail?.tab) : 'chat'
   const dictated = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot)
-  // An open detail's composer already names the capture, so the shell speaks only for the views with none.
-  const liveRecording = detail ? null : dictated.recording
+  // A composer on screen names the capture itself; the shell speaks only for the views with none.
+  const liveRecording = dictated.claimed ? null : dictated.recording
 
   return (
     <div

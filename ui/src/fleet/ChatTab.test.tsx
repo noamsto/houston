@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { ChatTab } from './ChatTab'
 import { transcribeClip } from '../api/transcribe'
 import { appendDraft } from '../components/useComposerDraft'
-import { resetDictationForTest } from '../components/dictation'
+import { dictation, resetDictationForTest } from '../components/dictation'
 import { QuestionCard } from './QuestionCard'
 import type { Run } from '../api/runs'
 import type { Prompt, QuestionState } from '../api/answer'
@@ -1712,33 +1712,19 @@ describe('ChatTab', () => {
 
         view.rerender(<ChatTab run={run({ draft_key: 'sess-2' })} now={now} />)
 
-        // The run's narration is off, so the remounted composer shows the note instead of a mic.
-        const stopElsewhere = await screen.findByTitle('Stop the recording for r1')
         // The remount left the clip alone: no stop, no loss, no transcription yet.
         expect(track.stop).not.toHaveBeenCalled()
         expect(transcribeClip).not.toHaveBeenCalled()
 
-        fireEvent.click(stopElsewhere)
-        await act(async () => {})
+        // No composer holds the old key any more, so its only stop is the store's.
+        await act(async () => {
+          dictation.stop('chat:sess-a')
+        })
 
         expect(track.stop).toHaveBeenCalledTimes(1)
         expect(transcribeClip).toHaveBeenCalledTimes(1)
         const stored = JSON.parse(localStorage.getItem('houston-draft:chat:sess-a') ?? 'null') as { t: string } | null
         expect(stored?.t).toBe('dictated words')
-      })
-
-      it('names the recording run in the note a composer on another key shows', async () => {
-        const { opts } = stubRecording()
-        const view = await renderReady({ draft_key: 'sess-a', repo: 'houston', branch: 'main' }, opts)
-
-        fireEvent.click(await screen.findByTitle('Voice input'))
-        await screen.findByTitle('Stop recording')
-
-        view.rerender(<ChatTab run={run({ draft_key: 'sess-2', repo: 'other', branch: 'feat' })} now={now} />)
-
-        const note = await screen.findByText('Recording for houston/main…')
-        expect(note.getAttribute('role')).toBe('status')
-        expect(within(note).getByTitle('Stop the recording for houston/main')).toBeTruthy()
       })
 
       it('keeps a dialog-kind note as is even in question mode', async () => {

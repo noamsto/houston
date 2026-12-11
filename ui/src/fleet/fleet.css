@@ -321,8 +321,8 @@
   position: absolute; transform: translate(14px, -10px);
   width: 6px; height: 6px; border-radius: 50%; background: var(--state-blocked);
 }
-/* A capture started elsewhere (another run, another tab) while no run detail is
-   open: its own row above the tab bar, so it never covers them. */
+/* A capture started elsewhere (another run, another tab) while no composer on
+   screen owns it: its own row above the tab bar, so it never covers them. */
 .shell-dictation {
   flex: none; width: 100%; padding: 6px 12px;
   background: var(--bg-sunken); border-top: 1px solid var(--line);

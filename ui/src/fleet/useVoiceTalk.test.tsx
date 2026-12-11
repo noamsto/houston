@@ -733,15 +733,25 @@ describe('useVoiceTalk', () => {
       expect(voice.toggle).toHaveBeenCalledTimes(2)
     })
 
-    it('stops a long hold released before the recorder reports listening', async () => {
-      const r = renderBar({ narration: on() })
+    it('cancels a long hold released before the recorder reports listening', async () => {
+      const onHold = vi.fn()
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const r = renderBar({ narration: on(), onHold, onSend })
       fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
       await tick(400)
       fireEvent.pointerUp(talk(), { pointerId: 1 })
       expect(voice.toggle).toHaveBeenCalledTimes(1)
+      // No audio exists before the recorder listens, so the release discards the attempt.
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      expect(onHold).toHaveBeenLastCalledWith(false)
+
       voice.listening = true
-      r.update({ narration: on() })
-      expect(voice.toggle).toHaveBeenCalledTimes(2)
+      r.update({ narration: on(), onHold, onSend })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      await tick(10_000)
+      expect(readPendingInput).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
     })
 
     it('toggles once when a press is followed by its own click', () => {

@@ -280,6 +280,26 @@ describe('useVoiceInput recorded path', () => {
     expect(view.result.current.listening).toBe(false)
   })
 
+  it('cancels a stop during the permission prompt without recording, reporting or drafting', async () => {
+    let grant: (s: unknown) => void = () => {}
+    getUserMedia.mockReturnValue(new Promise((r) => { grant = r }))
+    const view = setup()
+    await ready(view)
+
+    await toggle(view)
+    // The stream is still pending, so no audio exists: a stop must discard the attempt.
+    await toggle(view)
+    await act(async () => grant({ getTracks: () => [track] }))
+
+    expect(FakeRecorder.instances).toHaveLength(0)
+    expect(track.stop).toHaveBeenCalled()
+    expect(transcribeClip).not.toHaveBeenCalled()
+    expect(view.onTranscript).not.toHaveBeenCalled()
+    expect(view.onError).not.toHaveBeenCalled()
+    expect(draftText('chat:A')).toBeNull()
+    expect(view.result.current).toMatchObject({ listening: false, transcribing: false })
+  })
+
   it('stops by itself at the maximum clip length', async () => {
     const view = setup()
     await ready(view)

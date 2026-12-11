@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MobileInputBar } from './MobileInputBar'
 import type { TerminalAddress } from '../api/terminal'
 import { composerMaxHeight } from './composerMaxHeight'
-import { resetDictationForTest } from './dictation'
+import { dictation, resetDictationForTest } from './dictation'
 
 // Keeps the composer's capability probe out of the fetch mock these tests assert on.
 const transcribe = vi.hoisted(() => ({
@@ -639,7 +639,7 @@ describe('MobileInputBar recorded dictation', () => {
     expect((screen.getByPlaceholderText('Send a message...') as HTMLTextAreaElement).readOnly).toBe(true)
   })
 
-  it('names the recording run in the other bar, and its Stop lands the text in that run’s field', async () => {
+  it('keeps a capture started in one bar for its run, and its transcript lands in that run’s field', async () => {
     transcribe.enabled = true
     transcribe.answer = 'hello world'
     stubRecorder()
@@ -648,14 +648,13 @@ describe('MobileInputBar recorded dictation', () => {
 
     await click(await within(first.container).findByTitle('Voice input'))
 
-    // Both bars render a mic; only the one that never recorded says where the capture lives.
-    const note = within(second.container).getByRole('status')
-    expect(note.textContent).toContain('Recording for repo/branch…')
-    expect(within(first.container).queryByText(/Recording for/)).toBeNull()
+    // Both bars render a mic; the one that recorded is the only one with a stop.
     expect(within(first.container).getByTitle('Stop recording')).toBeTruthy()
+    expect(within(second.container).queryByTitle('Stop recording')).toBeNull()
 
-    await click(within(second.container).getByTitle('Stop the recording for repo/branch'))
-    await act(async () => {})
+    await act(async () => {
+      dictation.stop('run:run-1')
+    })
 
     // run-1's composer is still mounted, so the transcript replaces its draft. It is never sent.
     const firstField = within(first.container).getByPlaceholderText(FIELD) as HTMLTextAreaElement

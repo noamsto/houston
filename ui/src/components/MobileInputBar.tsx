@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendImages, sendKey, sendText, terminalKey, type TerminalAddress } from '../api/terminal'
-import { AttachButton, DropOverlay, RecordingElsewhere, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
+import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
 import { autoGrow, useVoiceInput } from './composerHooks'
 import type { ToolCall } from '../fleet/chatModel'
 import { QuickCommands } from './QuickCommands'
@@ -65,12 +65,6 @@ const pillStyle: React.CSSProperties = {
 
 const errorStyle: React.CSSProperties = {
   color: 'var(--accent-error)',
-  fontSize: 13,
-  padding: '6px 10px 0',
-}
-
-const noteStyle: React.CSSProperties = {
-  color: 'var(--text-secondary)',
   fontSize: 13,
   padding: '6px 10px 0',
 }
@@ -290,7 +284,6 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
               )}
 
               {voice.transcribing && <TranscribingPanel />}
-              {voice.elsewhere && <RecordingElsewhere label={voice.elsewhere.label} onStop={voice.elsewhere.stop} style={noteStyle} />}
 
               <textarea
                 className="composer-field"

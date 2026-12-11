@@ -62,8 +62,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   // Set once the recorder has reported activity for the current press; starting the microphone is asynchronous.
   const recorderSeen = useRef(false)
-  // A release that lands while getUserMedia is still starting must stop the recording once it listens.
-  const stopWhenStarted = useRef(false)
   // When the last pointer release landed, so its trailing click cannot toggle a second time.
   const lastPointerUp = useRef(0)
   // The press in flight: a quick release keeps the toggle, a long one stops and
@@ -91,7 +89,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const discard = () => {
     current.current = null
     recorderSeen.current = false
-    stopWhenStarted.current = false
     clearTimeout(timer.current)
     setPhase('none')
     setError(null)
@@ -161,7 +158,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   }
 
   const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run))
-  const { cancel: cancelVoice, toggle: toggleVoice } = voice
+  const { cancel: cancelVoice } = voice
 
   // A hold must never outlive the bar, or queued narration would wait forever.
   useEffect(() => () => latest.current.onHold(false), [])
@@ -195,17 +192,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     latest.current.onHold(false)
   }, [voice.listening, voice.transcribing, phase])
 
-  // A release that arrives while the recorder is still starting stops it the moment it listens.
-  useEffect(() => {
-    if (!voice.listening || !stopWhenStarted.current) return
-    stopWhenStarted.current = false
-    toggleVoice()
-  }, [voice.listening, toggleVoice])
-
   const press = () => {
     if (!voice.supported) return setReasonShown(true)
     primeVoiceCues()
-    stopWhenStarted.current = false
     narration.interrupt()
     latest.current.onHold(true)
     setError(null)
@@ -221,7 +210,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (e.button !== 0) return
     if (!run.caps.terminal || questionMode) return
     primeVoiceCues()
-    stopWhenStarted.current = false
     pressHold.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now(), wasRecording: voice.listening, cancelled: false }
     if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
     narration.interrupt()
@@ -250,9 +238,11 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (held.cancelled) return
     // A recording this press started stays on when the press was a tap.
     if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
-    // Still waiting on getUserMedia: stop it once it reports listening.
+    // Still waiting on getUserMedia: no audio exists, so the release cancels the attempt.
     if (!voice.listening) {
-      stopWhenStarted.current = true
+      held.cancelled = true
+      cancelVoice()
+      discard()
       return
     }
     voice.toggle()

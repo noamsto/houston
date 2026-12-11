@@ -41,8 +41,9 @@ export function TranscribingPanel() {
   )
 }
 
-/** Another composer's capture is live (a run switch, or the terminal bar while
- *  the chat composer records). Stop is the only way back to it from here. */
+/** A capture is live that no composer on screen holds (a run switch, or the
+ *  terminal bar while the chat composer records): the shell's note, with the
+ *  only Stop that is left. */
 export function RecordingElsewhere({ label, onStop, style }: { label: string; onStop: () => void; style?: React.CSSProperties }) {
   const name = label || 'another run'
   return (

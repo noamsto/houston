@@ -4,7 +4,7 @@ import { fetchTool } from '../api/chat'
 import type { ChatToolDetail } from '../api/chat'
 import { fetchPendingInput, sendImages, sendKey, sendText, type SendOpts } from '../api/terminal'
 import type { TerminalAddress } from '../api/terminal'
-import { AttachButton, DropOverlay, RecordingElsewhere, SendButton, TranscribingPanel, VoiceButton } from '../components/ComposerControls'
+import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from '../components/ComposerControls'
 import { COMPOSER_TAP_PX, autoGrow, useVoiceInput } from '../components/composerHooks'
 import { QuickCommands } from '../components/QuickCommands'
 import { StagedImageChip } from '../components/StagedImageChip'
@@ -491,7 +491,6 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
             {error && <div className="chat-composer-error" role="alert">{error}</div>}
             {talk?.panel}
             {!talk && voice.transcribing && <TranscribingPanel />}
-            {voice.elsewhere && <RecordingElsewhere label={voice.elsewhere.label} onStop={voice.elsewhere.stop} />}
             {staged.length > 0 && (
               <div className="staged-chips">
                 {staged.map((s) => (

@@ -59,8 +59,8 @@ export function autoGrow(el: HTMLTextAreaElement) {
  *  and is never sent. `cancel` discards an in-flight recording or result.
  *  The capture itself lives in the module store (`./dictation`), keyed by the
  *  composer draft key, so a run switch or a remounted composer keeps it.
- *  `key` identifies that composer, `label` names its run in the note another
- *  composer shows while this one records. */
+ *  `key` identifies that composer, `label` names its run in the note the shell
+ *  shows while this capture is live and no composer on screen holds it. */
 export function useVoiceInput(
   onTranscript: (text: string) => void,
   onError: (message: string) => void,
@@ -101,9 +101,6 @@ export function useVoiceInput(
   const snapshot = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot)
   const listening = snapshot.recording?.key === key
   const transcribing = snapshot.transcribing.includes(key)
-  const live = snapshot.recording
-  // Another composer's capture, so this one can say which run is recording and stop it.
-  const elsewhere = live && live.key !== key ? { key: live.key, label: live.label, stop: () => dictation.stop(live.key) } : null
 
   const toggle = useCallback(() => {
     if (listening) {
@@ -118,5 +115,5 @@ export function useVoiceInput(
 
   const cancel = useCallback(() => dictation.cancel(key), [key])
 
-  return { supported, unavailable, listening, transcribing, toggle, cancel, elsewhere }
+  return { supported, unavailable, listening, transcribing, toggle, cancel }
 }

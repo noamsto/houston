@@ -454,8 +454,8 @@ describe('MobileShell dictation elsewhere', () => {
   it('names a live capture started on a run above the tab bar, and stops it from there', async () => {
     stubRecorder()
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
+    // A handle nobody subscribed: no composer on this view holds the capture.
     const handle = { key: 'chat:x', sink: { onTranscript() {}, onError() {} } }
-    dictation.subscribe(handle)
     await act(async () => {
       dictation.start(handle, { label: 'houston/main', capture: 'clip' })
     })
@@ -472,5 +472,36 @@ describe('MobileShell dictation elsewhere', () => {
     expect(dictation.getSnapshot().recording).toBeNull()
     expect(screen.queryByText(/Recording for/)).toBeNull()
     expect(screen.queryByTitle('Stop the recording for houston/main')).toBeNull()
+  })
+
+  it('keeps the note on a run detail whose tab mounts no composer, and yields it to its owner', async () => {
+    stubRecorder()
+    window.location.hash = '#/fleet/r'
+    const bare = {
+      id: 'r', agent: 'claude', state: 'idle', activity: {}, tokens: { input: 0, output: 0 },
+      caps: { terminal: false, reply: false, kill: false, chat: false }, updated_at: 1_800_000_000,
+    } as Run
+    render(<MobileShell runs={[bare]} connected hasSnapshot now={1_800_000_000_000} mode="dispatcher" />)
+    const handle = { key: 'chat:r', sink: { onTranscript() {}, onError() {} } }
+    await act(async () => {
+      dictation.start(handle, { label: 'houston/main', capture: 'clip' })
+    })
+
+    // The status card holds no composer, so the shell keeps the only Stop there is.
+    expect(document.querySelector('.run-detail .run-status-card')).toBeTruthy()
+    expect(screen.getByText(/Recording for houston\/main/).closest('.shell-dictation')).toBeTruthy()
+    expect(screen.getByTitle('Stop the recording for houston/main')).toBeTruthy()
+
+    // A composer mounting for that key names the capture itself, so the note yields.
+    let unsubscribe: () => void = () => {}
+    act(() => {
+      unsubscribe = dictation.subscribe({ key: 'chat:r', sink: { onTranscript() {}, onError() {} } })
+    })
+    expect(screen.queryByText(/Recording for/)).toBeNull()
+    expect(screen.queryByTitle('Stop the recording for houston/main')).toBeNull()
+
+    // Its composer goes away again: the capture is still live and the shell speaks for it.
+    act(() => unsubscribe())
+    expect(screen.getByText(/Recording for houston\/main/).closest('.shell-dictation')).toBeTruthy()
   })
 })

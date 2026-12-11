@@ -37,8 +37,8 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
   const route = useDetailRoute()
   const entry = useNavEntry()
   const dictated = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot)
-  // An open detail's composer already names the capture, so the rail speaks only when none is open.
-  const liveRecording = route ? null : dictated.recording
+  // A composer on screen names the capture itself; the rail speaks only for the views with none.
+  const liveRecording = dictated.claimed ? null : dictated.recording
 
   const attentionCount = useMemo(
     () => runs.filter((r) => needsYou(r, now)).length,

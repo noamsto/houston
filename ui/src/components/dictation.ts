@@ -59,6 +59,8 @@ export interface DictationHandle {
 export interface DictationSnapshot {
   recording: { key: string; label: string } | null
   transcribing: readonly string[]
+  /** A mounted composer is subscribed for the live capture's key: it names the capture itself. */
+  claimed: boolean
 }
 
 export interface DictationStore {
@@ -86,7 +88,7 @@ type CaptureBase = {
 }
 
 type Capture =
-  | (CaptureBase & { kind: 'starting'; stopWhenStarted: boolean })
+  | (CaptureBase & { kind: 'starting' })
   | (CaptureBase & { kind: 'clip'; recorder: MediaRecorder; stream: MediaStream; timer: ReturnType<typeof setTimeout> })
   | (CaptureBase & { kind: 'speech'; recognition: SpeechRecognitionLike; stopped: boolean })
 
@@ -95,7 +97,7 @@ const transcribing = new Set<string>()
 const generations = new Map<string, number>()
 let subscribed = new Set<DictationHandle>()
 let storeListeners = new Set<() => void>()
-let snapshot: DictationSnapshot = { recording: null, transcribing: [] }
+let snapshot: DictationSnapshot = { recording: null, transcribing: [], claimed: false }
 let watching = false
 
 function generationOf(key: string): number {
@@ -109,13 +111,19 @@ function bumpGeneration(key: string): number {
 }
 
 function snapshotOf(): DictationSnapshot {
-  return { recording: live ? { key: live.key, label: live.label } : null, transcribing: [...transcribing] }
+  const capture = live
+  return {
+    recording: capture ? { key: capture.key, label: capture.label } : null,
+    transcribing: [...transcribing],
+    claimed: capture !== null && [...subscribed].some((h) => h.key === capture.key),
+  }
 }
 
 function unchanged(a: DictationSnapshot, b: DictationSnapshot): boolean {
   return (
     a.recording?.key === b.recording?.key &&
     a.recording?.label === b.recording?.label &&
+    a.claimed === b.claimed &&
     a.transcribing.length === b.transcribing.length &&
     a.transcribing.every((key, i) => key === b.transcribing[i])
   )
@@ -206,12 +214,7 @@ async function transcribe(capture: Capture, clip: Blob) {
 function finish(capture: Capture, forced: boolean) {
   if (forced) capture.forced = true
   if (capture.kind === 'starting') {
-    // A stop that spans a first-use permission prompt still has the utterance: record it and
-    // finish as soon as the stream arrives. A forced finish has nothing to record on that page.
-    if (!forced) {
-      capture.stopWhenStarted = true
-      return
-    }
+    // No audio exists before the stream arrives, so there is nothing to record or report.
     bumpGeneration(capture.key)
     live = null
     publish()
@@ -249,8 +252,6 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     stopTracks(stream)
     return
   }
-  const pending = live
-  const stopWhenStarted = pending?.kind === 'starting' && pending.stopWhenStarted
   live = null
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -277,7 +278,6 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     live = capture
     recorder.start()
     publish()
-    if (stopWhenStarted) finish(capture, false)
   } catch {
     if (timer) clearTimeout(timer)
     live = null
@@ -345,13 +345,16 @@ function start(handle: DictationHandle, opts: { label?: string; capture: 'clip' 
     startSpeech(handle, label, generation)
     return
   }
-  live = { kind: 'starting', key, label, owner: handle, generation, forced: false, stopWhenStarted: false }
+  live = { kind: 'starting', key, label, owner: handle, generation, forced: false }
   publish()
   void startClip(handle, label, generation)
 }
 
 function stop(key: string) {
-  if (live?.key === key) finish(live, false)
+  if (!live || live.key !== key) return
+  // A stop before the stream arrives has no audio: it discards the attempt, like a cancel.
+  if (live.kind === 'starting') return cancel(key)
+  finish(live, false)
 }
 
 function cancel(key: string) {
@@ -376,8 +379,11 @@ function cancel(key: string) {
 
 function subscribe(handle: DictationHandle) {
   subscribed.add(handle)
+  // A mounting or unmounting composer takes over, or gives back, the note the shell shows.
+  if (live) publish()
   return () => {
     subscribed.delete(handle)
+    if (live) publish()
   }
 }
 
@@ -417,6 +423,6 @@ export function resetDictationForTest(): void {
   transcribing.clear()
   subscribed = new Set()
   storeListeners = new Set()
-  snapshot = { recording: null, transcribing: [] }
+  snapshot = { recording: null, transcribing: [], claimed: false }
   syncWatching()
 }

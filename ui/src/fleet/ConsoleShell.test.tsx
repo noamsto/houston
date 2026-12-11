@@ -55,6 +55,7 @@ afterEach(() => {
   resetDictationForTest()
   cleanup()
   localStorage.clear()
+  vi.unstubAllGlobals()
   window.location.hash = ''
 })
 
@@ -533,8 +534,8 @@ describe('ConsoleShell dictation elsewhere', () => {
   it('names a live capture started on a run in the rail, and stops it from there', async () => {
     stubRecorder()
     render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
+    // A handle nobody subscribed: no composer on this view holds the capture.
     const handle = { key: 'chat:x', sink: { onTranscript() {}, onError() {} } }
-    dictation.subscribe(handle)
     await act(async () => {
       dictation.start(handle, { label: 'houston/main', capture: 'clip' })
     })
