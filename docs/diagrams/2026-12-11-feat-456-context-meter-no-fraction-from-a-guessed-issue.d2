@@ -1,0 +1,26 @@
+direction: down
+
+classes: {
+  store: { style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  extern: { style: { stroke: "#6A1B9A"; stroke-width: 2 } }
+}
+
+title: "Issue #456 - the meter divides by a window it guessed" { near: top-center }
+
+transcript: "Claude transcript line\nmodel: claude-opus-5-5\n(no [1m] for a 1M run)" { class: extern }
+
+parse: "hub/transcript.go applyTranscriptEvent\npeak = max(peak, ContextTokens)"
+
+limit: "hub/context.go contextLimit(model, peak)\n\"claude-opus-\" -> 200_000"
+
+guess: "200_000 for a 5.x session whose\nwindow may be 1M, compacts near 400k" { class: warn }
+
+wire: "runs.Context: Used 188_000, Limit 200_000" { class: store }
+
+strip: "ui RunStatusStrip ContextMeter\n188k / 200k ctx + a 94% bar" { class: warn }
+
+transcript -> parse: model id
+parse -> limit: ContextTokens
+limit -> guess
+guess -> wire
+wire -> strip: run.context

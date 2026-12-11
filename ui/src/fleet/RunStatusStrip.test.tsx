@@ -196,10 +196,13 @@ describe('RunStatusStrip context meter', () => {
     expect(screen.getByText('250k / 1M ctx')).toBeTruthy()
   })
 
-  it('shows used tokens without a bar when the limit is unknown', () => {
-    render(<RunStatusStrip run={run({ context: { used: 6500 } })} now={now} />)
-    expect(screen.getByText('7k ctx')).toBeTruthy()
+  it('shows plain usage with no fraction and no bar when the limit is unknown', () => {
+    const { container } = render(<RunStatusStrip run={run({ context: { used: 188_000 } })} now={now} />)
+    const label = screen.getByText('188k ctx')
+    expect(label.textContent).toBe('188k ctx')
+    expect(label.textContent).not.toContain(' / ')
     expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(container.querySelector('.run-status-ctx-fill')).toBeNull()
   })
 
   it('rounds just under 1M up to M, not 1000k', () => {

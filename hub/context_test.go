@@ -58,11 +58,27 @@ func TestContextLimit(t *testing.T) {
 		{"claude-opus-4-1", 250_000, 0}, // window smaller than use: wrong for this session
 		{"deepseek-v4-pro", 1000, 0},
 		{"", 1000, 0},
+		{"claude-opus-5-5", 188_000, 0},
+		{"claude-sonnet-5-0", 188_000, 0}, // synthetic id: covers the 5.x family prefix
+		{"claude-haiku-5-0", 150_000, 0},  // synthetic id: covers the 5.x family prefix
+		{"claude-opus-5-5[1m]", 188_000, 1_000_000},
+		{"claude-fable-4-1", 188_000, 0},
 	}
 	for _, c := range cases {
 		if got := contextLimit(c.model, c.used); got != c.want {
 			t.Errorf("contextLimit(%q, %d) = %d, want %d", c.model, c.used, got, c.want)
 		}
+	}
+}
+
+func TestClaude5SessionHasNoContextLimit(t *testing.T) {
+	s := &Session{}
+	applyTranscriptEvent(s, TranscriptEvent{Model: "claude-opus-5-5", ContextTokens: 188_000})
+	if s.view.ContextUsed != 188_000 {
+		t.Errorf("ContextUsed = %d, want 188000", s.view.ContextUsed)
+	}
+	if s.view.ContextLimit != 0 {
+		t.Errorf("ContextLimit = %d, want 0: a Claude 5.x id cannot settle which window the session runs", s.view.ContextLimit)
 	}
 }
 
