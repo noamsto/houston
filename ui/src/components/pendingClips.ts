@@ -40,7 +40,7 @@ export interface PendingClips {
   save(clip: { key: string; label: string; blob: Blob }): Promise<void>
   /** Loads the store, installs the triggers and retries what it found; `report` carries a bad clip's error to `key`'s composer. */
   activate(opts: { report: (key: string, message: string) => void }): Promise<void>
-  /** A connection, a visible page or the owner's Retry: a fresh attempt budget for every clip. */
+  /** A trigger or the owner's own act: a fresh attempt budget for every clip. */
   retryAll(): Promise<void>
   retry(id: string): Promise<void>
   discard(id: string): Promise<void>
@@ -77,10 +77,7 @@ const LOAD_NOTICE = 'Saved dictation could not be loaded — storage is unavaila
 const TOO_LARGE_NOTICE = 'Saved dictation is too large to keep'
 const READ_FAILED_PREFIX = 'Saved dictation could not be read: '
 
-/**
- * What must not be kept: anything a day old, then the oldest clips until ten and 20 MB fit. Pure,
- * so the caps are pinned without storage.
- */
+/** What must not be kept: anything a day old, then the oldest clips until ten and 20 MB fit. */
 export function prune(
   records: readonly PendingClip[],
   now: number,
@@ -296,7 +293,6 @@ async function write<T>(op: (backend: PendingClipsBackend) => Promise<T>): Promi
   }
 }
 
-/** The memory fallback for this page, latching it on the way. */
 function fellBackStore(): PendingClipsBackend {
   if (!fellBack) {
     fellBack = true
@@ -331,22 +327,19 @@ function publish() {
 
 /**
  * The one place an outcome the owner must see is set. A composer is usually not mounted for a clip's
- * key at retry time, so this notice — not `report` — is what keeps a dropped clip from vanishing.
+ * key at retry time, so this notice is what keeps a dropped clip from vanishing.
  */
 function setNotice(message: string | null) {
   pendingNotice = message
   publish()
 }
 
-/** 5 s, doubling, capped at 60 s: the wait before the attempt that follows `attempts` failures. */
+/** The wait before the attempt that follows `attempts` failures. */
 function backoffDelay(attempts: number): number {
   return Math.min(BACKOFF_MS * 2 ** attempts, BACKOFF_CAP_MS)
 }
 
-/**
- * Arms the next attempt and accounts for the one that just failed. Past the cap the record is
- * parked: no timer, no entry, until a trigger or the owner's Retry re-arms the budget.
- */
+/** Arms the next attempt; past the cap the record is parked until a trigger or a Retry re-arms it. */
 function backOff(id: string, attempts: number) {
   records = records.map((record) => (record.id === id ? { ...record, attempts, claimedAt: null } : record))
   if (attempts >= MAX_AUTOMATIC_ATTEMPTS) {
@@ -356,7 +349,7 @@ function backOff(id: string, attempts: number) {
   dues.set(id, Date.now() + backoffDelay(attempts))
 }
 
-/** One timer for the earliest due attempt; no polling loop. A due whose clip is gone is dropped. */
+/** One timer for the earliest due attempt; a due whose clip is gone is dropped. */
 function schedule() {
   if (timer !== null) {
     clearTimeout(timer)
@@ -401,11 +394,7 @@ async function remove(id: string): Promise<void> {
   await write((backend) => backend.remove(id))
 }
 
-/**
- * Resets the automatic budget for a release, in memory and in the store. Only `attempts` moves, and
- * only inside the store's own transaction: a claim another tab holds and a clip it already delivered
- * are both left alone.
- */
+/** Resets the automatic budget for a release, in memory and in the store. */
 async function resetAttempts(id: string): Promise<void> {
   records = records.map((record) => (record.id === id ? { ...record, attempts: 0 } : record))
   await write((backend) => backend.resetAttempts(id))
@@ -413,7 +402,7 @@ async function resetAttempts(id: string): Promise<void> {
 
 async function attempt(id: string): Promise<void> {
   const saved = records.find((record) => record.id === id)
-  // Already delivering here or in another tab: at most once.
+  // Already delivering here: at most once.
   if (!saved || inFlight.has(id)) return
   dues.delete(id)
   inFlight.add(id)
@@ -451,8 +440,7 @@ async function attempt(id: string): Promise<void> {
         return
       }
       try {
-        // Appended before the record goes: a crash between the two re-delivers after the claim TTL,
-        // which is the ordering that never loses a clip.
+        // Appended before the record goes: a crash between the two re-delivers after the claim TTL.
         appendDraft(claimed.key, text)
         await remove(id)
       } finally {
@@ -461,13 +449,12 @@ async function attempt(id: string): Promise<void> {
       return
     }
     if (result.retryable) {
-      // Kept, not reported: the saved note is the state, and the next attempt may still land.
       await write((backend) => backend.release(id))
       backOff(id, claimed.attempts + 1)
       return
     }
     // A clip the server cannot read is gone for good: it is dropped and its error said once, in the
-    // notice as well as the composer, because a composer for that key is usually not mounted here.
+    // notice as well as the composer.
     await remove(id)
     setNotice(`${READ_FAILED_PREFIX}${result.error}`)
     report(claimed.key, result.error)
@@ -541,13 +528,12 @@ async function save(clip: { key: string; label: string; blob: Blob }): Promise<v
     }
     await write((backend) => backend.put(record))
   } catch {
-    // The read failed, so the page falls back to memory and keeps the clip there: a retry can still
-    // deliver it, and the notice says it will not survive a reload.
+    // The read failed, so the clip is kept in the page's memory instead: a retry can still deliver it.
     await fellBackStore().put(record)
   }
   const removed = new Set(dropped.map((gone) => gone.id))
-  // Merged, not replaced: a save that was in flight beside another must not drop that one's clip, and
-  // must not bring back one that a concurrent delivery already took away.
+  // A save in flight beside another must not drop that one's clip, nor bring back one that a
+  // concurrent delivery already took away.
   records = [...records.filter((saved) => saved.id !== record.id && !removed.has(saved.id)), record]
   discarded.delete(record.id)
   pendingNotice = fellBack ? STORAGE_NOTICE : dropped.length > 0 ? PRUNE_NOTICE : null
@@ -603,7 +589,7 @@ async function retry(id: string): Promise<void> {
 }
 
 async function discard(id: string): Promise<void> {
-  // The tombstone: an attempt already waiting on the server must not append what the owner discarded.
+  // The tombstone: an attempt already waiting on the server must not append it.
   discarded.add(id)
   await remove(id)
   // The owner's own action is what clears a notice; a delivery in the background does not.
@@ -645,7 +631,7 @@ export const pendingClips: PendingClips = {
   dismissNotice,
 }
 
-/** Test isolation: the backend, the page listeners, the timer and the snapshot all go. */
+/** Test isolation: the next test starts on its own store. */
 export function setPendingClipsBackendForTest(next: PendingClipsBackend | null): void {
   backend = next
   fellBack = false

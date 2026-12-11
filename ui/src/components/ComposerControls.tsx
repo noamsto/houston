@@ -68,15 +68,17 @@ const stopStyle: React.CSSProperties = {
   cursor: 'pointer',
 }
 
+// On its own line: a run label is long, and inline it reads as the end of the sentence.
+const labelStyle: React.CSSProperties = { display: 'block', fontStyle: 'italic' }
+
 /** A dictation whose transcription failed while the clip stayed readable: it is
- *  kept and delivered to its run's draft by a retry. The shell shows one per
- *  saved clip, with the run it belongs to. */
+ *  kept and delivered to its run's draft by a retry. */
 export function SavedClipNote({ label, onRetry, onDiscard }: { label: string; onRetry: () => void; onDiscard: () => void }) {
   const name = label || 'another run'
   return (
     <p className="chat-voice-note" role="status" aria-label={`Saved dictation for ${name}`}>
       Saved offline — will send when back online
-      {label && <span style={italicLabel}> {label}</span>}
+      {label && <span style={labelStyle}>for {label}</span>}
       <button type="button" style={stopStyle} title={`Retry the saved dictation for ${name}`} onClick={onRetry}>
         Retry
       </button>
@@ -98,8 +100,6 @@ export function PendingNotice({ message, onDismiss }: { message: string; onDismi
     </p>
   )
 }
-
-const italicLabel: React.CSSProperties = { fontStyle: 'italic' }
 
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (

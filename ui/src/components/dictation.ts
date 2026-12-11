@@ -157,7 +157,7 @@ function unchanged(a: DictationSnapshot, b: DictationSnapshot): boolean {
     a.claimed === b.claimed &&
     a.transcribing.length === b.transcribing.length &&
     a.transcribing.every((key, i) => key === b.transcribing[i]) &&
-    // A saved clip and its notice are the shell's only other state: a missed comparison leaves it stale.
+    // A saved clip and its notice are the shell's only other state.
     a.pendingNotice === b.pendingNotice &&
     a.pending.length === b.pending.length &&
     a.pending.every((clip, i) => clip.id === b.pending[i].id)
@@ -244,8 +244,7 @@ async function transcribe(capture: Capture, clip: Blob) {
       try {
         await pendingClips.save({ key: capture.key, label: capture.label, blob: clip })
       } catch {
-        // A clip that could not even be kept is still not silent: its error goes where the failure
-        // would have been reported had a retry not been possible.
+        // A clip that could not be kept reports where its failure would have gone.
         report(capture.key, capture.owner, result.error)
       }
       publish()
@@ -435,8 +434,8 @@ function subscribe(handle: DictationHandle) {
   }
 }
 
-// The retry engine installs its own listeners and loads from IndexedDB on the first subscriber; its
-// `report` seam carries a bad clip's error to the composer mounted for that key, as a live failure does.
+// A bad clip's error reaches the composer mounted for its key through the engine's `report` seam, as
+// a live failure does.
 function startEngine() {
   if (engineStarted) return
   engineStarted = true

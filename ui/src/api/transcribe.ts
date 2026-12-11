@@ -3,7 +3,8 @@ export type TranscribeResult = { ok: true; text: string } | { ok: false; error: 
 // Above the server's 60 s upstream timeout, so its 504 arrives before this fires.
 const CLIP_TIMEOUT_MS = 70000
 
-// The server's own bad-clip answers: the audio itself is unusable, so retrying cannot help. Every other failure — offline, the timeout, 401, 408, 429, 5xx, 404 — is retried.
+// The server's own bad-clip answers: the audio itself is unusable, so a retry cannot help. Every
+// other failure — offline, the timeout, 401, 404, 408, 429, 5xx — is retried.
 const BAD_CLIP_STATUSES = new Set([400, 413, 415])
 
 let enabled: Promise<boolean | null> | null = null

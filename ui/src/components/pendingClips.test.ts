@@ -427,6 +427,7 @@ describe('a store that refuses', () => {
     expect(draftText('run:1')).toBe('kept after all')
     expect(pendingClips.clips()).toEqual([])
   })
+
   it('keeps a clip it already loaded when the store refuses a claim', async () => {
     setOnline(false)
     const backend = memoryBackend()
