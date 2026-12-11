@@ -66,7 +66,10 @@ export interface DictationSnapshot {
 export interface DictationStore {
   /** Begin recording for handle.key; finish any other live capture to its draft first. */
   start(handle: DictationHandle, opts: { label?: string; capture: 'clip' | 'speech' }): void
-  /** Finish the live capture for key (or the Web Speech session) and transcribe it. */
+  /**
+   * Finish the live capture for key (or the Web Speech session) and transcribe it; a capture still
+   * waiting on the microphone is cancelled instead, since it holds no audio yet.
+   */
   stop(key: string): void
   /** The only path that discards audio. */
   cancel(key: string): void

@@ -553,4 +553,34 @@ describe('ConsoleShell dictation elsewhere', () => {
     expect(screen.queryByText(/Recording for/)).toBeNull()
     expect(screen.queryByTitle('Stop the recording for houston/main')).toBeNull()
   })
+
+  it('keeps the note on a run detail whose tab mounts no composer, and yields it to its owner', async () => {
+    stubRecorder()
+    window.location.hash = '#/fleet/r'
+    const bare = run({ id: 'r', state: 'idle', caps: { terminal: false, reply: false, kill: false, chat: false } })
+    render(<ConsoleShell runs={[bare]} connected hasSnapshot now={now} mode="dispatcher" />)
+    // A handle nobody subscribed: no composer on this view holds the capture.
+    const handle = { key: 'chat:r', sink: { onTranscript() {}, onError() {} } }
+    await act(async () => {
+      dictation.start(handle, { label: 'houston/main', capture: 'clip' })
+    })
+
+    // The status card holds no composer, so the rail keeps the only Stop there is.
+    expect(document.querySelector('.run-detail .run-status-card')).toBeTruthy()
+    const rail = () => within(screen.getByLabelText('rail'))
+    expect(rail().getByText(/Recording for houston\/main/).closest('.console-dictation')).toBeTruthy()
+    expect(rail().getByTitle('Stop the recording for houston/main')).toBeTruthy()
+
+    // A composer mounting for that key names the capture itself, so the note yields.
+    let unsubscribe: () => void = () => {}
+    act(() => {
+      unsubscribe = dictation.subscribe({ key: 'chat:r', sink: { onTranscript() {}, onError() {} } })
+    })
+    expect(rail().queryByText(/Recording for/)).toBeNull()
+    expect(rail().queryByTitle('Stop the recording for houston/main')).toBeNull()
+
+    // Its composer goes away again: the capture is still live and the rail speaks for it.
+    act(() => unsubscribe())
+    expect(rail().getByText(/Recording for houston\/main/).closest('.console-dictation')).toBeTruthy()
+  })
 })

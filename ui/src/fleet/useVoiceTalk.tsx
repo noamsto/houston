@@ -238,11 +238,20 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (held.cancelled) return
     // A recording this press started stays on when the press was a tap.
     if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
+    // A clip that already ended is transcribing, not waiting on getUserMedia: the
+    // release must leave it alone, or canceling would throw its transcript away.
+    if (voice.transcribing) return
     // Still waiting on getUserMedia: no audio exists, so the release cancels the attempt.
+    // The hold goes back without `discard`, which would wipe an error getUserMedia
+    // already reported (a denied permission, no audio device) under the finger.
     if (!voice.listening) {
       held.cancelled = true
       cancelVoice()
-      discard()
+      current.current = null
+      recorderSeen.current = false
+      clearTimeout(timer.current)
+      setPhase('none')
+      latest.current.onHold(false)
       return
     }
     voice.toggle()

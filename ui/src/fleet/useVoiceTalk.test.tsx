@@ -733,7 +733,9 @@ describe('useVoiceTalk', () => {
       expect(voice.toggle).toHaveBeenCalledTimes(2)
     })
 
-    it('cancels a long hold released before the recorder reports listening', async () => {
+    it('cancels a long hold whose release finds the voice not listening', async () => {
+      // The `!voice.listening` branch of pressUp: the mocked voice never reports listening,
+      // so the release finds no recorder to stop and discards the attempt.
       const onHold = vi.fn()
       const onSend = vi.fn(() => Promise.resolve(null))
       const r = renderBar({ narration: on(), onHold, onSend })
@@ -752,6 +754,31 @@ describe('useVoiceTalk', () => {
       await tick(10_000)
       expect(readPendingInput).not.toHaveBeenCalled()
       expect(onSend).not.toHaveBeenCalled()
+    })
+
+    it('keeps a finished clip when a hold is released while it is transcribing', async () => {
+      const r = renderBar({ narration: on() })
+      const button = talk()
+      fireEvent.pointerDown(button, { pointerId: 1, clientX: 10, clientY: 10 })
+      await tick(400)
+      // The clip ended on its own (the 180 s cap, a headset unplugged): the recorder is
+      // done, so the release must not cancel the transcription it is waiting on.
+      voice.listening = false
+      voice.transcribing = true
+      r.update({ narration: on() })
+      fireEvent.pointerUp(button, { pointerId: 1 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps a microphone error up when the press that failed is released', async () => {
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      // getUserMedia failed fast, while the finger is still down.
+      act(() => voice.onError('microphone permission denied'))
+      await tick(400)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(screen.getByText('microphone permission denied')).toBeTruthy()
     })
 
     it('toggles once when a press is followed by its own click', () => {
