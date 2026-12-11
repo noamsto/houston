@@ -57,7 +57,6 @@ sessions — see "The super crew's thread". Design and measured per-engine mappi
   lands. A new session in the same pane is a new run `Session`, hence a new
   epoch.
 - **`_meta` keys**: `messageId` (on text chunks and tool calls), `tool` (tool
-- **`_meta` keys**: `messageId` (on text chunks and tool calls), `tool` (tool
   name — `title` is the human hint), `origin` on user chunks in two classes:
   `task-notification`, `claude-compaction`, `pi-compaction`, `pi-branch` and
   `session-start` (a super crew's boundary divider) render as a divider, while
