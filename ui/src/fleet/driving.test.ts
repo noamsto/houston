@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DRIVING_VOICE_MODE, driveStatus, loadDriving, saveDriving } from './driving'
+import { answerBlocksTalk, DRIVING_VOICE_MODE, driveStatus, loadDriving, saveDriving } from './driving'
 
 describe('DRIVING_VOICE_MODE', () => {
   it('names the mode the marker and the stored flag agree on', () => {
@@ -47,6 +47,27 @@ describe('driveStatus', () => {
 
   it('lets a failed send be retried by hand', () => {
     expect(driveStatus({ stage: 'failed', count: 0, speaking: false }).canSendNow).toBe(true)
+  })
+})
+
+describe('answerBlocksTalk', () => {
+  it.each<[string, string | undefined, boolean, boolean]>([
+    ['blocked', 'dialog', false, true],
+    ['blocked', 'ask', false, true],
+    ['blocked', 'crew', false, true],
+    // An older server sends no kind at all: `blocked` with no kind is still a dialog.
+    ['blocked', undefined, false, true],
+    // A turn that ended on a question is answered by a plain reply — the mode's job.
+    ['blocked', 'turn', false, false],
+    ['running', undefined, false, false],
+    ['running', undefined, true, true],
+    ['idle', undefined, true, true],
+  ])('state %s, question %s, pendingAsk %s → %s', (state, questionKind, pendingAsk, want) => {
+    expect(answerBlocksTalk({ state, questionKind, pendingAsk })).toBe(want)
+  })
+
+  it('does not read a dialog kind from a run that is not blocked', () => {
+    expect(answerBlocksTalk({ state: 'idle', questionKind: 'dialog', pendingAsk: false })).toBe(false)
   })
 })
 

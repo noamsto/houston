@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { fetchSpeechEnabled } from '../api/speech'
 
-/** False until the server reports it can narrate. */
-export function useSpeechEnabled(): boolean {
-  const [enabled, setEnabled] = useState(false)
+/** The server's narration capability, or null until it answers: a server that
+ *  can narrate must not be called unavailable during that round trip. */
+export function useSpeechEnabled(): boolean | null {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
   useEffect(() => {
     let cancelled = false
     void fetchSpeechEnabled().then((on) => {

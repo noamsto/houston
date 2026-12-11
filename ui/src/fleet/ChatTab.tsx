@@ -21,7 +21,7 @@ import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, Question
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
 import { DrivingView } from './DrivingView'
-import { loadDriving, saveDriving } from './driving'
+import { loadDriving, saveDriving, answerBlocksTalk } from './driving'
 import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
 import { preloadChatMarkdown } from './chatMarkdownLoader'
@@ -557,8 +557,9 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
 export function ChatTab({ run, now }: { run: Run; now: number }) {
   const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
-  const speechEnabled = useSpeechEnabled()
-  const narrationOn = speechEnabled && !run.id.startsWith('peer-')
+  const speech = useSpeechEnabled()
+  // `speech` is null until the server answers; only a known `true` narrates.
+  const narrationOn = speech === true && !run.id.startsWith('peer-')
   // Talk needs no Gemini key, so the super run keeps it when narration is off.
   const voiceOn = narrationOn || (run.crew?.super === true && !run.id.startsWith('peer-'))
   // Driving mode is the super run's own: a peer's super dispatcher carries `crew.super` verbatim
@@ -568,12 +569,27 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const drivingOn = superRun && driving
   const [hold, setHold] = useState(false)
   const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
+  const drivingToggle = useRef<HTMLButtonElement>(null)
+  // Only the exit path owes the keyboard its place back; a persisted reopen never had it.
+  const restoreFocus = useRef(false)
   const setDrivingMode = (on: boolean) => {
     if (on) narration.prime() // iOS only unlocks play() inside the gesture
-    else narration.stop()
+    else {
+      narration.stop()
+      restoreFocus.current = true
+    }
     setDriving(on)
     saveDriving(run.id, on)
   }
+  // Exiting unmounts the overlay and re-mounts the toggle in the same commit, which
+  // would otherwise leave focus on <body>; the toggle is focusable again because the
+  // exit path cleared `hold`.
+  useLayoutEffect(() => {
+    if (drivingOn || !restoreFocus.current) return
+    restoreFocus.current = false
+    const toggle = drivingToggle.current
+    if (toggle && !toggle.disabled) toggle.focus()
+  }, [drivingOn])
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
   const answerable = canAnswer && isClaudeAgent(run.agent)
   const [promptShown, setPromptShown] = useState(false)
@@ -675,6 +691,9 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const modeQuestion = pendingQuestions.find((i) => interactiveIds.has(i.call.toolCallId))
   const questionMode = !!modeQuestion
   const modeQuestionId = modeQuestion?.id
+  // A transcript typed into a live permission dialog can confirm it: the driving mode's
+  // Talk closes for any dialog, not just the picker the composer already knows about.
+  const talkBlocked = answerBlocksTalk({ state: run.state, questionKind: run.question?.kind, pendingAsk: questionPending })
 
   // Put the card's top at the top of the timeline so the wizard's step label
   // is visible, again after the wizard's first layout change.
@@ -706,6 +725,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
           type="button"
           className="chat-driving-toggle"
           aria-pressed={drivingOn}
+          ref={drivingToggle}
           // `hold` is set while a press, a recording, a countdown or a send is in flight;
           // switching modes unmounts the composer's useVoiceTalk, which cancels the
           // recording and its timer, so the transcript would be lost silently.
@@ -751,10 +771,9 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
       {!drivingOn && header}
 
       {drivingOn ? (
-        // `questionPending` is the data, not the mounted wizard: entering the mode
-        // unmounts the timeline (and so the wizard), which would empty `interactiveIds`
-        // and leave Talk typing into a live dialog.
-        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} voiceOn={voiceOn} latest={latest} questionMode={questionMode || questionPending} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
+        // `drivingOn` swaps the composer for the overlay, which `talkBlocked` covers from
+        // the run's data (the wizard the mode unmounts cannot report itself any more).
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
       ) : (
         <>
           <div className="chat-timeline-wrap">

@@ -21,6 +21,16 @@ export function saveDriving(runId: string, on: boolean): void {
   }
 }
 
+/** True when the run is waiting on an answer a spoken transcript must not
+ *  type into: a permission/elicitation dialog, a crew-bus question, or a
+ *  pending AskUserQuestion picker. A `turn` question is answered by a plain
+ *  reply, which is exactly what the mode is for. */
+export function answerBlocksTalk(input: { state: string; questionKind: string | undefined; pendingAsk: boolean }): boolean {
+  if (input.pendingAsk) return true
+  if (input.state !== 'blocked') return false
+  return input.questionKind !== 'turn'
+}
+
 export type DriveState = 'idle' | 'listening' | 'transcribing' | 'sending' | 'held' | 'speaking' | 'failed'
 
 export interface DriveStatus {
