@@ -65,8 +65,8 @@
 // Every user chunk's entryId joins the current turn's parentable ids, and only
 // an origin-less chunk resets that set and starts a new turn; an injected chunk
 // whose parentId equals one of those ids continues the turn instead of starting
-// a new one. Neither key is ever written with an empty value. "customType" (pi only) is the kind of the
-// extension that injected the message. "subagent" names the agent id a
-// tool_call_update's result spawned, when that subagent's transcript file is
-// known to exist.
+// a new one. Neither key is ever written with an empty value. "customType" (pi
+// only) is the kind of the extension that injected the message. "subagent"
+// names the agent id a tool_call_update's result spawned, when that subagent's
+// transcript file is known to exist.
 package chat

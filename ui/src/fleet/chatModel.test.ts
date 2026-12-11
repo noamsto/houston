@@ -328,10 +328,7 @@ describe('narration turn classification', () => {
   })
 })
 
-// The readers' own goldens are the only source of truth for the origin strings
-// buildItems classifies: a renamed or new origin breaks these. Only the item
-// kinds and the narration flags are pinned — the ids are the readers' own
-// bookkeeping.
+// The readers' goldens are the source of truth for the origin strings; only item kinds and narration flags are pinned.
 describe('golden transcripts', () => {
   // One ChatUpdate per line; the readers emit `seq: 0` for every line, and
   // buildItems sorts by seq, so the line index is the seq.

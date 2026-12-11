@@ -37,9 +37,8 @@ function textOf(u: ChatUpdate): string {
 }
 
 /**
- * A non-empty string-valued `_meta` key. `_meta` is an extension bag of
- * `unknown`, so every read narrows here; an absent, null, non-string or empty
- * value reads as `undefined` (empty ids must never compare equal).
+ * A non-empty string-valued `_meta` key. `_meta` is an `unknown` bag and
+ * empty ids must never compare equal.
  */
 function metaString(meta: ChatMeta | undefined, key: string): string | undefined {
   const v = meta?.[key]
@@ -67,9 +66,9 @@ export interface AssistantItem {
   text: string
   commentary: boolean
   /**
-   * `false` when the turn that produced this reply was started by harness
-   * content (a wake-up) rather than by the owner's own message. Absent means
-   * narrated: an unrecognised shape fails open.
+   * `false` when the turn that produced this reply answers harness content
+   * rather than the owner's own message. Absent means narrated: an
+   * unrecognised shape fails open.
    */
   narrate?: boolean
   seq: number

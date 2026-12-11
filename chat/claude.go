@@ -223,7 +223,7 @@ func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, di
 // harness-injected, and which origin names it. Only two shapes exist: a
 // <task-notification> block (or turnOrigin "task_notification", the same
 // wake-up marked only there) and a <system-reminder> block. It is shared by
-// the isMeta records and the legacy no-origin ones, so the two cannot drift.
+// the isMeta records and the legacy no-origin ones.
 func harnessEnvelope(rec claudeRecord, t string) (origin string, harness bool) {
 	switch {
 	case rec.TurnOrigin == "task_notification" || strings.HasPrefix(t, "<task-notification"):
@@ -605,9 +605,9 @@ func userChunk(id string, ts int64, text string, meta map[string]any) Update {
 
 // userMeta builds a user chunk's _meta. origin names a chunk that came from
 // something other than the owner's typed prompt; entryId is the raw transcript
-// entry id of an owner chunk, parentId the entry id of the record an injected
-// chunk was appended to. Empty values are never written: a consumer compares
-// ids, and "" must not match "".
+// entry id of the record the chunk came from, parentId the entry id of the
+// record an injected chunk was appended to. Empty values are never written: a
+// consumer compares ids, and "" must not match "".
 func userMeta(origin, entryID, parentID string) map[string]any {
 	m := map[string]any{}
 	if origin != "" {

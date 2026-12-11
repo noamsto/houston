@@ -615,7 +615,8 @@ func findText(cs []Content) string {
 
 // TestClaudeSystemReminderOrigin: a standalone <system-reminder> user record
 // with no origin is a harness-injected turn, not a dropped line — it carries
-// origin "system-reminder" and the id of the record it was appended to.
+// origin "system-reminder" and the id of the record it was appended to. The
+// fixture's reminder record is isMeta: true, the shape real transcripts carry.
 func TestClaudeSystemReminderOrigin(t *testing.T) {
 	raw, err := os.ReadFile(fixturePath("system_reminder"))
 	if err != nil {
@@ -646,6 +647,9 @@ func TestClaudeSystemReminderOrigin(t *testing.T) {
 	r := reminders[0]
 	if r.Meta["parentId"] != "s1" {
 		t.Errorf("reminder parentId = %v, want s1", r.Meta["parentId"])
+	}
+	if _, ok := r.Meta["entryId"]; ok {
+		t.Errorf("injected chunk carries entryId: %+v", r.Meta)
 	}
 	if text := findText(r.Content); !strings.Contains(text, "ignore me") {
 		t.Errorf("reminder text = %q, want the <system-reminder> body", text)
@@ -691,42 +695,6 @@ func TestClaudeTaskNotificationTurnOrigin(t *testing.T) {
 	}
 	if _, ok := notifications[0].Meta["entryId"]; ok {
 		t.Errorf("injected chunk carries entryId: %+v", notifications[0].Meta)
-	}
-}
-
-// TestClaudeIsMetaReminder: the real reminder-only shape carries isMeta, so
-// the isMeta path must still classify it as a harness envelope — a hidden
-// chunk with origin "system-reminder" naming the record it was appended to.
-func TestClaudeIsMetaReminder(t *testing.T) {
-	raw, err := os.ReadFile(fixturePath("system_reminder"))
-	if err != nil {
-		t.Fatalf("read fixture: %v", err)
-	}
-	path := copyToTemp(t, t.TempDir(), "s1", raw)
-
-	got, _, _, err := NewClaude(nil).Read(path, Cursor{})
-	if err != nil {
-		t.Fatalf("Read: %v", err)
-	}
-
-	var reminders []Update
-	for _, u := range got {
-		if u.SessionUpdate == SessionUpdateUserMessageChunk && u.Meta["origin"] == "system-reminder" {
-			reminders = append(reminders, u)
-		}
-	}
-	if len(reminders) != 1 {
-		t.Fatalf("got %d system-reminder chunks, want 1: %+v", len(reminders), got)
-	}
-	r := reminders[0]
-	if r.Meta["parentId"] != "s1" {
-		t.Errorf("reminder parentId = %v, want s1", r.Meta["parentId"])
-	}
-	if _, ok := r.Meta["entryId"]; ok {
-		t.Errorf("injected chunk carries entryId: %+v", r.Meta)
-	}
-	if text := findText(r.Content); !strings.Contains(text, "ignore me") {
-		t.Errorf("reminder text = %q, want the <system-reminder> body", text)
 	}
 }
 
