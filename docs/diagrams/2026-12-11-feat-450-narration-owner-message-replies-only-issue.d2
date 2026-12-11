@@ -1,0 +1,32 @@
+direction: down
+
+readers: Readers {
+  claude: claude.go / decodeUser
+  claude.note: "<system-reminder>-only record: dropped"
+  pi: pi.go / decodePiLine
+  pi.note: "custom_message entry: dropped"
+}
+
+fold: chatModel.ts {
+  build: buildItems
+  item: "AssistantItem { commentary }"
+  note: "no owner/wake classification"
+}
+
+play: useNarration.ts {
+  listen: listenCandidates
+  note: "live && seq > since && !commentary"
+}
+
+speak: speak: NarrationPlayer -> GET /chat/speech
+
+gap: gap {
+  label: "no turn boundary reaches the fold, so every reply is narrated"
+  style.fill: "#4a1d1d"
+}
+
+claude -> fold
+pi -> fold
+fold -> gap
+fold -> play
+play -> speak
