@@ -1363,3 +1363,62 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 .chat-pending-input-text { margin: 0; max-height: 96px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; font-family: inherit; }
 .chat-pending-input-choice { display: flex; gap: 6px; }
 .chat-pending-input-choice .composer-btn { flex: 1; }
+
+/* Driving mode (phone landscape is not the target; portrait is). Full-viewport
+   overlay above .run-detail (z-index 20) and .shell-tabs; its own big Exit is
+   the only exit, so the header and the tab bar are intentionally covered. */
+.drive {
+  position: fixed; inset: 0; z-index: 30;
+  display: flex; flex-direction: column; gap: 10px;
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+  background: var(--bg); color: var(--text); font-family: var(--font-ui);
+}
+/* .drive-talk is the lower half; keep the header row and the large text from squeezing it. */
+.drive > * { min-width: 0; }
+.drive-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
+.drive-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-dim); }
+.drive-exit { min-height: 64px; padding: 0 22px; font-size: 20px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text); }
+.drive-reply {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  font-size: clamp(22px, 6.5vw, 30px); line-height: 1.35; color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.drive-waiting { margin: 0; color: var(--text-faint); font-size: 20px; }
+.drive-status { margin: 0; flex: none; font-size: 20px; font-weight: 600; color: var(--text); }
+.drive-status[data-state="listening"] { color: var(--accent); }
+.drive-status[data-state="speaking"] { color: var(--state-running); }
+.drive-status[data-state="failed"] { color: var(--state-blocked); }
+.drive-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.drive-btn {
+  min-height: 64px; flex: 1 1 40%; padding: 0 14px; font-size: 19px; font-weight: 600;
+  border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text);
+}
+.drive-btn:disabled { color: var(--text-faint); }
+/* The countdown's three buttons share one row: two rows would shrink the
+   reply pane the owner is reading at a glance. */
+.drive-panel .drive-btn { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.drive-panel {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg-raised); font-size: 18px;
+}
+.drive-transcript { margin: 0; font-size: 20px; color: var(--text-strong); overflow-wrap: anywhere; }
+.drive-error { margin: 0; color: var(--state-blocked); font-size: 17px; }
+.drive-note { margin: 0; font-size: 16px; color: var(--text-dim); }
+.drive-talk {
+  flex: 0 0 auto; min-height: 45%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 18px; border: 2px solid var(--line-strong); background: var(--bg-raised); color: var(--text-strong);
+  font-size: 22px; font-weight: 700; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.drive-talk[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised)); }
+.drive-talk[data-unavailable] { opacity: 0.5; }
+.drive-talk .drive-glyph { font-size: 44px; line-height: 1; }
+.drive-talk-label { text-align: center; overflow-wrap: anywhere; }
+
+/* The desk-side entry toggle in the Chat header: the one 44 px control here. */
+.chat-driving-toggle {
+  min-height: var(--tap); padding: 0 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg-raised); color: var(--text); font-size: 14px; font-weight: 600;
+  align-self: flex-end;
+}
+.chat-driving-toggle[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised)); color: var(--text-strong); }

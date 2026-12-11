@@ -21,6 +21,8 @@ export interface VoiceTalkProps {
   enabled: boolean
   onSend: (text: string) => Promise<string | null>
   onHold: (hold: boolean) => void
+  /** Marks transcripts for a voice mode (`[voice:driving] `) instead of the plain marker. */
+  mode?: 'driving'
 }
 
 const tapSize = { minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }
@@ -40,6 +42,34 @@ interface Transcript {
   sending: boolean
 }
 
+/** The hold-to-talk machine, the countdown and its actions, for a caller that
+ *  renders its own large controls over the same behaviour the composer uses. */
+export interface VoiceTalkMechanics {
+  stage: string
+  count: number
+  text: string
+  error: string | null
+  supported: boolean
+  unavailable: string | null
+  recording: boolean
+  handedOff: boolean
+  canTalk: boolean
+  busy: boolean
+  press: {
+    down: (e: React.PointerEvent<HTMLButtonElement>) => void
+    move: (e: React.PointerEvent<HTMLButtonElement>) => void
+    up: (e: React.PointerEvent<HTMLButtonElement>) => void
+    cancel: (e: React.PointerEvent<HTMLButtonElement>) => void
+    click: (e: React.MouseEvent<HTMLButtonElement>) => void
+  }
+  act: {
+    sendNow: () => void
+    holdNow: () => void
+    editInDraft: () => void
+    cancel: () => void
+  }
+}
+
 export interface VoiceTalk {
   /** Icon toggle for narrating replies hands-free; null when the server cannot narrate. */
   listen: ReactNode
@@ -47,10 +77,12 @@ export interface VoiceTalk {
   talk: ReactNode
   /** Transcript countdown, notes and errors; null when there is nothing to show. */
   panel: ReactNode
+  /** The same machine behind `talk`/`panel`, for a caller that renders its own controls. */
+  mechanics: VoiceTalkMechanics
 }
 
 /** Listen toggle for narrating replies hands-free, and Talk to speak a message to the agent; the composer places the parts. */
-export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled, onSend, onHold }: VoiceTalkProps): VoiceTalk | null {
+export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled, onSend, onHold, mode }: VoiceTalkProps): VoiceTalk | null {
   const superName = useSuperName()
   const gender = useVoiceGender()
   const [phase, setPhase] = useState<Phase>('none')
@@ -67,9 +99,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // The press in flight: a quick release keeps the toggle, a long one stops and
   // transcribes, sliding off the button cancels.
   const pressHold = useRef<{ id: number; x: number; y: number; at: number; wasRecording: boolean; cancelled: boolean } | null>(null)
-  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', gender })
+  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', gender, mode })
   useEffect(() => {
-    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', gender }
+    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', gender, mode }
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
@@ -102,7 +134,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setError(null)
     clearTimeout(timer.current)
     setPhase('sending')
-    void latest.current.onSend(markVoice(t.text, latest.current.gender)).then((err) => {
+    void latest.current.onSend(markVoice(t.text, latest.current.gender, latest.current.mode)).then((err) => {
       if (current.current !== t) return
       if (err) {
         t.sending = false
@@ -266,6 +298,14 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     discard()
   }
 
+  // The keyboard's click: it carries no detail count, and a click that trails a
+  // pointer release must not toggle a second time.
+  const pressClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.detail !== 0) return
+    if (Date.now() - lastPointerUp.current < 500) return
+    press()
+  }
+
   const holdNow = () => {
     if (!current.current || phase !== 'grace') return
     clearTimeout(timer.current)
@@ -326,6 +366,28 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const talkLabel = busy ? 'Transcribing…' : stage === 'recording' ? 'Stop' : `Talk${name ? ` to${name}` : ''}`
   const talkTitle = unavailable ?? (busy ? talkLabel : stage === 'recording' ? 'Talk: recording' : 'Talk: off')
   const showReason = unavailable && reasonShown
+
+  const mechanics: VoiceTalkMechanics = {
+    stage,
+    count,
+    text,
+    error,
+    supported: voice.supported,
+    unavailable,
+    recording: stage === 'recording',
+    handedOff: stage === 'handed-off',
+    canTalk,
+    busy,
+    press: { down: pressDown, move: pressMove, up: pressUp, cancel: pressCancel, click: pressClick },
+    act: {
+      sendNow: () => {
+        if (current.current) send(current.current)
+      },
+      holdNow,
+      editInDraft,
+      cancel: discard,
+    },
+  }
 
   if (!enabled) return null
   return {
@@ -398,5 +460,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         )}
       </>
     ),
+    mechanics,
   }
 }

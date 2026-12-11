@@ -19,9 +19,11 @@ vi.mock('../api/transcribe', () => ({
 }))
 
 // Narration capability and clips are scripted per test; off unless a test turns it on.
-const speech = vi.hoisted(() => ({ enabled: false, gender: null as 'f' | 'm' | null, part: vi.fn() }))
+// `pending` holds the `fetchSpeechEnabled` answer back, for the cases that need the
+// capability to be unknown for a while.
+const speech = vi.hoisted(() => ({ enabled: false, pending: null as Promise<boolean> | null, gender: null as 'f' | 'm' | null, part: vi.fn() }))
 vi.mock('../api/speech', () => ({
-  fetchSpeechEnabled: () => Promise.resolve(speech.enabled),
+  fetchSpeechEnabled: () => speech.pending ?? Promise.resolve(speech.enabled),
   fetchVoiceGender: () => Promise.resolve(speech.gender),
   fetchSpeechPart: speech.part,
 }))
@@ -147,6 +149,7 @@ let fake: FakeEventSourceHandle
 beforeEach(() => {
   transcribe.enabled = false
   speech.enabled = false
+  speech.pending = null
   speech.gender = null
   speech.part.mockReset()
   cues.ready.mockClear()
@@ -2352,6 +2355,411 @@ describe('narration', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(700) })
       expect(speech.part).toHaveBeenCalledTimes(1)
       expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+    })
+  })
+
+  describe('driving', () => {
+    // One turn already on screen; the watermark on entry is the newest of these.
+    const turn = [userChunk('u1', 1, 'hi'), textUpdate('a0', 2, 'earlier reply')]
+    const superRun = { crew: { name: 'c', super: true } }
+
+    // The composer-level Talk button is labelled `Talk to <name>` on the super run,
+    // so every query here is a prefix match.
+    const listen = () => screen.getByRole('button', { name: /^Listen/ })
+    const composerTalk = () => screen.queryByRole('button', { name: /^Talk/ })
+    const driveTalk = () => document.querySelector('.drive-talk') as HTMLElement
+    const driveStatus = () => document.querySelector('.drive-status') as HTMLElement
+    const posts = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
+
+    // `describe('narration')` has no recorder stubs and the file-level `beforeEach`
+    // turns dictation off, so a case that records installs both itself.
+    const stubRecorder = (transcript = 'merge the pull request') => {
+      const track = { stop: vi.fn() }
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [track] })) },
+      })
+      vi.stubGlobal('MediaRecorder', class {
+        static isTypeSupported = () => true
+        mimeType = 'audio/webm'
+        ondataavailable: ((e: { data: Blob }) => void) | null = null
+        onstop: (() => void) | null = null
+        start() {}
+        stop() {
+          this.ondataavailable?.({ data: new Blob(['audio']) })
+          this.onstop?.()
+        }
+      })
+      transcribe.enabled = true
+      vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: transcript })
+    }
+
+    it('opens the driving layout from the header toggle and keeps the owner’s Listen setting', async () => {
+      speech.enabled = true
+      await renderReady(superRun, { page: page('e1', turn) })
+      expect(listen().getAttribute('aria-pressed')).toBe('false')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'Driving mode' }).getAttribute('aria-modal')).toBe('true')
+      // The chat behind the overlay leaves the tab order, toggle included.
+      expect(screen.queryByRole('button', { name: 'Driving' })).toBeNull()
+      expect(composerTalk()).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+      expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
+      expect(composerTalk()).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+      expect(listen().getAttribute('aria-pressed')).toBe('false')
+
+      // Listen on, enter, leave: the forced narration must not have flipped the owner's setting.
+      fireEvent.click(listen())
+      expect(listen().getAttribute('aria-pressed')).toBe('true')
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+      expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
+      expect(listen().getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByRole('button', { name: 'Driving' }).getAttribute('aria-pressed')).toBe('false')
+    })
+
+    it('narrates a reply that arrives while driving is on, and nothing while it is off', async () => {
+      speech.enabled = true
+      speech.part.mockResolvedValue(clip())
+      const view = await renderReady(superRun, { page: page('e1', turn) })
+
+      vi.useFakeTimers()
+      try {
+        // Off: a live reply lands and the turn ends, but nothing is spoken.
+        act(() => { fake.instances[0].emit('updates', [textUpdate('a1', 3, 'fresh reply')]) })
+        view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
+        await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+        expect(speech.part).not.toHaveBeenCalled()
+
+        // On: only replies after the entry are spoken — a1 is older than the watermark.
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+        act(() => { fake.instances[0].emit('updates', [textUpdate('a2', 4, 'newer reply')]) })
+        view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
+        await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+        expect(speech.part).toHaveBeenCalledTimes(1)
+        expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 4, 0, expect.any(AbortSignal))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('holds a reply that arrives during a driving recording until the recording has been sent', async () => {
+      speech.enabled = true
+      speech.part.mockResolvedValue(clip())
+      stubRecorder()
+      const view = await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+
+      vi.useFakeTimers()
+      try {
+        fireEvent.pointerDown(driveTalk(), { pointerId: 1, clientX: 10, clientY: 10 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+        fireEvent.pointerUp(driveTalk(), { pointerId: 1 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(screen.getByText('Sending in 3')).toBeTruthy()
+
+        // The reply lands while the transcript still counts down: the recording holds it.
+        act(() => { fake.instances[0].emit('updates', [textUpdate('a1', 3, 'fresh reply')]) })
+        view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
+        await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+        expect(speech.part).not.toHaveBeenCalled()
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+        expect(posts(view.fetchMock)).toHaveLength(1)
+        const sent = JSON.parse(String(posts(view.fetchMock)[0][1].body)) as { text: string }
+        expect(sent.text.startsWith('[voice:driving] ')).toBe(true)
+        expect(sent.text).toContain('merge the pull request')
+        expect(speech.part).not.toHaveBeenCalled()
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+        expect(speech.part).toHaveBeenCalledTimes(1)
+        expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('holds a screen wake lock while driving and drops it on exit and on hide', async () => {
+      const sentinel = { release: vi.fn(() => Promise.resolve()) }
+      const request = vi.fn(() => Promise.resolve(sentinel))
+      vi.stubGlobal('navigator', { ...navigator, wakeLock: { request } })
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      try {
+        await renderReady(superRun, { page: page('e1', turn) })
+        expect(request).not.toHaveBeenCalled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        await act(async () => {})
+        expect(request).toHaveBeenCalledWith('screen')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+        await act(async () => {})
+        expect(sentinel.release).toHaveBeenCalledTimes(1)
+
+        // The browser takes the lock away on a hide; houston must let go of it explicitly.
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        await act(async () => {})
+        expect(request).toHaveBeenCalledTimes(2)
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+        act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+        expect(sentinel.release).toHaveBeenCalledTimes(2)
+      } finally {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      }
+    })
+
+    it('gives a peer’s super run no driving toggle and no driving layout', async () => {
+      speech.enabled = true
+      const { container } = await renderReady(
+        { id: 'peer-h.r1', crew: { name: 'c', super: true }, caps: { terminal: true, reply: true, kill: true, chat: true } },
+        { page: page('e1', turn) },
+      )
+      expect(screen.queryByRole('button', { name: 'Driving' })).toBeNull()
+      expect(container.querySelector('.chat-driving-toggle')).toBeNull()
+      expect(container.querySelector('.drive')).toBeNull()
+      expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
+      // The normal composer, untouched: dictation and narration never reach a peer.
+      expect(container.querySelector('.chat-composer-textarea')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+      expect(composerTalk()).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Listen/ })).toBeNull()
+    })
+
+    it('ignores the click that trails a release on the driving talk button', async () => {
+      speech.enabled = true
+      stubRecorder()
+      const view = await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+
+      vi.useFakeTimers()
+      try {
+        fireEvent.pointerDown(driveTalk(), { pointerId: 1, clientX: 10, clientY: 10 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+        expect(driveTalk().getAttribute('aria-label')).toBe('Listening — release to send')
+        fireEvent.pointerUp(driveTalk(), { pointerId: 1 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(driveTalk().getAttribute('aria-label')).toBe('Hold to talk')
+        // The trailing click the browser sends after the release must not start a new recording.
+        fireEvent.click(driveTalk(), { detail: 0 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(driveTalk().getAttribute('aria-label')).toBe('Hold to talk')
+        const status = driveStatus()
+        expect(status.getAttribute('role')).toBe('status')
+        expect(status.textContent).toMatch(/^Sending in \d+$/)
+        expect(status.textContent).not.toContain('Listening')
+
+        // A tap keeps the recording on, and the button stays live — so the click that
+        // trails that release would stop it if the guard were gone.
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        expect(posts(view.fetchMock)).toHaveLength(1)
+        fireEvent.pointerDown(driveTalk(), { pointerId: 2, clientX: 10, clientY: 10 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(driveTalk().getAttribute('aria-label')).toBe('Listening — release to send')
+        fireEvent.pointerUp(driveTalk(), { pointerId: 2 })
+        fireEvent.click(driveTalk(), { detail: 0 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(driveTalk().getAttribute('aria-label')).toBe('Listening — release to send')
+        expect(driveStatus().textContent).toBe('Listening')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('warns that a question is waiting, and keeps Talk off, while a question is pending', async () => {
+      speech.enabled = true
+      // No pane state, so the wizard's picker is never on screen: before entry the
+      // `interactiveIds` gate is false, and entering unmounts the wizard entirely.
+      // The note has to come from the pending tool call, not from the mounted wizard.
+      await renderReady(superRun, {
+        page: page('e1', [userChunk('u1', 1, 'hi'), toolCall('q1', 2, 'AskUserQuestion', { title: 'Scope', status: 'in_progress' })]),
+        questionState: null,
+      })
+      expect(screen.queryByText('A question is waiting — exit driving to answer')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      expect(screen.getByText('A question is waiting — exit driving to answer')).toBeTruthy()
+      expect(driveTalk().hasAttribute('disabled')).toBe(true)
+    })
+
+    it('disables the Driving toggle while a transcript is in flight, so a mode switch cannot drop it', async () => {
+      stubRecorder()
+      const view = await renderReady(superRun, { page: page('e1', turn) })
+      const toggle = () => screen.getByRole('button', { name: 'Driving' }) as HTMLButtonElement
+
+      fireEvent.click(screen.getByRole('button', { name: /^Talk/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+
+      vi.useFakeTimers()
+      try {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(screen.getByText('Sending in 3')).toBeTruthy()
+        expect(toggle().disabled).toBe(true)
+        expect(toggle().getAttribute('title')).toBe('Driving mode: finish the recording first')
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        expect(posts(view.fetchMock)).toHaveLength(1)
+        expect(toggle().disabled).toBe(false)
+        expect(toggle().getAttribute('title')).toBe('Driving mode: off')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('says narration is unavailable, and disables the speaking controls, without a key', async () => {
+      // `speech.enabled` stays false throughout: a super run still drives and still talks.
+      await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+
+      // The note follows the capability answer instead of racing it: unknown is not "no".
+      expect(await screen.findByText('Narration is unavailable on this server — replies are not spoken')).toBeTruthy()
+      expect((screen.getByRole('button', { name: 'Replay last reply' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByRole('button', { name: 'Stop speaking' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(driveTalk().hasAttribute('disabled')).toBe(false)
+    })
+
+    it('does not call narration unavailable while the capability is still unknown', async () => {
+      localStorage.setItem('houston-chat-driving:r1', 'true')
+      let resolve: (on: boolean) => void = () => {}
+      speech.pending = new Promise<boolean>((r) => { resolve = r })
+      try {
+        // Reopened from the stored flag: the overlay is up while `/api/speech` is silent.
+        await renderReady(superRun, { page: page('e1', turn) })
+        expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+        expect(screen.queryByText(/Narration is unavailable/)).toBeNull()
+        // The buttons are genuine no-ops meanwhile, so they stay disabled.
+        expect((screen.getByRole('button', { name: 'Replay last reply' }) as HTMLButtonElement).disabled).toBe(true)
+
+        await act(async () => { resolve(true); await speech.pending })
+        expect(screen.queryByText(/Narration is unavailable/)).toBeNull()
+      } finally {
+        localStorage.removeItem('houston-chat-driving:r1')
+      }
+    })
+
+    it('keeps the driving Talk shut and types nothing while a permission dialog is live', async () => {
+      stubRecorder()
+      const view = await renderReady(
+        { ...superRun, state: 'blocked', question: { text: 'Allow Bash?', via: 'pane', kind: 'dialog' } },
+        { page: page('e1', turn), questionState: null },
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+
+      expect(screen.getByText('A question is waiting — exit driving to answer')).toBeTruthy()
+      expect(driveTalk().hasAttribute('disabled')).toBe(true)
+
+      // A transcript typed into a live dialog is a keystroke: Enter would confirm it.
+      vi.useFakeTimers()
+      try {
+        fireEvent.pointerDown(driveTalk(), { pointerId: 1, clientX: 10, clientY: 10 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+        fireEvent.pointerUp(driveTalk(), { pointerId: 1 })
+        fireEvent.click(driveTalk(), { detail: 0 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+        expect(posts(view.fetchMock)).toHaveLength(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('still sends a transcript while the run waits on a turn question', async () => {
+      stubRecorder()
+      const view = await renderReady(
+        { ...superRun, state: 'blocked', question: { text: 'Shall I merge it?', via: 'pane', kind: 'turn' } },
+        { page: page('e1', turn) },
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+      expect(screen.queryByText('A question is waiting — exit driving to answer')).toBeNull()
+
+      vi.useFakeTimers()
+      try {
+        fireEvent.pointerDown(driveTalk(), { pointerId: 1, clientX: 10, clientY: 10 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+        fireEvent.pointerUp(driveTalk(), { pointerId: 1 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(driveStatus().textContent).toMatch(/^Sending in \d+$/)
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+        expect(posts(view.fetchMock)).toHaveLength(1)
+        expect(JSON.parse(String(posts(view.fetchMock)[0][1].body)).text).toContain('merge the pull request')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('hands a waiting transcript to the composer instead of dropping it on exit', async () => {
+      stubRecorder()
+      const view = await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+
+      vi.useFakeTimers()
+      try {
+        fireEvent.pointerDown(driveTalk(), { pointerId: 1, clientX: 10, clientY: 10 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+        fireEvent.pointerUp(driveTalk(), { pointerId: 1 })
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        expect(driveStatus().textContent).toMatch(/^Sending in \d+$/)
+
+        // Exit instead of Send: nothing goes out, and the words are still there to send.
+        fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+        await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+        expect(posts(view.fetchMock)).toHaveLength(0)
+        const field = view.container.querySelector('.chat-composer-textarea') as HTMLTextAreaElement
+        expect(field.value).toBe('merge the pull request')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('traps Tab inside the overlay and gives focus back to the toggle on exit', async () => {
+      speech.enabled = true
+      await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+
+      const exit = screen.getByRole('button', { name: 'Exit' }) as HTMLButtonElement
+      expect(document.activeElement).toBe(exit)
+      const root = document.querySelector('.drive') as HTMLElement
+      const focusables = Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, textarea, [tabindex]:not([tabindex="-1"])'))
+      const last = focusables[focusables.length - 1]
+      expect(last).toBe(driveTalk())
+
+      fireEvent.keyDown(exit, { key: 'Tab', shiftKey: true })
+      expect(document.activeElement).toBe(last)
+      fireEvent.keyDown(last, { key: 'Tab' })
+      expect(document.activeElement).toBe(exit)
+
+      fireEvent.click(exit)
+      await act(async () => {})
+      const toggle = screen.getByRole('button', { name: 'Driving' }) as HTMLButtonElement
+      expect(document.activeElement).toBe(toggle)
+      expect(toggle.disabled).toBe(false)
+    })
+
+    it('reopens in driving mode from the stored flag and stores the exit', async () => {
+      localStorage.setItem('houston-chat-driving:r1', 'true')
+      try {
+        await renderReady(superRun, { page: page('e1', turn) })
+        // No toggle was clicked: the mode comes from the mount-time read.
+        expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+        expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
+        expect(localStorage.getItem('houston-chat-driving:r1')).toBe('false')
+      } finally {
+        localStorage.removeItem('houston-chat-driving:r1')
+      }
     })
   })
 

@@ -1,0 +1,13 @@
+direction: down
+chat: "ChatTab.tsx\ncomposer + timeline, desk-sized" {
+  direction: down
+  composer: "Composer\nsmall controls (44 px)"
+  voice: "useVoiceTalk.tsx\none press machine\ncountdown, transcript, cues"
+  narr: "useNarration.ts\nlistening off by default"
+}
+chat.composer -> chat.voice -> chat.narr
+/* The wake-lock gap is a root node: dagre cannot draw container -> descendant edges. */
+wake: "no wake lock:\nscreen sleeps mid-drive" {style.stroke: red}
+chat -> wake
+gap: "voice is only reachable\nat a desk-sized control" {style.stroke: red}
+chat.voice -> gap

@@ -15,6 +15,7 @@ interface Options {
   liveIds: ReadonlySet<string>
   runState: string | undefined
   hold: boolean
+  forced?: boolean
 }
 
 interface Narration {
@@ -24,28 +25,35 @@ interface Narration {
   listening: boolean
   toggleListen: () => void
   interrupt: () => void
+  /** Unlocks audio inside the caller's gesture; the browser only lets a tap start playback. */
+  prime: () => void
 }
 
+const newestItemSeq = (items: ChatItem[]) => items.reduce((max, it) => Math.max(max, it.seq), 0)
+
 /** Plays assistant messages on demand and, while listening, each reply once the turn has ended. */
-export function useNarration({ enabled, runId, epoch, items, liveIds, runState, hold }: Options): Narration {
+export function useNarration({ enabled, runId, epoch, items, liveIds, runState, hold, forced }: Options): Narration {
   const [player, setPlayer] = useState(() => new NarrationPlayer(runId))
   if (player.runId !== runId) setPlayer(new NarrationPlayer(runId))
   const [listeningState, setListeningState] = useState(false)
   if (!enabled && listeningState) setListeningState(false)
-  const listening = listeningState && enabled
+  // `forced` listens without touching the owner's own setting, so leaving it restores that setting.
+  const listening = enabled && (listeningState || forced === true)
   const state = useSyncExternalStore(player.subscribe, player.getState)
 
   const queue = useRef<AssistantItem[]>([])
   const narrated = useRef(new Map<string, Set<string>>())
   const sinceSeq = useRef(0)
   const holdRef = useRef(hold)
+  const itemsRef = useRef(items)
   // Bumped whenever queued work must not continue; a finished play() checks it before starting the next.
   const generation = useRef(0)
   const pumping = useRef(false)
 
   useEffect(() => {
     holdRef.current = hold
-  }, [hold])
+    itemsRef.current = items
+  }, [hold, items])
 
   const clearQueue = useCallback(() => {
     generation.current++
@@ -91,6 +99,15 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     return () => clearTimeout(timer)
   }, [items, liveIds, runState, hold, listening, epoch, pump])
 
+  // Entering forced listening speaks only replies that arrive afterwards, and re-bumps after the
+  // identity effect above zeroes the watermark on an epoch change or an `enabled` flip.
+  // `items` is deliberately not a dependency (it is read through the ref): a new reply must never
+  // move the watermark past itself. `epoch`/`enabled` only retrigger the re-bump after the reset.
+  useEffect(() => {
+    if (forced !== true) return
+    sinceSeq.current = Math.max(sinceSeq.current, newestItemSeq(itemsRef.current))
+  }, [forced, epoch, enabled])
+
   const play = (item: AssistantItem) => {
     if (!enabled || epoch === null) return
     player.prime()
@@ -109,6 +126,19 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     player.stop()
   }
 
+  // `stop` is re-created every render, so listing it would re-run this effect on every
+  // render and cut playback immediately.
+  const wasForced = useRef(forced === true)
+  useEffect(() => {
+    if (forced === true) {
+      wasForced.current = true
+      return
+    }
+    if (wasForced.current) stop()
+    wasForced.current = false
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [forced])
+
   const toggleListen = () => {
     if (!enabled) return
     if (listening) {
@@ -117,9 +147,9 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       return
     }
     player.prime()
-    sinceSeq.current = items.reduce((max, it) => Math.max(max, it.seq), 0)
+    sinceSeq.current = newestItemSeq(items)
     setListeningState(true)
   }
 
-  return { state, play, stop, listening, toggleListen, interrupt: stop }
+  return { state, play, stop, listening, toggleListen, interrupt: stop, prime: () => player.prime() }
 }

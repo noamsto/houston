@@ -1,0 +1,14 @@
+direction: down
+chat: "ChatTab.tsx\nsuper + non-peer + terminal\nheader: Driving toggle" {
+  direction: down
+  drive: "DrivingView.tsx (new)\nfull-screen overlay, 64 px+\nreply, status, hold-to-talk" {style.stroke: green}
+  voice: "useVoiceTalk.tsx\nmechanics exposed +\nmode: driving" {style.stroke: green}
+  narr: "useNarration.ts\nforced listening\nsinceSeq bump, stop on exit" {style.stroke: green}
+  wake: "useWakeLock.ts (new)\nrequest on entry,\nrelease on hide / exit" {style.stroke: green}
+  status: "driving.ts (new)\nstorage + status labels" {style.stroke: green}
+}
+chat.drive -> chat.voice -> chat.narr
+chat.drive -> chat.wake
+chat.drive -> chat.status
+send: "onSend\n[voice:driving] prefix"
+chat.voice -> send

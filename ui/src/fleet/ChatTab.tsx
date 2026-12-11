@@ -20,6 +20,8 @@ import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } fr
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
+import { DrivingView } from './DrivingView'
+import { loadDriving, saveDriving, answerBlocksTalk } from './driving'
 import { nameLabel } from './format'
 import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
@@ -557,16 +559,50 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
 export function ChatTab({ run, now }: { run: Run; now: number }) {
   const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
-  const speechEnabled = useSpeechEnabled()
-  const narrationOn = speechEnabled && !run.id.startsWith('peer-')
+  const speech = useSpeechEnabled()
+  // `speech` is null until the server answers; only a known `true` narrates.
+  const narrationOn = speech === true && !run.id.startsWith('peer-')
   // Talk needs no Gemini key, so the super run keeps it when narration is off.
   const voiceOn = narrationOn || (run.crew?.super === true && !run.id.startsWith('peer-'))
+  // Driving mode is the super run's own: a peer's super dispatcher carries `crew.super` verbatim
+  // (peer/source.go), so the peer exclusion is what keeps a peer from narrating or showing Talk.
+  const superRun = run.crew?.super === true && run.caps.terminal && !run.id.startsWith('peer-')
+  const [driving, setDriving] = useState(() => superRun && loadDriving(run.id))
+  const drivingOn = superRun && driving
   const [hold, setHold] = useState(false)
-  const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold })
+  const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
+  const drivingToggle = useRef<HTMLButtonElement>(null)
+  // Only the exit path owes the keyboard its place back; a persisted reopen never had it.
+  const restoreFocus = useRef(false)
+  const setDrivingMode = (on: boolean) => {
+    if (on) narration.prime() // iOS only unlocks play() inside the gesture
+    else {
+      narration.stop()
+      restoreFocus.current = true
+    }
+    setDriving(on)
+    saveDriving(run.id, on)
+  }
+  // Exiting unmounts the overlay and re-mounts the toggle in the same commit, which
+  // would otherwise leave focus on <body>.
+  useLayoutEffect(() => {
+    if (drivingOn || !restoreFocus.current) return
+    restoreFocus.current = false
+    const toggle = drivingToggle.current
+    if (toggle && !toggle.disabled) toggle.focus()
+  }, [drivingOn])
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
   const answerable = canAnswer && isClaudeAgent(run.agent)
   const [promptShown, setPromptShown] = useState(false)
   const suggestion = useMemo(() => suggestedCommand(updates), [updates])
+  // The driving layout's one big reply: the last assistant block that is not commentary.
+  const latest = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]
+      if (item.kind === 'assistant' && !item.commentary) return item
+    }
+    return null
+  }, [items])
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set())
   const markRevealed = (id: string) => setRevealedIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
   const [revealVersion, setRevealVersion] = useState(0)
@@ -656,6 +692,9 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const modeQuestion = pendingQuestions.find((i) => interactiveIds.has(i.call.toolCallId))
   const questionMode = !!modeQuestion
   const modeQuestionId = modeQuestion?.id
+  // A transcript typed into a live permission dialog can confirm it: the driving mode's
+  // Talk closes for any dialog, not just the picker the composer already knows about.
+  const talkBlocked = answerBlocksTalk({ state: run.state, questionKind: run.question?.kind, pendingAsk: questionPending })
 
   // Put the card's top at the top of the timeline so the wizard's step label
   // is visible, again after the wizard's first layout change.
@@ -682,6 +721,23 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const header = (
     <>
       <RunStatusStrip run={run} now={now} />
+      {superRun && (
+        <button
+          type="button"
+          className="chat-driving-toggle"
+          aria-pressed={drivingOn}
+          ref={drivingToggle}
+          // `hold` is set while a press, a recording, a countdown or a send is in flight:
+          // the capture itself lives in the dictation store (`components/dictation.ts`),
+          // keyed by the chat key, so it survives the layout switch and its transcript
+          // falls to the composer draft; the countdown is dropped with the unmount.
+          title={hold ? 'Driving mode: finish the recording first' : `Driving mode: ${drivingOn ? 'on' : 'off'}`}
+          disabled={hold}
+          onClick={() => setDrivingMode(!drivingOn)}
+        >
+          Driving
+        </button>
+      )}
       {!(status === 'ready' && run.question?.kind === 'turn') && (
         <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} />
       )}
@@ -711,67 +767,78 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   return (
     <div className="chat" {...{ [DROP_ZONE_ATTR]: '' }}>
-      {header}
+      {/* Driving is a modal overlay: leaving the header mounted would keep the status
+          strip, the toggle, the question card and the permission bar in the tab order
+          behind it, where a keyboard user could answer a hidden prompt. */}
+      {!drivingOn && header}
 
-      <div className="chat-timeline-wrap">
-        <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
-          {more && (
-            <button type="button" className="chat-earlier" onClick={handleShowEarlier}>
-              Show earlier
-            </button>
-          )}
+      {drivingOn ? (
+        // `drivingOn` swaps the composer for the overlay, which `talkBlocked` covers from
+        // the run's data (the wizard the mode unmounts cannot report itself any more).
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
+      ) : (
+        <>
+          <div className="chat-timeline-wrap">
+            <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
+              {more && (
+                <button type="button" className="chat-earlier" onClick={handleShowEarlier}>
+                  Show earlier
+                </button>
+              )}
 
-          {items.map((item) => (
-            <ChatItemRow
-              key={item.id}
-              item={item}
-              runId={run.id}
-              canAnswer={canAnswer}
-              answerable={answerable}
-              live={liveIds.has(item.id)}
-              reducedMotion={reducedMotion}
-              revealed={revealedIds}
-              onRevealed={markRevealed}
-              onTick={bumpReveal}
-              onInteractive={setInteractive}
-              speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
-            />
-          ))}
+              {items.map((item) => (
+                <ChatItemRow
+                  key={item.id}
+                  item={item}
+                  runId={run.id}
+                  canAnswer={canAnswer}
+                  answerable={answerable}
+                  live={liveIds.has(item.id)}
+                  reducedMotion={reducedMotion}
+                  revealed={revealedIds}
+                  onRevealed={markRevealed}
+                  onTick={bumpReveal}
+                  onInteractive={setInteractive}
+                  speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
+                />
+              ))}
 
-          {reconciled.bubbles.map((b) => (
-            <OptimisticBubble
-              key={b.key}
-              bubble={b}
-              canResend={canAnswer}
-              onResend={() => handleResend(b)}
-              onDismiss={() => dropBubble(b)}
-            />
-          ))}
+              {reconciled.bubbles.map((b) => (
+                <OptimisticBubble
+                  key={b.key}
+                  bubble={b}
+                  canResend={canAnswer}
+                  onResend={() => handleResend(b)}
+                  onDismiss={() => dropBubble(b)}
+                />
+              ))}
 
-          {provisional && (
-            <div className="chat-provisional" data-id="provisional">
-              <span className="chat-tool-name">{provisional.tool}</span>
-              {provisional.hint && <span className="chat-hint">{provisional.hint}</span>}
-              <span className="chat-provisional-marker" aria-hidden="true">⋯</span>
+              {provisional && (
+                <div className="chat-provisional" data-id="provisional">
+                  <span className="chat-tool-name">{provisional.tool}</span>
+                  {provisional.hint && <span className="chat-hint">{provisional.hint}</span>}
+                  <span className="chat-provisional-marker" aria-hidden="true">⋯</span>
+                </div>
+              )}
+
+              {(run.state === 'running' || run.state === 'thinking') && (
+                <div className="chat-working">
+                  <span className="chat-working-dot" aria-hidden="true">●</span>
+                  working…
+                </div>
+              )}
             </div>
-          )}
 
-          {(run.state === 'running' || run.state === 'thinking') && (
-            <div className="chat-working">
-              <span className="chat-working-dot" aria-hidden="true">●</span>
-              working…
-            </div>
-          )}
-        </div>
+            {!stuck && (
+              <button type="button" className="chat-latest" onClick={scrollToLatest}>
+                ↓ Latest
+              </button>
+            )}
+          </div>
 
-        {!stuck && (
-          <button type="button" className="chat-latest" onClick={scrollToLatest}>
-            ↓ Latest
-          </button>
-        )}
-      </div>
-
-      <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
+          <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
+        </>
+      )}
     </div>
   )
 }
