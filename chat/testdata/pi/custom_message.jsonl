@@ -1,0 +1,8 @@
+{"type":"message","id":"b1","parentId":null,"timestamp":"2025-02-01T00:00:00.000Z","message":{"role":"user","content":"fix the flaky test","timestamp":1738368000000}}
+{"type":"message","id":"a1","parentId":"b1","timestamp":"2025-02-01T00:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Ran it."}],"stopReason":"stop","timestamp":1738368001000}}
+{"type":"custom_message","id":"c1","parentId":"a1","timestamp":"2025-02-01T00:00:02.000Z","customType":"hookyard","content":"[hookyard advisory] x","display":false}
+{"type":"message","id":"a2","parentId":"c1","timestamp":"2025-02-01T00:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Restarted the watch."}],"stopReason":"stop","timestamp":1738368003000}}
+{"type":"message","id":"b2","parentId":"a2","timestamp":"2025-02-01T00:00:04.000Z","message":{"role":"user","content":"now the docs","timestamp":1738368004000}}
+{"type":"custom_message","id":"c2","parentId":"b2","timestamp":"2025-02-01T00:00:05.000Z","customType":"hookyard","content":"[hookyard advisory] y","display":false}
+{"type":"message","id":"a3","parentId":"c2","timestamp":"2025-02-01T00:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Docs updated."}],"stopReason":"stop","timestamp":1738368006000}}
+{"type":"message","id":"c3","parentId":"a3","timestamp":"2025-02-01T00:00:07.000Z","message":{"role":"custom","customType":"ext","content":"c","timestamp":1738368007000}}

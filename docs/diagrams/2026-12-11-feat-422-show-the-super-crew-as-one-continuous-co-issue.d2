@@ -1,0 +1,34 @@
+direction: down
+
+classes: {
+  gone: { style: { stroke: "#C62828"; stroke-width: 2 } }
+}
+
+owner: owner's Chat tab {
+  ui: ChatTab.tsx
+  hook: useRunChat.ts
+}
+
+routes: server/runs_chat.go {
+  chatRun: chatRun()
+  page: /chat?before=
+  stream: /chat/stream?after=
+  tool: /chat/tool/{id}
+}
+
+hub: hub/chat.go chatState { class: info }
+
+pane: super pane pane-<id> {
+  crew: crew.super + crew.name
+}
+
+handoff: handoff, dispatcher --fresh {
+  a: session A ends { class: gone }
+  b: session B starts
+  c: transcript A unreachable { class: gone }
+}
+
+pane -> routes: run.Session is only the current session
+routes -> hub
+hub -> ui: one session, one epoch, one seq axis
+handoff -> hub: "new session: new epoch, empty thread"

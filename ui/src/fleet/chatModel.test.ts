@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { ChatUpdate } from '../api/chat'
-import type { Optimistic } from './chatModel'
+import type { AssistantItem, Optimistic } from './chatModel'
 import {
   buildItems,
   mergeUpdates,
@@ -235,6 +235,177 @@ describe('buildItems', () => {
   })
 })
 
+describe('the session-start divider', () => {
+  // The expectation comes from the update's own `ts`, so it holds in any timezone.
+  function hhmm(ts: number): string {
+    const d = new Date(ts)
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+
+  it('renders a session-start chunk as a divider carrying the time, not a bubble', () => {
+    const ts = 1_764_000_000_000
+    const u = userChunk('session-start:k1', 4, '', { ts, _meta: { origin: 'session-start' } })
+    const items = buildItems([u])
+
+    expect(items).toEqual([{ kind: 'divider', id: 'session-start:k1', text: `new session · ${hhmm(ts)}`, seq: 4 }])
+    const item = items[0]
+    if (item.kind !== 'divider') throw new Error('expected a divider')
+    expect(item.text).toMatch(/^new session · \d\d:\d\d$/)
+  })
+
+  it('renders a bare label when the marker carries no usable ts', () => {
+    const items = buildItems([userChunk('session-start:k1', 4, '', { ts: 0, _meta: { origin: 'session-start' } })])
+
+    expect(items).toHaveLength(1)
+    expect(items).toEqual([{ kind: 'divider', id: 'session-start:k1', text: 'new session', seq: 4 }])
+  })
+
+  it('never becomes a user bubble', () => {
+    const items = buildItems([userChunk('session-start:k1', 4, '', { _meta: { origin: 'session-start' } })])
+    expect(items.some((i) => i.kind === 'user')).toBe(false)
+  })
+
+  it('renders nothing for a hidden handoff chunk while the agent turn after it still renders', () => {
+    const items = buildItems([
+      userChunk('h1', 1, 'Handoff: you are a fresh dispatcher session for crew 1-2, replacing the previous one', {
+        _meta: { hidden: 'handoff' },
+      }),
+      textUpdate('a1', 2, 'back to work'),
+    ])
+
+    expect(items).toEqual([{ kind: 'assistant', id: 'a1', text: 'back to work', commentary: false, seq: 2 }])
+  })
+})
+
+describe('narration turn classification', () => {
+  const reply = (id: string, seq: number) => textUpdate(id, seq, 'the reply')
+
+  /** Shapes the readers emit: `_meta.origin`/`entryId`/`parentId` on user chunks. */
+  const owner = (id: string, seq: number, entryId: string) => userChunk(id, seq, 'do it', { _meta: { entryId } })
+  const injected = (id: string, seq: number, origin: string, parentId: string) =>
+    userChunk(id, seq, 'pasted context', { _meta: { origin, entryId: id, parentId } })
+  const divider = (id: string, seq: number, origin: string) =>
+    userChunk(id, seq, 'the gist', { _meta: { origin, entryId: id } })
+
+  const cases: { name: string; updates: ChatUpdate[]; narrate: boolean | undefined }[] = [
+    { name: 'owner prompt (no origin) → reply narrated', updates: [owner('u1', 1, 's1'), reply('a1', 2)], narrate: undefined },
+    {
+      name: 'task-notification after an owner chunk, parented outside the turn, is not narrated',
+      updates: [owner('u1', 1, 's1'), injected('n1', 2, 'task-notification', 'sys1'), reply('a1', 3)],
+      narrate: false,
+    },
+    {
+      name: 'system-reminder after an owner chunk, parented outside the turn, is not narrated',
+      updates: [owner('u1', 1, 's1'), injected('r1', 2, 'system-reminder', 's9'), reply('a1', 3)],
+      narrate: false,
+    },
+    {
+      name: 'window starting mid-turn: an injected chunk with no owner entry seen rides (fail open)',
+      updates: [injected('r1', 1, 'system-reminder', 's1'), reply('a1', 2)],
+      narrate: undefined,
+    },
+    {
+      name: 'system-reminder childed to the owner prompt keeps the reply narrated',
+      updates: [owner('u1', 1, 's1'), injected('r1', 2, 'system-reminder', 's1'), reply('a1', 3)],
+      narrate: undefined,
+    },
+    {
+      name: 'unrecognised user chunk (no origin) → reply narrated',
+      updates: [userChunk('u1', 1, 'hello'), reply('a1', 2)],
+      narrate: undefined,
+    },
+    { name: 'assistant-only stream → narrated (fail open)', updates: [reply('a1', 1)], narrate: undefined },
+    {
+      name: 'claude-compaction divider between owner and reply → narrated',
+      updates: [owner('u1', 1, 's1'), divider('c1', 2, 'claude-compaction'), reply('a1', 3)],
+      narrate: undefined,
+    },
+    { name: 'pi owner prompt → narrated', updates: [owner('b1', 1, 'b1'), reply('a1', 2)], narrate: undefined },
+    {
+      name: 'pi-custom after an owner chunk, parented to the assistant entry, is not narrated',
+      updates: [owner('b1', 1, 'b1'), injected('c1', 2, 'pi-custom', 'a1'), reply('a1', 3)],
+      narrate: false,
+    },
+    {
+      name: 'pi-custom childed to the owner prompt (hookyard advisory) keeps the reply narrated',
+      updates: [owner('b1', 1, 'b1'), injected('c1', 2, 'pi-custom', 'b1'), reply('a1', 3)],
+      narrate: undefined,
+    },
+    {
+      name: 'pi-custom chained to the previous injected chunk keeps the reply narrated',
+      updates: [owner('b1', 1, 'b1'), injected('c1', 2, 'pi-custom', 'b1'), injected('c2', 3, 'pi-custom', 'c1'), reply('a1', 4)],
+      narrate: undefined,
+    },
+  ]
+
+  it.each(cases)('$name', ({ updates, narrate }) => {
+    const assistants = buildItems(updates).filter((i): i is AssistantItem => i.kind === 'assistant')
+    // The reply must exist and be the sole assistant item: a vanished item would
+    // otherwise pass every fail-open case.
+    expect(assistants.map((i) => i.id)).toEqual(['a1'])
+    if (narrate === false) expect(assistants[0]).toHaveProperty('narrate', false)
+    else expect(assistants[0]).not.toHaveProperty('narrate')
+  })
+
+  it('renders no item for a hidden origin chunk, which still breaks the run', () => {
+    const items = buildItems([owner('u1', 1, 's1'), injected('r1', 2, 'system-reminder', 's1'), reply('a1', 3)])
+    expect(items.map((i) => i.id)).toEqual(['u1', 'a1'])
+    expect(items.map((i) => i.kind)).toEqual(['user', 'assistant'])
+  })
+
+  it('renders no item for a pi-custom chunk either', () => {
+    const items = buildItems([owner('b1', 1, 'b1'), injected('c1', 2, 'pi-custom', 'b1')])
+    expect(items.map((i) => i.id)).toEqual(['b1'])
+  })
+
+  it('a hidden origin chunk splits two assistant chunks that share a messageId', () => {
+    const items = buildItems([
+      owner('u1', 1, 's1'),
+      textUpdate('a1', 2, 'first', { _meta: { messageId: 'm1' } }),
+      injected('r1', 3, 'system-reminder', 's1'),
+      textUpdate('a2', 4, 'second', { _meta: { messageId: 'm1' } }),
+    ])
+    expect(items.map((i) => i.id)).toEqual(['u1', 'a1', 'a2'])
+    expect(items.filter((i) => i.kind === 'assistant').map((i) => i.seq)).toEqual([2, 4])
+  })
+})
+
+// The readers' goldens are the source of truth for the origin strings; only item kinds and narration flags are pinned.
+describe('golden transcripts', () => {
+  // One ChatUpdate per line; the readers emit `seq: 0` for every line, and
+  // buildItems sorts by seq, so the line index is the seq.
+  const golden = (rel: string): ChatUpdate[] =>
+    read(rel)
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line, i) => ({ ...(JSON.parse(line) as ChatUpdate), seq: i }))
+
+  it('claude: the reply to the owner is narrated, the reply to a system-reminder is not', () => {
+    const items = buildItems(golden('../../../chat/testdata/claude/system_reminder.golden.jsonl'))
+    // The system-reminder chunk renders nothing, and the reply after it is a
+    // second assistant item.
+    expect(items.map((i) => i.kind)).toEqual(['user', 'assistant', 'assistant'])
+    const assistants = items.filter((i): i is AssistantItem => i.kind === 'assistant')
+    expect(assistants.map((i) => i.text)).toEqual(['Looking at it.', 'Restarted the watch.'])
+    expect(assistants[0]).not.toHaveProperty('narrate')
+    expect(assistants[1]).toHaveProperty('narrate', false)
+  })
+
+  it('pi: the reply to the owner and to an in-turn advisory are narrated, a wake is not', () => {
+    const items = buildItems(golden('../../../chat/testdata/pi/custom_message.golden.jsonl'))
+    // Three custom_message chunks render nothing; the trailing one has no reply.
+    expect(items.map((i) => i.kind)).toEqual(['user', 'assistant', 'assistant', 'user', 'assistant'])
+    const assistants = items.filter((i): i is AssistantItem => i.kind === 'assistant')
+    expect(assistants.map((i) => i.text)).toEqual(['Ran it.', 'Restarted the watch.', 'Docs updated.'])
+    // Reply to the owner prompt.
+    expect(assistants[0]).not.toHaveProperty('narrate')
+    // Reply to a hookyard advisory parented to the assistant message: a wake.
+    expect(assistants[1]).toHaveProperty('narrate', false)
+    // Reply to the in-turn advisory parented to the owner entry.
+    expect(assistants[2]).not.toHaveProperty('narrate')
+  })
+})
+
 describe('reconcileOptimistic', () => {
   it('confirms a pending bubble matched by trimmed text after the anchor', () => {
     const pending = [{ localId: 'p1', text: '  hello  ', sentAt: 10_000, anchorTs: 5_000 }]
@@ -248,6 +419,16 @@ describe('reconcileOptimistic', () => {
     const updates = [userChunk('u1', 1, 'hello', { ts: 10_500, _meta: { origin: 'pi-compaction' } })]
     const result = reconcileOptimistic(pending, updates, 20_000)
     expect(result.confirmed).toEqual([])
+  })
+
+  it('never confirms via a hidden or wake origin chunk with matching text', () => {
+    const pending = [{ localId: 'p1', text: 'hello', sentAt: 0, anchorTs: 0 }]
+    for (const origin of ['system-reminder', 'pi-custom', 'task-notification']) {
+      const updates = [userChunk('u1', 1, 'hello', { ts: 5_000, _meta: { origin } })]
+      const result = reconcileOptimistic(pending, updates, 31_000)
+      expect(result.confirmed, origin).toEqual([])
+      expect(result.remaining[0], origin).toMatchObject({ localId: 'p1', unconfirmed: true })
+    }
   })
 
   it('still confirms via a chunk with an unknown origin', () => {

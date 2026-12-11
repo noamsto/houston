@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { ConsoleShell } from './ConsoleShell'
 import { fetchDispatchOptions } from '../api/dispatch'
 import type { Run } from '../api/runs'
+import { dictation, resetDictationForTest } from '../components/dictation'
 
 const now = 1_800_000_000_000 // fixed ms
 const nowSec = Math.floor(now / 1000)
@@ -29,6 +30,11 @@ vi.mock('../api/dispatch', () => ({
   submitDispatch: vi.fn(),
 }))
 vi.mock('../api/hosts', () => ({ hostAPI: (_h: string | undefined, p: string) => `/api/${p}`, fetchHosts: () => Promise.resolve([]) }))
+// A capture stopped here posts its clip through the real client; nothing in this file wants a request.
+vi.mock('../api/transcribe', () => ({
+  fetchTranscribeEnabled: () => Promise.resolve(false),
+  transcribeClip: vi.fn(() => new Promise(() => {})),
+}))
 
 function run(p: Partial<Run> = {}): Run {
   return {
@@ -45,8 +51,11 @@ function cardFor(container: HTMLElement, label: string): HTMLElement {
 }
 
 afterEach(() => {
+  // The store keeps a capture alive across unmounts by design, so a leftover one would leak into the next test.
+  resetDictationForTest()
   cleanup()
   localStorage.clear()
+  vi.unstubAllGlobals()
   window.location.hash = ''
 })
 
@@ -501,3 +510,77 @@ describe('ConsoleShell crew view notice', () => {
       expect(screen.getAllByRole('button', { name: /^Stuck/, pressed: true }).length).toBe(1)
     })
   })
+
+describe('ConsoleShell dictation elsewhere', () => {
+  // A recorder that hands over one chunk on stop, so the store's clip path runs end to end.
+  function stubRecorder() {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [{ stop: vi.fn() }] })) },
+    })
+    vi.stubGlobal('MediaRecorder', class {
+      static isTypeSupported = () => true
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {}
+      stop() {
+        this.ondataavailable?.({ data: new Blob(['audio']) })
+        this.onstop?.()
+      }
+    })
+  }
+
+  it('names a live capture started on a run in the rail, and stops it from there', async () => {
+    stubRecorder()
+    render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
+    // A handle nobody subscribed: no composer on this view holds the capture.
+    const handle = { key: 'chat:x', sink: { onTranscript() {}, onError() {} } }
+    await act(async () => {
+      dictation.start(handle, { label: 'houston/main', capture: 'clip' })
+    })
+
+    // No run open: the detail cell is the empty state and no composer exists, so the rail says it.
+    const note = within(screen.getByLabelText('rail')).getByText(/Recording for houston\/main/)
+    expect(note.closest('.console-dictation')).toBeTruthy()
+    expect(within(screen.getByLabelText('detail')).getByText('Select a run')).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Stop the recording for houston/main'))
+    })
+
+    expect(dictation.getSnapshot().recording).toBeNull()
+    expect(screen.queryByText(/Recording for/)).toBeNull()
+    expect(screen.queryByTitle('Stop the recording for houston/main')).toBeNull()
+  })
+
+  it('keeps the note on a run detail whose tab mounts no composer, and yields it to its owner', async () => {
+    stubRecorder()
+    window.location.hash = '#/fleet/r'
+    const bare = run({ id: 'r', state: 'idle', caps: { terminal: false, reply: false, kill: false, chat: false } })
+    render(<ConsoleShell runs={[bare]} connected hasSnapshot now={now} mode="dispatcher" />)
+    // A handle nobody subscribed: no composer on this view holds the capture.
+    const handle = { key: 'chat:r', sink: { onTranscript() {}, onError() {} } }
+    await act(async () => {
+      dictation.start(handle, { label: 'houston/main', capture: 'clip' })
+    })
+
+    // The status card holds no composer, so the rail keeps the only Stop there is.
+    expect(document.querySelector('.run-detail .run-status-card')).toBeTruthy()
+    const rail = () => within(screen.getByLabelText('rail'))
+    expect(rail().getByText(/Recording for houston\/main/).closest('.console-dictation')).toBeTruthy()
+    expect(rail().getByTitle('Stop the recording for houston/main')).toBeTruthy()
+
+    // A composer mounting for that key names the capture itself, so the note yields.
+    let unsubscribe: () => void = () => {}
+    act(() => {
+      unsubscribe = dictation.subscribe({ key: 'chat:r', sink: { onTranscript() {}, onError() {} } })
+    })
+    expect(rail().queryByText(/Recording for/)).toBeNull()
+    expect(rail().queryByTitle('Stop the recording for houston/main')).toBeNull()
+
+    // Its composer goes away again: the capture is still live and the rail speaks for it.
+    act(() => unsubscribe())
+    expect(rail().getByText(/Recording for houston\/main/).closest('.console-dictation')).toBeTruthy()
+  })
+})

@@ -1,6 +1,7 @@
 // Mirror of chat.Update (Go, package chat) plus the server's page/tool wire
 // shapes. `chat/` speaks ACP; `_meta` is its extension point (messageId,
-// tool, phase, origin, subagent — see docs/ "Chat" section).
+// tool, phase, origin (and entryId/parentId on user chunks), subagent — see
+// docs/ "Chat" section).
 export type SessionUpdateKind =
   | 'user_message_chunk'
   | 'agent_message_chunk'
@@ -29,6 +30,8 @@ export interface ChatMeta {
   phase?: string
   origin?: string
   subagent?: string
+  /** Set when the update must not render (e.g. a `handoff` prompt turn). */
+  hidden?: string
   [k: string]: unknown
 }
 

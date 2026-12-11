@@ -41,6 +41,33 @@ export function TranscribingPanel() {
   )
 }
 
+/** A capture is live that no composer on screen holds (a run switch, or the
+ *  terminal bar while the chat composer records): the shell's note, with the
+ *  only Stop that is left. */
+export function RecordingElsewhere({ label, onStop, style }: { label: string; onStop: () => void; style?: React.CSSProperties }) {
+  const name = label || 'another run'
+  return (
+    <p className="chat-voice-note" role="status" style={style}>
+      Recording for {name}…
+      <button type="button" style={stopStyle} title={`Stop the recording for ${name}`} aria-label={`Stop the recording for ${name}`} onClick={onStop}>
+        Stop
+      </button>
+    </p>
+  )
+}
+
+const stopStyle: React.CSSProperties = {
+  marginInlineStart: 8,
+  padding: '2px 10px',
+  minHeight: 28,
+  borderRadius: 8,
+  border: '1px solid var(--border)',
+  background: 'var(--bg-surface)',
+  color: 'var(--text-secondary)',
+  font: 'inherit',
+  cursor: 'pointer',
+}
+
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" className="composer-btn composer-btn--send" style={tapSize} title="Send" aria-label="Send" disabled={disabled} onClick={onClick}>

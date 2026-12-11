@@ -166,7 +166,7 @@ export class NarrationPlayer {
   }
 }
 
-/** Assistant items that arrived live after `sinceSeq` and are still worth speaking, oldest first. */
+/** Assistant items that arrived live after `sinceSeq` and are still worth speaking to the owner, oldest first. */
 export function listenCandidates(
   items: ChatItem[],
   liveIds: ReadonlySet<string>,
@@ -175,6 +175,6 @@ export function listenCandidates(
 ): AssistantItem[] {
   return items
     .filter((it): it is AssistantItem => it.kind === 'assistant')
-    .filter((it) => liveIds.has(it.id) && it.seq > sinceSeq && !it.commentary && !narrated.has(it.id))
+    .filter((it) => liveIds.has(it.id) && it.seq > sinceSeq && !it.commentary && !narrated.has(it.id) && it.narrate !== false)
     .sort((a, b) => a.seq - b.seq)
 }

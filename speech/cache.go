@@ -54,15 +54,26 @@ type Cache struct {
 	closed   bool
 }
 
-// call is one synthesis shared by every waiter for its key. wav and err are
-// written before done is closed. waiters and started are guarded by Cache.mu.
+// call is one synthesis shared by every waiter for its key. wav, err, store
+// and evict are written before done is closed. waiters and started are guarded
+// by Cache.mu.
 type call struct {
 	done      chan struct{}
 	abandoned chan struct{}
 	wav       []byte
 	err       error
+	store     time.Duration
+	evict     time.Duration
 	waiters   int
 	started   bool
+}
+
+// CacheStats reports one Get's outcome and where its time went. It does not
+// time the synthesis: the caller's own closure measures that.
+type CacheStats struct {
+	Hit, Shared  bool          // Hit: read from disk. Shared: waited on another request's synthesis.
+	Wait         time.Duration // the whole Get.
+	Store, Evict time.Duration // disk write, then the eviction scan (disjoint; zero unless this call stored)
 }
 
 // NewCache returns a cache storing clips in dir, created 0700 when missing.
@@ -103,23 +114,38 @@ func (c *Cache) DiskErr() error { return c.diskErr }
 // cache's own context and timeout, not ctx: a caller leaving early stops only
 // its own wait, so a clip another caller needs is still made and stored.
 func (c *Cache) Get(ctx context.Context, key string, synth func(context.Context) ([]byte, error)) ([]byte, error) {
+	wav, _, err := c.GetTimed(ctx, key, synth)
+	return wav, err
+}
+
+// GetTimed is Get, reporting where the time went.
+func (c *Cache) GetTimed(ctx context.Context, key string, synth func(context.Context) ([]byte, error)) ([]byte, CacheStats, error) {
+	start := time.Now()
+	wav, stats, err := c.get(ctx, key, synth)
+	stats.Wait = time.Since(start)
+	return wav, stats, err
+}
+
+func (c *Cache) get(ctx context.Context, key string, synth func(context.Context) ([]byte, error)) ([]byte, CacheStats, error) {
+	var stats CacheStats
 	if !isKey(key) {
-		return nil, errBadKey
+		return nil, stats, errBadKey
 	}
 	if c.isClosed() {
-		return nil, errCacheClosed
+		return nil, stats, errCacheClosed
 	}
 	if wav, ok := c.read(key); ok {
-		return wav, nil
+		stats.Hit = true
+		return wav, stats, nil
 	}
 
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return nil, errCacheClosed
+		return nil, stats, errCacheClosed
 	}
-	cl, ok := c.inflight[key]
-	if !ok {
+	cl, joined := c.inflight[key]
+	if !joined {
 		cl = &call{done: make(chan struct{}), abandoned: make(chan struct{})}
 		c.inflight[key] = cl
 		c.wg.Add(1)
@@ -130,7 +156,14 @@ func (c *Cache) Get(ctx context.Context, key string, synth func(context.Context)
 
 	select {
 	case <-cl.done:
-		return cl.wav, cl.err
+		// cl.store and cl.evict were written before done was closed, and only
+		// this frame ran the closure, so only this frame reports them.
+		if joined {
+			stats.Shared = true
+		} else {
+			stats.Store, stats.Evict = cl.store, cl.evict
+		}
+		return cl.wav, stats, cl.err
 	case <-ctx.Done():
 		c.mu.Lock()
 		cl.waiters--
@@ -141,7 +174,7 @@ func (c *Cache) Get(ctx context.Context, key string, synth func(context.Context)
 			}
 		}
 		c.mu.Unlock()
-		return nil, ctx.Err()
+		return nil, stats, ctx.Err()
 	}
 }
 
@@ -204,7 +237,7 @@ func (c *Cache) run(key string, cl *call, synth func(context.Context) ([]byte, e
 	cl.wav, cl.err = synth(ctx)
 	cancel()
 	if cl.err == nil && c.base.Err() == nil {
-		c.store(key, cl.wav)
+		cl.store, cl.evict = c.store(key, cl.wav)
 	}
 }
 
@@ -237,21 +270,26 @@ func (c *Cache) read(key string) ([]byte, bool) {
 }
 
 // store writes the clip atomically (temp file, then rename) and evicts. A
-// clip larger than the whole bound is served but not kept.
-func (c *Cache) store(key string, wav []byte) {
+// clip larger than the whole bound is served but not kept. It reports the
+// write and the eviction scan separately: they do not overlap.
+func (c *Cache) store(key string, wav []byte) (write, evict time.Duration) {
 	if c.root == nil || int64(len(wav)) > c.maxBytes || !completeWAV(wav) {
-		return
+		return 0, 0
 	}
 	tmp := key + "-" + rand.Text() + tmpExt
-	if err := c.root.WriteFile(tmp, wav, 0o600); err != nil {
-		_ = c.root.Remove(tmp)
-		return
+	start := time.Now()
+	err := c.root.WriteFile(tmp, wav, 0o600)
+	if err == nil {
+		err = c.root.Rename(tmp, key+clipExt)
 	}
-	if err := c.root.Rename(tmp, key+clipExt); err != nil {
+	if err != nil {
 		_ = c.root.Remove(tmp)
-		return
+		return time.Since(start), 0
 	}
+	write = time.Since(start)
+	evictStart := time.Now()
 	c.evict()
+	return write, time.Since(evictStart)
 }
 
 // evict removes the least recently used clips until the total is within the

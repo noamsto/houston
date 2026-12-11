@@ -1,2 +1,3 @@
 {"type":"user","uuid":"u30","parentUuid":null,"timestamp":"2024-01-01T00:00:16.000Z","message":{"role":"user","content":"legacy plain message"}}
 {"type":"user","uuid":"u31","parentUuid":"u30","timestamp":"2024-01-01T00:00:17.000Z","message":{"role":"user","content":"<system-reminder>ignore me</system-reminder>"}}
+{"type":"user","uuid":"u32","parentUuid":"u31","timestamp":"2024-01-01T00:00:18.000Z","promptSource":"system","turnOrigin":"task_notification","message":{"role":"user","content":"build finished"}}

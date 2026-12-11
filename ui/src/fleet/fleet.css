@@ -44,6 +44,32 @@
 .fleet-badge.stuck { background: color-mix(in srgb, var(--state-failed) 22%, transparent); color: var(--state-failed); }
 .fleet-badge.quiet { background: var(--bg-raised); color: var(--text-faint); }
 
+/* The notifications control rides in the header's action row. Its long states
+   (insecure context, not installed, denied) are a compact wrapped hint rather
+   than a button that cannot work. */
+.fleet-notify { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.fleet-notify-hint {
+  margin: 0; max-width: 13rem;
+  font-size: 11px; line-height: 1.25; text-align: right; color: var(--text-faint);
+}
+.fleet-notify-on { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.fleet-notify-state { font-size: 11px; font-weight: 600; color: var(--state-running); }
+.fleet-notify-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--text-faint); cursor: pointer;
+}
+.fleet-notify-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--state-running); }
+.fleet-notify-off {
+  min-height: var(--tap); padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg-raised); color: var(--text-faint);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.fleet-notify-off:disabled, .fleet-notify .fleet-badge:disabled { opacity: 0.6; cursor: default; }
+.fleet-notify-error {
+  margin: 0; max-width: 15rem;
+  font-size: 11px; line-height: 1.25; text-align: right; color: var(--state-blocked);
+}
+
 .fleet-filters {
   display: flex; flex-wrap: nowrap; gap: 3px; padding: 10px 8px 4px;
   overflow-x: auto; scrollbar-width: none;
@@ -320,6 +346,12 @@
 .shell-tabs .dot {
   position: absolute; transform: translate(14px, -10px);
   width: 6px; height: 6px; border-radius: 50%; background: var(--state-blocked);
+}
+/* A capture started elsewhere (another run, another tab) while no composer on
+   screen owns it: its own row above the tab bar, so it never covers them. */
+.shell-dictation {
+  flex: none; width: 100%; padding: 6px 12px;
+  background: var(--bg-sunken); border-top: 1px solid var(--line);
 }
 
 .run-detail {
@@ -828,6 +860,9 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 .console-rail-foot { margin-top: auto; }
 .console-narrow { font-size: 12px; color: var(--text-faint); }
 .console-detail-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-faint); font-size: 13px; }
+/* Same note as the mobile shell's, at the foot of the rail: the list and detail
+   cells are the composer's and the pane's space, so it takes neither. */
+.console-dictation { margin-top: auto; width: 100%; padding: 6px 8px; border-top: 1px solid var(--line); }
 .console-rail .host-local { color: var(--host-local); }
 .console-rail .host-remote { color: var(--host-remote); }
 

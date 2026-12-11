@@ -38,6 +38,7 @@ interface Props {
   runState?: string
   suggestion?: string | null
   draftKey?: string
+  runLabel?: string
   question?: { runId: string; call: ToolCall }
 }
 
@@ -50,7 +51,7 @@ interface Seed {
 const MOBILE_TERM_WIDTH = 960
 const PAD = 6
 
-export function TerminalPane({ address, isFocused, onFocus, onClose, hideHeader = false, onConnectionChange, onEnded, runAgent, runState, suggestion, draftKey, question }: Props) {
+export function TerminalPane({ address, isFocused, onFocus, onClose, hideHeader = false, onConnectionChange, onEnded, runAgent, runState, suggestion, draftKey, runLabel, question }: Props) {
   const key = terminalKey(address)
   // outerRef: observed by ResizeObserver; has padding that creates visual breathing room
   const outerRef = useRef<HTMLDivElement>(null)
@@ -831,6 +832,7 @@ export function TerminalPane({ address, isFocused, onFocus, onClose, hideHeader 
           key={`${key}:${draftKey ?? ''}`}
           address={address}
           draftKey={draftKey}
+          runLabel={runLabel}
           choices={meta?.choices}
           inputText={meta?.input_text}
           agent={meta?.agent}

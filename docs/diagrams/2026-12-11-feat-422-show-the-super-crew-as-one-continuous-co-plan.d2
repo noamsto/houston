@@ -1,0 +1,32 @@
+direction: down
+title: "Change: one Chat thread over a super crew's handoffs" {near: top-center; shape: text; style.font-size: 20}
+
+classes: {
+  good: {style: {stroke: "#2a7"; stroke-width: 3}}
+}
+
+live: "live super run pane-<id>\ncrew.super + crew.name\nrun.Session = live engine session"
+composer: "composer /input\n→ run's live pane (unchanged)"
+
+server: "server/ (super run only)" {
+  direction: down
+  scan: "scanChain (server/chat_chain.go)\nlive transcript dir, *.jsonl\nfirst user turn = handoff prompt + crew id\n(size/mtime · path+epoch caches)" {class: good}
+  thread: "chatThread (server/chat_thread.go)\nprefix_i = prefix_{i-1} + count_{i-1} + 1\nchainEpoch = thread-v1 + versions + hub epoch" {class: good}
+  marker: "marker(i) + decorate()\nsession-start:<key>, _meta.hidden = handoff\nids <segment key>:<reader id>" {class: good}
+  routes: "chatStart(src, run.Session) (server/runs_chat.go)\n/chat · /chat/stream · /chat/tool · /chat/speech" {class: good}
+}
+
+hub: "hub/chat.go (live segment)\nChatPath · ChatPage · ChatSince · ChatSubscribe\nring, epoch, tick untouched"
+
+ui: "ui/src/fleet/chatModel.ts\nDIVIDER_LABELS: new session · HH:MM\nbuildItems skips _meta.hidden" {class: good}
+
+degrade: "degrade: no path · unreadable dir · one segment\n→ plain hub page, stream, epoch\nInfo \"super chat chain\" (counts only)"
+
+live -> server.scan: "ChatPath → transcript dir"
+server.scan -> server.thread: "older segments + live class"
+server.thread <-> hub: "live count · tail · held seq"
+server.thread -> server.marker: "boundary + hidden turn"
+server.thread -> server.routes
+server.routes -> ui: "global seq, one epoch"
+server.routes -> degrade: "chain fails"
+live -> composer: "run.Tmux (unchanged)"

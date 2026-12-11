@@ -24,7 +24,7 @@ vi.mock('../components/composerHooks', async (importActual) => ({
   useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void) => {
     voice.onTranscript = onTranscript
     voice.onError = onError
-    return { supported: voice.supported, unavailable: voice.unavailable, listening: voice.listening, transcribing: voice.transcribing, toggle: voice.toggle, cancel: voice.cancel }
+    return { supported: voice.supported, unavailable: voice.unavailable, listening: voice.listening, transcribing: voice.transcribing, toggle: voice.toggle, cancel: voice.cancel, elsewhere: null }
   },
 }))
 vi.mock('../api/terminal', () => ({ readPendingInput: vi.fn() }))
@@ -49,10 +49,15 @@ beforeEach(() => {
   vi.mocked(appendDraft).mockClear()
 })
 
+// happy-dom keeps the getter on Document.prototype, so the hide-page override is an own property.
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
   setSuperAgentNameForTest(null)
+  if (visibilityDescriptor) Object.defineProperty(document, 'visibilityState', visibilityDescriptor)
+  else delete (document as unknown as Record<string, unknown>).visibilityState
 })
 
 function narration(p: Partial<ReturnType<typeof useNarration>> = {}): ReturnType<typeof useNarration> {
@@ -466,7 +471,7 @@ describe('useVoiceTalk', () => {
       expect(appendDraft).not.toHaveBeenCalled()
     })
 
-    it('never sends after unmounting during the countdown', async () => {
+    it('never sends after unmounting during the countdown, and keeps the transcript in the draft', async () => {
       const onSend = vi.fn(() => Promise.resolve(null))
       const onHold = vi.fn()
       const r = renderBar({ narration: on(), onSend, onHold })
@@ -476,6 +481,37 @@ describe('useVoiceTalk', () => {
       expect(onHold).toHaveBeenLastCalledWith(false)
       await tick(10_000)
       expect(onSend).not.toHaveBeenCalled()
+      expect(appendDraft).toHaveBeenCalledTimes(1)
+      expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'merge the thing')
+    })
+
+    it('never sends when the page goes hidden during the countdown, and keeps the transcript in the draft', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      fireEvent.click(talk())
+      await say()
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(appendDraft).toHaveBeenCalledTimes(1)
+      expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'merge the thing')
+      expect(screen.queryByText('merge the thing')).toBeNull()
+    })
+
+    it('never sends when only pagehide fires during the countdown, and keeps the transcript in the draft', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      renderBar({ narration: on(), onSend })
+      fireEvent.click(talk())
+      await say()
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      act(() => window.dispatchEvent(new Event('pagehide')))
+      await tick(10_000)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(appendDraft).toHaveBeenCalledTimes(1)
+      expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'merge the thing')
+      expect(screen.queryByText('merge the thing')).toBeNull()
     })
 
     it('keeps a pending-input read that finishes after Listen is turned off', async () => {
@@ -708,15 +744,71 @@ describe('useVoiceTalk', () => {
       expect(voice.toggle).toHaveBeenCalledTimes(2)
     })
 
-    it('stops a long hold released before the recorder reports listening', async () => {
-      const r = renderBar({ narration: on() })
+    it('cancels a long hold whose release finds the voice not listening', async () => {
+      // The `!voice.listening` branch of pressUp: the mocked voice never reports listening,
+      // so the release finds no recorder to stop and discards the attempt.
+      const onHold = vi.fn()
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const r = renderBar({ narration: on(), onHold, onSend })
       fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
       await tick(400)
       fireEvent.pointerUp(talk(), { pointerId: 1 })
       expect(voice.toggle).toHaveBeenCalledTimes(1)
+      // No audio exists before the recorder listens, so the release discards the attempt.
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      expect(onHold).toHaveBeenLastCalledWith(false)
+
       voice.listening = true
+      r.update({ narration: on(), onHold, onSend })
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      await tick(10_000)
+      expect(readPendingInput).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+    })
+
+    it('keeps a finished clip when a hold is released while it is transcribing', async () => {
+      const r = renderBar({ narration: on() })
+      const button = talk()
+      fireEvent.pointerDown(button, { pointerId: 1, clientX: 10, clientY: 10 })
+      await tick(400)
+      // The clip ended on its own (the 180 s cap, a headset unplugged): the recorder is
+      // done, so the release must not cancel the transcription it is waiting on.
+      voice.listening = false
+      voice.transcribing = true
       r.update({ narration: on() })
-      expect(voice.toggle).toHaveBeenCalledTimes(2)
+      fireEvent.pointerUp(button, { pointerId: 1 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps a transcript that already arrived when a long hold is released', async () => {
+      const onSend = vi.fn(() => Promise.resolve(null))
+      const r = renderBar({ narration: on(), onSend })
+      const button = talk()
+      fireEvent.pointerDown(button, { pointerId: 1, clientX: 10, clientY: 10 })
+      await tick(400)
+      // The clip ended on its own and the transcription resolved while the finger was
+      // still down: the release holds a transcript, not an attempt to cancel.
+      voice.listening = false
+      r.update({ narration: on(), onSend })
+      await say('merge the thing')
+      fireEvent.pointerUp(button, { pointerId: 1 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(screen.getByText('Sending in 3')).toBeTruthy()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledWith('[voice] merge the thing')
+    })
+
+    it('keeps a microphone error up when the press that failed is released', async () => {
+      renderBar({ narration: on() })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      // getUserMedia failed fast, while the finger is still down.
+      act(() => voice.onError('microphone permission denied'))
+      await tick(400)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(screen.getByText('microphone permission denied')).toBeTruthy()
     })
 
     it('toggles once when a press is followed by its own click', () => {

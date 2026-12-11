@@ -1,0 +1,277 @@
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { fetchVapidKey, subscribe, unsubscribe, type PushSubscriptionJSON } from '../api/push'
+
+// The enable/disable control for Web Push, in the Fleet header. It is the only
+// place a browser subscription is created, so it is also the only place that
+// asks for permission: iOS rejects requestPermission() outside a tap, and the
+// service worker is registered by main.tsx, not here.
+//
+// The control never claims "on" on the strength of a browser subscription
+// alone: "on" means the server accepted the POST, so a failed POST shows the
+// error and leaves the enable button in place.
+
+type Events = { reply: boolean; needsYou: boolean }
+
+const DEFAULT_EVENTS: Events = { reply: true, needsYou: true }
+
+// The flags last applied to this endpoint, per device. The server never echoes
+// them back, and the mount-time heal deliberately POSTs no `events` (so the
+// server keeps what it stored), so localStorage is the only thing that can tell
+// a reload whether the owner switched a trigger off.
+function eventsKey(endpoint: string): string {
+  return `houston-push-events:${endpoint}`
+}
+
+function isEvents(value: unknown): value is Events {
+  if (!value || typeof value !== 'object') return false
+  const flags = value as { reply?: unknown; needsYou?: unknown }
+  return typeof flags.reply === 'boolean' && typeof flags.needsYou === 'boolean'
+}
+
+function loadEvents(endpoint: string): Events {
+  try {
+    const raw = localStorage.getItem(eventsKey(endpoint))
+    if (!raw) return DEFAULT_EVENTS
+    const parsed: unknown = JSON.parse(raw)
+    return isEvents(parsed) ? { reply: parsed.reply, needsYou: parsed.needsYou } : DEFAULT_EVENTS
+  } catch {
+    return DEFAULT_EVENTS
+  }
+}
+
+function saveEvents(endpoint: string, events: Events): void {
+  try {
+    localStorage.setItem(eventsKey(endpoint), JSON.stringify({ reply: events.reply, needsYou: events.needsYou }))
+  } catch {
+    // A full or blocked localStorage only costs the remembered flags.
+  }
+}
+
+function forgetEvents(endpoint: string): void {
+  try {
+    localStorage.removeItem(eventsKey(endpoint))
+  } catch {
+    // As above.
+  }
+}
+
+interface StandaloneNavigator {
+  standalone?: boolean
+}
+
+// Everything a browser needs for Web Push: the service worker container, the
+// PushManager interface and the Notification permission API. A missing one is
+// a browser where the control must not appear at all (the desktop console
+// shell, a jsdom test) rather than a button that cannot work.
+function supportsPush(): boolean {
+  return typeof window.Notification !== 'undefined'
+    && typeof window.PushManager !== 'undefined'
+    && 'serviceWorker' in navigator
+}
+
+// An installed app is the display-mode media query, or navigator.standalone on
+// iOS Safari, which never sets the query.
+function isInstalled(): boolean {
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) return true
+  return (navigator as Navigator & StandaloneNavigator).standalone === true
+}
+
+// The VAPID public key is base64url; subscribe() wants the raw bytes.
+function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
+  const b64 = value.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+// The browser's subscription as the POST route takes it, or null when the
+// browser handed back something without an endpoint or keys.
+function subscriptionJSON(sub: PushSubscription): PushSubscriptionJSON | null {
+  const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null
+  const endpoint = json?.endpoint ?? sub.endpoint
+  const keys = json?.keys
+  if (!endpoint || !keys?.p256dh || !keys.auth) return null
+  return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }
+}
+
+async function currentSubscription(): Promise<PushSubscription | null> {
+  const registration = await navigator.serviceWorker.ready
+  return registration.pushManager.getSubscription()
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+interface ActiveSubscription {
+  endpoint: string
+  keys: PushSubscriptionJSON['keys']
+}
+
+export function NotificationsControl() {
+  const [supported] = useState(supportsPush)
+  const [insecure] = useState(() => window.isSecureContext === false)
+  const [installed] = useState(isInstalled)
+  const [permission, setPermission] = useState<NotificationPermission>(() =>
+    supportsPush() ? Notification.permission : 'default',
+  )
+  const [active, setActive] = useState<ActiveSubscription | null>(null)
+  const [events, setEvents] = useState<Events>(DEFAULT_EVENTS)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // On mount, if this browser already holds a subscription, re-POST it. The
+  // server prunes an endpoint a push service rejected (404/410), and only the
+  // browser can tell it the endpoint is live again. The POST carries no
+  // `events`: the server keeps the flags it already stored for a known endpoint,
+  // so opening the app never re-arms a trigger the owner switched off. The
+  // component's own state is deliberately not a dependency: enabling here must
+  // not re-POST twice.
+  useEffect(() => {
+    if (!supportsPush() || window.isSecureContext === false) return
+    if (Notification.permission !== 'granted') return
+    let cancelled = false
+    void (async () => {
+      try {
+        const existing = await currentSubscription()
+        if (!existing || cancelled) return
+        const saved = subscriptionJSON(existing)
+        if (!saved) return
+        await subscribe({ endpoint: saved.endpoint, keys: saved.keys })
+        if (cancelled) return
+        setActive({ endpoint: saved.endpoint, keys: saved.keys })
+        setEvents(loadEvents(saved.endpoint))
+      } catch (err) {
+        if (!cancelled) setError(errorText(err))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function enable() {
+    setPending(true)
+    setError(null)
+    try {
+      // Inside the tap handler: iOS requires the gesture, and a prompt that
+      // resolves 'denied' leaves the Settings hint in place.
+      const granted = await Notification.requestPermission()
+      setPermission(granted)
+      if (granted !== 'granted') return
+      const key = await fetchVapidKey()
+      const registration = await navigator.serviceWorker.ready
+      const created = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeBase64Url(key),
+      })
+      const saved = subscriptionJSON(created)
+      if (!saved) throw new Error('the browser returned no endpoint or keys')
+      // A new subscription starts from the defaults, and says so on the device
+      // so the next open shows what the server actually holds.
+      await subscribe({ endpoint: saved.endpoint, keys: saved.keys, events: DEFAULT_EVENTS })
+      saveEvents(saved.endpoint, DEFAULT_EVENTS)
+      setActive({ endpoint: saved.endpoint, keys: saved.keys })
+      setEvents(DEFAULT_EVENTS)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  function toggleEvent(name: keyof Events, next: boolean) {
+    if (!active) return
+    const before = events
+    const updated = { ...events, [name]: next }
+    setEvents(updated)
+    saveEvents(active.endpoint, updated)
+    setPending(true)
+    setError(null)
+    void subscribe({ endpoint: active.endpoint, keys: active.keys, events: updated })
+      .catch((err: unknown) => {
+        setEvents(before)
+        saveEvents(active.endpoint, before)
+        setError(errorText(err))
+      })
+      .finally(() => setPending(false))
+  }
+
+  async function disable() {
+    if (!active) return
+    setPending(true)
+    setError(null)
+    try {
+      await unsubscribe(active.endpoint)
+      const existing = await currentSubscription()
+      if (existing) await existing.unsubscribe()
+      // The server row is gone, so the remembered flags go with it; the next
+      // enable starts from the defaults.
+      forgetEvents(active.endpoint)
+      setActive(null)
+      setEvents(DEFAULT_EVENTS)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  if (!supported) return null
+
+  let body: ReactNode
+  if (insecure) {
+    body = <p className="fleet-notify-hint">Notifications need https or loopback; open houston on a secure connection.</p>
+  } else if (!installed) {
+    body = <p className="fleet-notify-hint">Add to Home Screen, then enable notifications</p>
+  } else if (permission === 'denied') {
+    body = <p className="fleet-notify-hint">Notifications are off in Settings (Settings → Notifications → houston).</p>
+  } else if (active) {
+    body = (
+      <div className="fleet-notify-on">
+        <span className="fleet-notify-state">Notifications are on</span>
+        <label className="fleet-notify-toggle">
+          <input
+            type="checkbox"
+            checked={events.reply}
+            disabled={pending}
+            onChange={(e) => toggleEvent('reply', e.target.checked)}
+          />
+          Reply finished
+        </label>
+        <label className="fleet-notify-toggle">
+          <input
+            type="checkbox"
+            checked={events.needsYou}
+            disabled={pending}
+            onChange={(e) => toggleEvent('needsYou', e.target.checked)}
+          />
+          Needs me
+        </label>
+        <button type="button" className="fleet-notify-off" disabled={pending} onClick={() => void disable()}>
+          Turn off
+        </button>
+      </div>
+    )
+  } else {
+    body = (
+      <button type="button" className="fleet-badge" disabled={pending} onClick={() => void enable()}>
+        Enable notifications
+      </button>
+    )
+  }
+
+  return (
+    <div className="fleet-notify">
+      {body}
+      {error !== null && (
+        <p className="fleet-notify-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}

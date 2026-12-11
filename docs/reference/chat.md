@@ -7,7 +7,8 @@ Moved verbatim from the root `CLAUDE.md`; section headings are unchanged.
 ## Chat
 
 A run's Chat tab renders the agent's own session transcript as a
-conversation. Design and measured per-engine mapping:
+conversation; for a super crew that is the stitched thread of its handoff
+sessions — see "The super crew's thread". Design and measured per-engine mapping:
 `docs/superpowers/specs/2026-09-27-mobile-chat-and-dispatcher-home.md`
 (slice 1); what was built: `docs/superpowers/plans/2026-09-27-chat-tab-slice-1.md`.
 
@@ -56,9 +57,24 @@ conversation. Design and measured per-engine mapping:
   lands. A new session in the same pane is a new run `Session`, hence a new
   epoch.
 - **`_meta` keys**: `messageId` (on text chunks and tool calls), `tool` (tool
-  name — `title` is the human hint), `origin` (`task-notification`,
-  `pi-branch`, `pi-compaction`, `claude-compaction`; rendered as a divider),
-  `subagent` (on the Agent/Task call's update). The claude reader
+  name — `title` is the human hint), `origin` on user chunks in two classes:
+  `task-notification`, `claude-compaction`, `pi-compaction`, `pi-branch` and
+  `session-start` (a super crew's boundary divider) render as a divider, while
+  `system-reminder` and `pi-custom` are the harness-injected origins that render
+  no item at all (they still break an assistant/tool run, so a mid-turn reminder
+  splits one reply into two bubbles), `subagent` (on the Agent/Task call's
+  update), `hidden` (`handoff`, on a super crew segment's opening handoff turn:
+  display-only, the seq stays exact and `buildItems` skips it — see "The super
+  crew's thread"). `entryId` is the raw transcript
+  entry id of the record a user chunk came from (absent when the reader does
+  not know it) and `parentId` is the entry id of the record an injected chunk
+  was appended to; every user chunk's `entryId` is parentable, only an
+  origin-less chunk starts a new turn, and an injected chunk whose `parentId` is
+  one of those ids continues that turn instead of starting one. The fold
+  classifies over the loaded window of updates, so in a window that starts
+  mid-turn (Chat opened or reconnected inside a long turn) an injected chunk
+  with nothing to parent to continues the turn — that reply is narrated rather
+  than silenced. The claude reader
   never sets `phase`: the UI treats a text chunk as commentary when
   `_meta.phase == "commentary"` or a later `tool_call` shares its `messageId`.
   Tool input and output never ride the stream; the tool route serves them.
@@ -72,7 +88,10 @@ conversation. Design and measured per-engine mapping:
   → SSE `updates` batches with `id: <epoch>.<last seq>` (`Last-Event-ID` wins
   over `after`, so a native EventSource reconnect resumes with no gap), `reset`
   then EOF on an epoch mismatch, a cursor the ring can't serve, the run's
-  Session changing (checked every 2 s), or the session going away; the first pull after every connect always sends an `updates` event, `[]` when nothing is missed, so the UI can tell the catch-up batch from live ticks (only the newest update of the catch-up is marked live and animates, `useRunChat`); an idle
+  Session changing, the freshly resolved source's epoch differing from the
+  cursor's (both re-checked every 2 s by `handleRunChatStream`'s check tick), including a
+  super crew's chain moving (an older transcript rewritten — an error resolving
+  the source resets too, fail-closed), or the session going away; the first pull after every connect always sends an `updates` event, `[]` when nothing is missed, so the UI can tell the catch-up batch from live ticks (only the newest update of the catch-up is marked live and animates, `useRunChat`); an idle
   stream gets a named `ping` event every 25 s (see "Stream liveness");
   `GET /api/runs/{id}/chat/tool/{callId}` → name/input/output/diff, each of
   output/oldText/newText capped at 16 KiB (`truncated`), an input over 16 KiB
@@ -85,6 +104,105 @@ conversation. Design and measured per-engine mapping:
   only; it skips when unset. Never commit transcript content — fixtures under `chat/testdata/` are
   hand-written. `go run -tags tools ./cmd/sessionlog <file>` prints a file as
   ACP JSONL for eyeballing.
+
+### The super crew's thread
+
+Design, mechanism and residuals: `docs/superpowers/specs/2026-12-11-super-chat-thread.md`. The super
+dispatcher (`crew.super`, `crew.name` = the crew's id) replaces its own engine session at
+quiet points — `dispatcher --fresh`, the crash relaunch — so one crew's conversation is spread over
+several transcripts. Chat stitches them into one thread: scrollback reaches earlier sessions and
+narration reads them, while the composer still types into the live pane.
+
+- **The thread**: a super run (`run.Crew.Super && run.Crew.Name != "" && run.Session != ""`) is
+  served by a composite `chatSource` (`server/chat_thread.go`) instead of the hub alone. It keeps
+  the one monotone `seq` axis and one epoch the routes, the SSE stream and the UI already speak, so
+  paging, streaming, scroll-back, optimistic reconciliation and narration are unchanged; the live
+  segment is still served by the hub ring (`ChatSubscribe`, the tick and its subscribers are
+  untouched), so `/input` still targets the run's own live pane.
+- **Chain source** (`server/chat_chain.go`): scan the live session's transcript directory (the
+  parent of the hub's `Session.transcriptPath`) for `*.jsonl` files whose **first user turn** opens
+  with the launcher's fixed handoff prompt `Handoff: you are a fresh dispatcher session for crew
+  <id>`; the id runs to the next non-word rune (`!letter, !digit, !'_', !'-'`), so crew `1-2` never
+  matches `1-20`. Segments are ordered by that turn's time, ascending, and a segment whose time
+  cannot be parsed (`startTS == 0`) sorts **last** — a missing time is never treated as the oldest
+  (`scanChainEpoch`'s sort); the live file is never one of them (it is the live segment) and a
+  file listed twice is deduped by its resolved path.
+- **Why the scan, not the bus or the store**: crew bus `dispatch`/`resume` rows carry
+  `engine_session` per *branch* (`runs/crewjoin.go`), i.e. for workers — the super dispatcher's own
+  session has no branch, so the bus never names the chain. `<crew state dir>/handoff/<crew>.session`
+  holds only the newest session (`<engine> <uuid>`, rewritten at every handoff) — no history. The
+  prompt's fixed opening plus the crew id is a deterministic signal, not a guess at content.
+- **Numbering**: `prefix_1 = 0`, `prefix_i = prefix_{i-1} + count_{i-1} + 1`, and segment *i*'s own
+  updates take `prefix_i+1 … prefix_i+count_i`; `prefix_i` is the marker's seq for every segment
+  after the first, and the first segment has none. Appending a
+  live update or a whole handoff segment never moves an existing seq. An older segment is an
+  immutable file, re-read for the page that needs it (≤ 100 updates); the live segment's count is
+  the hub's newest seq (`liveChatTotal`), never the file.
+- **Epoch**: `chainEpoch` (`thread-v1`, each older segment's canonical path + size + mtime, then the
+  live hub epoch, 12 hex). A live append never moves it; a handoff appends a segment and bumps it,
+  and a rewritten or truncated live transcript bumps it through the hub epoch — an epoch bump is
+  exactly today's `reset`.
+- **`ChatSince`**: compares the cursor's epoch with the **thread's** first, never the hub's (a stale
+  pre-handoff cursor would sail past that one). `after == 0` — the only cursorless cursor — gets the
+  live segment's whole held region: its marker plus what the ring can still serve from its oldest
+  held seq (`liveHeld`), never the older segments, which are a page's job. A non-zero `after` below
+  the live marker is not-ok → `reset`.
+- **`ChatPath`**: the one new hub accessor (`hub/chat.go`) — a hub session's transcript path (the
+  file), whose parent (`filepath.Dir`) is the directory the chain scans; a session with no transcript
+  is an error, not `("", nil)`.
+  `chatStart` (`server/runs_chat.go`) now takes the run's **source** rather than reading the
+  process-wide `s.chat`, so a cursorless super-run stream asks the thread.
+- **Boundary marker**: a `user_message_chunk` with empty text, `_meta.origin` `session-start`, `ts` =
+  that segment's first user turn time, `id` `session-start:<segment key>`. The UI's `DIVIDER_LABELS`
+  renders it as the quiet `new session · HH:MM` divider, or a bare `new session` when `ts` is 0 (an
+  unparseable time, so no fabricated clock is shown) (`buildItems`' divider branch; the time from
+  `clock()`, the local clock like `CrewFeedList.tsx`).
+- **Hidden handoff turn**: a segment's first user turn is emitted with `_meta.hidden` `handoff` when
+  it names this crew — **display-only**: `buildItems` skips it, the seq stays exact, and nothing
+  else in the UI model treats it as absent (bubbles and reconciliation run over the raw list).
+- **Namespaced ids**: every id is `<segment key>:<reader id>`, because a reader mints ids from the
+  transcript's byte offset and those repeat across files. `segmentKey` is the first 8 hex of the
+  path's hash, stable across rebuilds; `_meta.messageId` and `toolCallId` stay untouched.
+- **Routes**: unchanged in shape — `/chat`, `/chat/stream`, `/chat/tool/{callId}` and `/chat/speech` all
+  go through the run's source, `/chat/tool` searches the live segment then the older ones
+  newest-first, and speech folds over the global axis, so an earlier session's message can be
+  played. The stream's 2 s check (`handleRunChatStream`'s check tick) **re-resolves** the run's
+  source and compares *that* source's epoch with the cursor's, resetting on a mismatch or an error —
+  so it covers a new session on the run, a thread appearing (a handoff whose prompt has not landed
+  yet serves the hub, then the thread), a thread going away, and a chain move inside the thread (an
+  older transcript rewritten). A thread's epoch is fixed at build time (`chatThread.epoch`) and
+  `chatThread.ChatSince` compares against it, so a move is caught by the fresh resolution, never by
+  the constant in the stream.
+- **Degradation**: no transcript path, an unreadable directory, a chain of one segment, or a file
+  that fails to parse (that segment is dropped, not an error) → the plain hub, exactly today's page,
+  stream and epoch. Three cases a reader must tell apart (`chatSourceFor`): a live transcript with no
+  first user turn yet — the window between a handoff's bookkeeping lines and its prompt, where chat
+  serves the plain hub and the next request builds the thread once the prompt lands — is **not
+  logged** and leaves the once-per-run guard unspent, whatever older segments the chain already
+  holds; a live transcript the reader cannot read at all is a real failure and **is** logged, once,
+  with that error in `err`; a chain that cannot be scanned at all — no chat reader for the run's
+  agent, or a transcript directory that cannot be listed — is logged once with `segments=0
+  matched=0` and, for the listing failure, the error in `err`. The line is one `Info` `super chat
+  chain` (`run`, `crew`, `segments`, `matched`, `err`) per run id per process, so a poll cannot
+  flood the log; `err` is also set for a transcript path or a hub epoch that cannot be read and for
+  an unreadable hub page, and is `""` when the fallback was no failure
+  (`superChainLoggedOnce`). `segments`/`matched` describe the chain the scan found — older + 1 (so
+  `segments=1` for the one segment that is not a thread) and the older count — whenever the
+  directory could be listed, even when no thread could be built from it. Never transcript or prompt
+  text — so drift in either engine's prompt or directory shape shows at the default log level.
+- **Residual: the first session**: the crew's initial launch session is not in the chain — its
+  launch prompt names no crew id (and `handoff/<crew>.session` keeps only the newest session), so
+  the thread starts at the first handoff.
+- **Residual: another directory**: a handoff whose session runs in a different project directory
+  starts a chain that misses the earlier directory's sessions.
+- **Residual: the cost**: the first Chat open per houston process decodes every chain transcript once
+  (~1.7 s for 178 MB measured) and later scans are size/mtime `stat`s; a whole-history scroll
+  re-reads one file per page.
+- **Residual: a pane move**: it mints a new run id (`pane-<id>`), so the open tab reports the old
+  run gone while the new run shows the same thread.
+- **Residual: past question cards**: an earlier session's `AskUserQuestion` renders read-only;
+  `/answer` and `runs_answer.go`'s `ChatTool` stay pinned to the live session and pane on purpose,
+  so a stale card fails closed rather than typing into the new session.
 
 ### Long user messages
 
@@ -205,16 +323,17 @@ Needs a Gemini key (`-gemini-key-file` or `HOUSTON_GEMINI_KEY`); without one the
 - **Capability**: `GET /api/speech` → `{"enabled":bool,"voice_gender":"f"|"m"|""}` (both modes, read once by `useSpeechEnabled` / `useVoiceGender`). `voice_gender` is the speaking voice's grammatical gender: `-gemini-tts-voice-gender f|m` when set, else the `speech.VoiceGender` table in `speech/voice.go` (11 prebuilt voices, matched case-insensitively: Sulafat, Kore, Leda, Aoede and Zephyr are `f`, Puck, Charon, Fenrir, Orus, Enceladus and Iapetus `m`), else empty for a voice it does not know. It is empty whenever there is no narrator (no Gemini key), which is why a keyless install stamps the bare `[voice] `. The agent needs it to pick feminine or masculine self-reference in Hebrew; English is unaffected.
 
 - **Route**: `GET /api/runs/{id}/chat/speech?epoch=E&seq=N&part=P` → `audio/wav` (both modes, behind the token gate; `part` defaults to 0). The request names a message, never text: `epoch` and `seq` identify the first chunk of an assistant message, and the server reads the transcript itself (`ChatPage` window of 100 updates ending at `seq+100`). Headers: `X-Houston-Speech-Parts` (K), `X-Houston-Speech-Truncated` (`1` or `0`), `ETag`, `Cache-Control: private, no-cache`. A matching `If-None-Match` gets 304 with no upstream call. The URL names a mutable message (a streaming reply grows), so the client revalidates every time and takes K from each part's response.
-- **Errors**: 400 bad `seq`/`part` or `part` out of range · 403 a `peer-` run (`localOnlyRun`, never forwarded) · 404 not configured, no such run or chat, `seq` is not an assistant message, or nothing speakable · 409 `chat restarted` (epoch differs) · 502 upstream failure · 504 upstream timeout. Logs carry the run and status, never text.
-- **Fold**: `foldAssistantMessage` mirrors `buildItems` in `ui/src/fleet/chatModel.ts`. From `seq` it joins later `agent_message_chunk`s with the same non-empty `_meta.messageId` by a blank line, stops at a `user_message_chunk`, a `tool_call` or a chunk with another or an empty messageId, and skips every other update type. `server/testdata/chat_fold.json` is read by a Go test and a vitest test so the two cannot drift.
-- **Parts**: `speech.Speakable` cleans the markdown (code blocks, tables, links, URLs, paths, ids and markup become short spoken forms), splits it at sentence boundaries into parts of at most 600 runes, at most 5 parts; longer text is cut and the last part ends "The rest of this reply is in the chat." (`X-Houston-Speech-Truncated: 1`; the UI shows "narration shortened"). The UI plays parts in order and fetches the next while one plays. Clips are fetched with `fetch` and played from object URLs on one shared `<audio>` element.
+- **Errors**: 400 bad `seq`/`part` or `part` out of range · 403 a `peer-` run (`localOnlyRun`, never forwarded) · 404 not configured, no such run or chat, `seq` is not an assistant message, or nothing speakable · 409 `chat restarted` (epoch differs) · 502 upstream failure · 504 upstream timeout. Logs carry the run, its status and the stage durations, never text.
+- **Fold**: `foldAssistantMessage` mirrors `buildItems` in `ui/src/fleet/chatModel.ts`. From `seq` it joins later `agent_message_chunk`s with the same non-empty `_meta.messageId` by a blank line, stops at a `user_message_chunk`, a `tool_call` or a chunk with another or an empty messageId, and skips every other update type; a hidden-origin user chunk is a fold boundary like any other `user_message_chunk`. `server/testdata/chat_fold.json` is read by a Go test and a vitest test so the two cannot drift.
+- **Parts**: `speech.Speakable` cleans the markdown (code blocks, tables, links, URLs, paths, ids and markup become short spoken forms), splits it at sentence boundaries into parts of at most 600 runes, at most 5 parts; longer text is cut and the last part ends "The rest of this reply is in the chat." (`X-Houston-Speech-Truncated: 1`; the UI shows "narration shortened"). The served part 0 is capped at 200 runes (`firstPartRunes` in `speech/narrator.go`): `splitFirstPart` cuts it at a sentence boundary when the first sentence fits, inside that sentence otherwise, or exactly at 200 runes when a single token is longer, so playback starts sooner; the served count is therefore one higher than `speech.Speakable`'s only when part 0 is split, so `X-Houston-Speech-Parts` reports at most `MaxParts`+1 and equals `speech.Speakable`'s count for a reply that fits under the cap. No words are added, dropped or reordered and the truncation note stays on the last part; the ETag covers the part's words, the served count and the truncation, so it changes whenever any of those does. Each part is still fetched separately. The UI plays parts in order and fetches the next while one plays. Clips are fetched with `fetch` and played from object URLs on one shared `<audio>` element.
+- **Timing**: every clip request logs one `slog` line `narration clip` at info level, with the fields `run`, `part`, `parts`, `truncated`, `runes`, `bytes`, `cache`, `split`, `wait`, `model`, `decode`, `store`, `evict`, `total` and `status`; every duration is a Go duration string (`1.2ms`), `cache` is `hit`, `miss`, `shared`, `not-modified` (a 304) or `none` (the request failed before any clip was read or made), `model` and `decode` are zero on a hit or when the request shared another request's synthesis, and `total` is measured from the start of the handler to the end of the single `w.Write` of the WAV body: time to the last byte of the one write, which approximates time to first byte because the chat read, the split, the synthesis and the cache stages all run before that write (a 304 writes no body at all and an error writes only its message, so `total` is the handler's own duration there). A 304 reports `cache=not-modified` and no stage durations, since no clip is read or made. The fields are counts and durations only: the message text, the spoken text, the prompt and the key never reach the log.
 - **Pronunciations**: before synthesis the narrator rewrites a built-in pronunciation list (tp-g6, tmux, nix, NixOS, halo, mbp, PR, CI, repo). Machine-specific names belong in `-pronunciations-file`, not in the repo. `-pronunciations-file` adds or overrides entries (`term = spoken`; a malformed line fails startup). On-screen text is unchanged.
-- **Play**: a button on each assistant bubble that is not commentary, also while the reply is still streaming (it speaks the text as it stands). One clip plays at a time. While Listen is on, Play puts that reply at the front of the queue: it replaces the clip now playing, the replies already queued stay and play after it, and a reply that arrives meanwhile queues behind it. Stop and Talk clear the queue. Every gesture that starts narration primes the shared audio element synchronously inside the click, before any `await`, because iOS refuses `play()` outside the tap.
+- **Play**: a button on each assistant bubble that is not commentary, also while the reply is still streaming (it speaks the text as it stands). Play is unchanged: it speaks any reply the owner taps, including one Listen did not narrate. One clip plays at a time. While Listen is on, Play puts that reply at the front of the queue: it replaces the clip now playing, the replies already queued stay and play after it, and a reply that arrives meanwhile queues behind it. Stop and Talk clear the queue. Every gesture that starts narration primes the shared audio element synchronously inside the click, before any `await`, because iOS refuses `play()` outside the tap.
 - **Placement**: there is no separate voice bar. `useVoiceTalk` returns three parts that the Chat composer places: Listen (speaker icon) in the action row after Esc, Talk (microphone icon, same size as the other composer buttons) immediately left of Send, and a panel above the textarea for the countdown, notes and errors. On a run that shows Talk, the composer's own dictation mic is not rendered (Talk replaces it); other runs keep dictation. Nothing voice-related renders above the timeline.
-- **Listen**: an icon toggle in the composer row (`aria-pressed`, `aria-label` and `title` are `Listen to <name>` on the super run, `Listen` otherwise). While on, assistant items that arrive over the live stream after it was turned on are narrated once each (tracked by epoch and item id), in order. A candidate is evaluated only after the chat stream and the run state have been quiet for 700 ms and the run is not `thinking`, `running` or `compacting`; commentary at that moment is dropped (a text block turns into commentary when a `tool_call` with its messageId lands just after it). Not persisted; leaving the Chat tab stops playback and turns it off.
-- **Talk**: always shown on the super run (and on any non-peer run with narration on), whether Listen is on or off; it shows on the super run even when narration is off (no Gemini key), then without a Listen toggle. Reuses `useVoiceInput` (the configured server backend or Web Speech, including Safari's `webkitSpeechRecognition`). When voice input is unavailable Talk is dimmed (`aria-disabled`, not `disabled`, so a tap still lands) and its reason is its tooltip and, after a tap, a one-line hint above the textarea; the tap starts no recording. Reasons: `needs https for the microphone` outside a secure context (browsers hide the microphone there, so the Web Speech path is unavailable too), `this browser can't record audio`, `microphone unavailable in this browser`, or `voice input is not set up` (no server backend, no Web Speech); no reason shows while the first capability check is still in flight (the tap does nothing). Tapping Talk stops playback and clears the queue; with Listen on, nothing plays while recording, transcribing or a transcript waits to send, and new replies queue, so the microphone never records the speaker. Turning Listen off mid-recording or mid-countdown does not cancel the message; entering question mode does. Talk is disabled without a live terminal and while a question wizard is up.
-- **Push-to-talk**: press and hold records, release stops and transcribes, like a voice note; a press under 300 ms (`TAP_MS`) keeps the tap-to-start / tap-to-stop toggle, and so does a keyboard activation (a pointer click carries a `detail` count, so `onClick` only serves the keyboard). Sliding the finger more than 60 px (`SLIDE_OFF_PX`) off the button before release cancels: no transcript, no send, hold released. The button sets `touch-action: none` and `user-select: none` and prevents `contextmenu`, so the long press never opens the text menu or scrolls the page.
-- **Countdown**: from the transcript until it sends, `graceSeconds` gives `clamp(ceil(words / 4), 3, 7)` seconds (reading pace, never under 3 s, never over 7 s) and the panel shows `Sending in N`. Hold (a button, or a tap on the transcript text) stops the countdown and keeps the transcript until Send now, Edit or Cancel; nothing is sent while held. The transcript sits in a button but its text stays selectable: a tap holds, a drag selects. The panel's Send now, Edit and Cancel behave as before. At zero the transcript goes through the Chat tab's `handleSend`.
+- **Listen**: an icon toggle in the composer row (`aria-pressed`, `aria-label` and `title` are `Listen to <name>` on the super run, `Listen` otherwise). While on, assistant items that arrive over the live stream after it was turned on are narrated once each (tracked by epoch and item id), in order. Only replies to the owner's own messages are narrated: an assistant turn started by harness-injected content (`<task-notification>`, a `<system-reminder>`-only entry, pi's `custom_message`/`custom` message) is still shown and still queued for manual Play but never queued automatically, and an unrecognised entry shape counts as the owner's so nothing the owner asked for is silenced. A candidate is evaluated only after the chat stream and the run state have been quiet for 700 ms and the run is not `thinking`, `running` or `compacting`; commentary at that moment is dropped (a text block turns into commentary when a `tool_call` with its messageId lands just after it). Not persisted; leaving the Chat tab stops playback and turns it off.
+- **Talk**: always shown on the super run (and on any non-peer run with narration on), whether Listen is on or off; it shows on the super run even when narration is off (no Gemini key), then without a Listen toggle. Reuses `useVoiceInput` (the configured server backend or Web Speech, including Safari's `webkitSpeechRecognition`). When voice input is unavailable Talk is dimmed (`aria-disabled`, not `disabled`, so a tap still lands) and its reason is its tooltip and, after a tap, a one-line hint above the textarea; the tap starts no recording. Reasons: `needs https for the microphone` outside a secure context (browsers hide the microphone there, so the Web Speech path is unavailable too), `this browser can't record audio`, `microphone unavailable in this browser`, or `voice input is not set up` (no server backend, no Web Speech); no reason shows while the first capability check is still in flight (the tap does nothing). Tapping Talk stops playback and clears the queue; with Listen on, nothing plays while recording, transcribing or a transcript waits to send, and new replies queue, so the microphone never records the speaker. Turning Listen off mid-recording or mid-countdown does not cancel the message; entering question mode does. Leaving the run or backgrounding the page with a transcript that has not been sent does not send it: `useVoiceTalk`'s `saveToDraft` appends it to that run's draft after a space instead (a transcript already sent is left out, `sending`), on both signals, `visibilitychange` → hidden and `pagehide`. Talk is disabled without a live terminal and while a question wizard is up.
+- **Push-to-talk**: press and hold records, release stops and transcribes, like a voice note — except that the release cancels only when nothing has been recorded and no transcript has arrived: while `getUserMedia` is still pending there is no audio yet, so it cancels the attempt (an error the microphone already reported stays on screen), and while the clip has already ended and is transcribing, or its transcript already arrived with the finger still down, it leaves it alone. A press under 300 ms (`TAP_MS`) keeps the tap-to-start / tap-to-stop toggle, and so does a keyboard activation (a pointer click carries a `detail` count, so `onClick` only serves the keyboard). Sliding the finger more than 60 px (`SLIDE_OFF_PX`) off the button before release cancels: no transcript, no send, hold released. The button sets `touch-action: none` and `user-select: none` and prevents `contextmenu`, so the long press never opens the text menu or scrolls the page.
+- **Countdown**: from the transcript until it sends, `graceSeconds` gives `clamp(ceil(words / 4), 3, 7)` seconds (reading pace, never under 3 s, never over 7 s) and the panel shows `Sending in N`. Hold (a button, or a tap on the transcript text) stops the countdown and keeps the transcript until Send now, Edit or Cancel; nothing is sent while held. The transcript sits in a button but its text stays selectable: a tap holds, a drag selects. The panel's Send now, Edit and Cancel behave as before. At zero the transcript goes through the Chat tab's `handleSend`. Nothing is sent while the page is hidden (`visibilitychange` → hidden, or `pagehide`) or the run is left: the transcript is appended to that run's draft instead (`saveToDraft` in `useVoiceTalk.tsx`).
 
   ![Hold on the countdown](../images/voice-talk-grace-hold-phone.png)
 - **Transcribing**: from the moment the recording stops until the transcript arrives, the `TranscribingPanel` (`ComposerControls`, `aria-live="polite"`, spinner) shows in every composer that dictates: the Talk panel, the Chat composer's own mic path and the mobile input bar. The mic button's own `Transcribing…` label is not the sign.

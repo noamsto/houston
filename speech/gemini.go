@@ -147,6 +147,13 @@ type interaction struct {
 
 // Speak synthesises text in voice and returns a WAV file.
 func (g *Gemini) Speak(ctx context.Context, model, voiceName, text string) ([]byte, error) {
+	wav, _, _, err := g.SpeakTimed(ctx, model, voiceName, text)
+	return wav, err
+}
+
+// SpeakTimed is Speak, reporting the upstream call and the decoding of its
+// audio (joinAudio and asWAV) separately.
+func (g *Gemini) SpeakTimed(ctx context.Context, model, voiceName, text string) (wav []byte, upstream, decode time.Duration, err error) {
 	req := speakRequest{
 		Model: model,
 		Input: []turn{{Type: "user_input", Content: []textPart{{
@@ -159,9 +166,11 @@ func (g *Gemini) Speak(ctx context.Context, model, voiceName, text string) ([]by
 	req.Format.MimeType = "audio/wav"
 	req.Generation.Speech = []voice{{Voice: voiceName}}
 
+	upstreamStart := time.Now()
 	out, err := g.post(ctx, req, maxSpeakResponse)
+	upstream = time.Since(upstreamStart)
 	if err != nil {
-		return nil, err
+		return nil, upstream, 0, err
 	}
 	var parts []audioPart
 	for _, s := range out.Steps {
@@ -175,17 +184,19 @@ func (g *Gemini) Speak(ctx context.Context, model, voiceName, text string) ([]by
 		}
 	}
 	if len(parts) == 0 {
-		return nil, &UpstreamError{Message: "speech endpoint returned no audio"}
+		return nil, upstream, 0, &UpstreamError{Message: "speech endpoint returned no audio"}
 	}
+	decodeStart := time.Now()
 	mimeType, raw, err := joinAudio(parts)
 	if err != nil {
-		return nil, err
+		return nil, upstream, time.Since(decodeStart), err
 	}
-	wav, err := asWAV(mimeType, raw)
+	wav, err = asWAV(mimeType, raw)
+	decode = time.Since(decodeStart)
 	if err != nil {
-		return nil, &UpstreamError{Message: "speech endpoint returned unusable audio: " + err.Error()}
+		return nil, upstream, decode, &UpstreamError{Message: "speech endpoint returned unusable audio: " + err.Error()}
 	}
-	return wav, nil
+	return wav, upstream, decode, nil
 }
 
 // joinAudio decodes parts into one payload. Several parts are joined only
@@ -203,13 +214,19 @@ func joinAudio(parts []audioPart) (string, []byte, error) {
 			}
 		}
 	}
-	var joined []byte
+	total := 0
 	for _, p := range parts {
-		raw, err := base64.StdEncoding.DecodeString(p.Data)
+		total += base64.StdEncoding.DecodedLen(len(p.Data))
+	}
+	joined := make([]byte, 0, total)
+	for _, p := range parts {
+		n := base64.StdEncoding.DecodedLen(len(p.Data))
+		window := joined[len(joined) : len(joined)+n]
+		written, err := base64.StdEncoding.Decode(window, []byte(p.Data))
 		if err != nil {
 			return "", nil, &UpstreamError{Message: "speech endpoint returned unreadable audio"}
 		}
-		joined = append(joined, raw...)
+		joined = joined[:len(joined)+written]
 	}
 	return parts[0].MimeType, joined, nil
 }
@@ -222,6 +239,14 @@ func severalParts() *UpstreamError {
 // under the system instruction and prompt. A completed reply without text is
 // "": the system instruction asks for no output on silence.
 func (g *Gemini) Transcribe(ctx context.Context, model, mimeType string, clip []byte, system, prompt string) (string, error) {
+	text, _, _, err := g.TranscribeTimed(ctx, model, mimeType, clip, system, prompt)
+	return text, err
+}
+
+// TranscribeTimed is Transcribe, reporting the encode (base64 of the clip and
+// the JSON marshal of the request body) and the upstream call separately.
+func (g *Gemini) TranscribeTimed(ctx context.Context, model, mimeType string, clip []byte, system, prompt string) (text string, encode, upstream time.Duration, err error) {
+	encodeStart := time.Now()
 	req := transcribeRequest{
 		Model:  model,
 		System: system,
@@ -230,30 +255,43 @@ func (g *Gemini) Transcribe(ctx context.Context, model, mimeType string, clip []
 			audioPart{Type: "audio", Data: base64.StdEncoding.EncodeToString(clip), MimeType: mimeType},
 		},
 	}
-	out, err := g.post(ctx, req, maxTranscribeResponse)
+	payload, err := json.Marshal(req)
+	encode = time.Since(encodeStart)
 	if err != nil {
-		return "", err
+		return "", encode, 0, &UpstreamError{Message: "could not build the speech request"}
 	}
-	var text strings.Builder
+	upstreamStart := time.Now()
+	out, err := g.send(ctx, payload, maxTranscribeResponse)
+	upstream = time.Since(upstreamStart)
+	if err != nil {
+		return "", encode, upstream, err
+	}
+	var body strings.Builder
 	for _, s := range out.Steps {
 		if s.Type != "model_output" {
 			continue
 		}
 		for _, c := range s.Content {
 			if c.Type == "text" {
-				text.WriteString(c.Text)
+				body.WriteString(c.Text)
 			}
 		}
 	}
-	return strings.TrimSpace(text.String()), nil
+	return strings.TrimSpace(body.String()), encode, upstream, nil
 }
 
-// post sends body and decodes a 2xx reply, reading at most limit bytes of it.
+// post marshals body and sends it.
 func (g *Gemini) post(ctx context.Context, body any, limit int64) (*interaction, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, &UpstreamError{Message: "could not build the speech request"}
 	}
+	return g.send(ctx, payload, limit)
+}
+
+// send posts a marshalled body and decodes a 2xx reply, reading at most limit
+// bytes of it.
+func (g *Gemini) send(ctx context.Context, payload []byte, limit int64) (*interaction, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.url, bytes.NewReader(payload))
