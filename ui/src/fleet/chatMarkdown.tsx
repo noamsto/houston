@@ -21,19 +21,12 @@ type FootnoteAttrs = { 'data-footnote-ref'?: boolean; 'data-footnote-backref'?: 
 
 type NodeProps<Tag extends keyof JSX.IntrinsicElements> = ComponentProps<Tag> & { node?: unknown }
 
-// A markdown block carries its own base direction: `dir="auto"` takes it from
-// the first strong character of THAT block, so Hebrew (or Arabic) prose reads
-// right-to-left inside the otherwise left-to-right document. Code is not
-// prose, so it stays left-to-right in every direction.
-const DIR_AUTO = 'auto'
-const CODE_DIR = 'ltr'
-
-/** `<tag dir>` for a markdown element, dropping react-markdown's `node`.
- *  Passing `node` through would land it on the DOM element. */
+/** A markdown element carrying its own base direction: `dir="auto"` takes it from
+ *  the first strong character of that block, not of the whole message. */
 function directed<Tag extends keyof JSX.IntrinsicElements>(tag: Tag, dir: 'auto' | 'ltr') {
   return function Directed(props: NodeProps<Tag>) {
     const { node, ...rest } = props
-    void node
+    void node // react-markdown's node would otherwise land on the DOM element
     return createElement(tag, { ...rest, dir })
   }
 }
@@ -95,25 +88,24 @@ const components: Components = {
     return (
       <div className="chat-md-code">
         {lang && <span className="chat-md-lang">{lang}</span>}
-        <pre className="chat-md-pre" dir={CODE_DIR}>
+        <pre className="chat-md-pre" dir="ltr">
           {children}
         </pre>
       </div>
     )
   },
-  p: directed('p', DIR_AUTO),
-  li: directed('li', DIR_AUTO),
-  h1: directed('h1', DIR_AUTO),
-  h2: directed('h2', DIR_AUTO),
-  h3: directed('h3', DIR_AUTO),
-  h4: directed('h4', DIR_AUTO),
-  h5: directed('h5', DIR_AUTO),
-  h6: directed('h6', DIR_AUTO),
-  blockquote: directed('blockquote', DIR_AUTO),
-  td: directed('td', DIR_AUTO),
-  th: directed('th', DIR_AUTO),
-  // Inline (`code`) and fenced (inside `pre`) code stay left-to-right.
-  code: directed('code', CODE_DIR),
+  p: directed('p', 'auto'),
+  li: directed('li', 'auto'),
+  h1: directed('h1', 'auto'),
+  h2: directed('h2', 'auto'),
+  h3: directed('h3', 'auto'),
+  h4: directed('h4', 'auto'),
+  h5: directed('h5', 'auto'),
+  h6: directed('h6', 'auto'),
+  blockquote: directed('blockquote', 'auto'),
+  td: directed('td', 'auto'),
+  th: directed('th', 'auto'),
+  code: directed('code', 'ltr'),
   table({ children }) {
     return (
       <div className="chat-md-table">

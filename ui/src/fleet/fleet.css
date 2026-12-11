@@ -145,13 +145,8 @@
 .run-stuck-note {
   margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--text-dim);
 }
-/* Prose alignment follows the block's own base direction (`dir="auto"` set on
-   these elements): a Hebrew block starts on its right edge, an English one on
-   its left. The nowrap/ellipsis classes above stay untouched. Every annotated
-   element restates `start` itself: their ancestors are button rows that set
-   `text-align: left` (`.run-card`, `.crews-member-main`, `.worker-row-main`,
-   `.chat-tool-call-row`, `.chat-question-pick`), and that inherited value would
-   otherwise pin an RTL block to the left edge. */
+/* Every annotated element restates `start`: their ancestors are button rows
+   with `text-align: left`, which would otherwise pin an RTL block left. */
 .run-question,
 .run-stuck-note,
 .run-detail-question,
@@ -948,11 +943,8 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 }
 .chat-md th { background: var(--bg-sunken); font-weight: 600; }
 
-/* Direction-aware alignment for free text. Each block carries `dir="auto"`, so
-   the browser picks the base direction from that block's first strong
-   character and `text-align: start` puts the text on that side: Hebrew reads
-   right-to-left, English left-to-right. Code is not prose — `.chat-md-code`,
-   `.chat-md-pre` and `.chat-md code` keep `dir="ltr"` and no `start` alignment. */
+/* Direction-aware alignment for free text: `dir="auto"` picks each block's base
+   direction, `text-align: start` puts the text on that side. Code stays left. */
 .chat-bubble,
 .chat-md p,
 .chat-md li,

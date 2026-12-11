@@ -13,9 +13,7 @@ export function AttachButton({ onClick, disabled }: { onClick: () => void; disab
 
 export function VoiceButton({ listening, busy, onClick, disabled }: { listening: boolean; busy?: boolean; onClick: () => void; disabled?: boolean }) {
   const label = busy ? 'Transcribing…' : listening ? 'Stop recording' : 'Voice input'
-  // The name stays "Voice input" (the mic's role never changes) while the state lives in
-  // title/aria-pressed; the title keeps the exact label text so MobileInputBar tests can
-  // look the mic up by title.
+  // The name is the mic's role, not its state; the state lives in title/aria-pressed.
   return (
     <button
       type="button"
