@@ -163,7 +163,9 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
       const origin = u._meta?.origin
       const label = origin ? DIVIDER_LABELS.get(origin) : undefined
       if (label) {
-        const text = origin === 'session-start' ? `${label} · ${clock(u.ts)}` : label
+        // The marker's ts is 0 when the server could not parse it: a clock then
+        // would fabricate the local 1970 offset, so the label stands bare.
+        const text = origin === 'session-start' && u.ts > 0 ? `${label} · ${clock(u.ts)}` : label
         const summary = origin === 'task-notification' ? '' : textOf(u)
         items.push({ kind: 'divider', id: u.id, text, ...(summary && { summary }), seq: u.seq })
       } else {

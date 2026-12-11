@@ -125,7 +125,8 @@ invariant and let the server compose the chain behind it, so paging (`before`), 
    An epoch bump is exactly today's `reset` path: the client reloads the newest page.
 4. **Boundary marker update.** A `user_message_chunk` with `_meta.origin = "session-start"`, its
    `ts` = that segment's start time, `id` = `session-start:<segment key>` and empty text. The UI
-   renders it as the existing quiet one-line divider, labelled `new session · HH:MM`.
+   renders it as the existing quiet one-line divider, labelled `new session · HH:MM` (just
+   `new session` when the marker's `ts` is 0, i.e. unparseable).
 5. **Hidden handoff turn.** An update is marked hidden when it is the first user turn of its
    segment and its text starts with the handoff opening. It is emitted with
    `_meta.hidden = "handoff"` (not dropped) so the seq arithmetic stays exact and reader
@@ -202,7 +203,7 @@ invariant and let the server compose the chain behind it, so paging (`before`), 
 | seam | `server/runs_chat.go` `chatSource` interface, `server/runs_chat_test.go` `fakeChat` | changed: one new method (`ChatPath`), the fake implements it; every other method keeps its shape |
 | seam | `hub/chat.go` | changed by one accessor only (the transcript path for a hub session); ring, epoch, tick and subscribers untouched |
 | consumer | `ui/src/api/chat.ts`, `ui/src/hooks/useRunChat.ts` | unchanged: one epoch, one monotone seq; `ChatMeta` gains one optional typed `hidden?: string` beside its existing index signature (polish, not required) |
-| consumer | `ui/src/fleet/chatModel.ts` (`buildItems`) | changed: `session-start` divider label, skip `_meta.hidden`, `DividerItem.ts` so the divider can carry the session's time |
+| consumer | `ui/src/fleet/chatModel.ts` (`buildItems`) | changed: `session-start` divider label, skip `_meta.hidden`, the divider's time folded into `DividerItem.text` (no `ts` field is added: `ChatTab.tsx` renders `item.text`) |
 | consumer | `ui/src/fleet/ChatTab.tsx` | unchanged: the divider component already renders a one-line marker and the "Show earlier" button already drives scroll-back |
 | consumer | `ui/src/hooks/useNarration.ts`, `useVoiceTalk.tsx` | unchanged: they key on `(epoch, item id, seq)` |
 | consumer | peer forwarding (`server.go` `peerOr`), `localOnlyRun` for speech | unchanged: a peer host composes its own thread |
@@ -274,9 +275,10 @@ gated on `crew.super`, and widening it later is a one-line predicate.
 - pi's chain is proven by a hand-written pi transcript fixture, not by a live host sample: this host
   has no pi dispatcher history (`~/.pi/dispatcher-worker/sessions` holds none; the owner routes
   dispatchers to another engine). A super run whose chain is one segment long logs once at
-  **`Info`, counts only** (`super chat chain`, `run`, `segments`, `matched`, `rejected`, the crew id)
-  — one line per run id per houston process, and no transcript text — so drift in either engine's
-  prompt or directory shape is observable at the default log level rather than silent.
+  **`Info`, counts only** (`super chat chain`, `run`, `crew`, `segments`, `matched`, `err` — the
+  empty string when there is no error) — one line per run id per houston process, and no transcript
+  text — so drift in either engine's prompt or directory shape is observable at the default log
+  level rather than silent.
 - Nodes: a chain file that changes after its session ended (rewritten by the engine) renumbers the
   global axis and bumps the epoch once; the client reloads once.
 - A thread page's tool rows resolve through the chain; `/chat/tool` for an id that exists in two

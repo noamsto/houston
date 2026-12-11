@@ -53,8 +53,8 @@ func TestScanChain(t *testing.T) {
 		}
 		// Start-time order, not filename order: aa- is the older one here.
 		wantSegments(t, older, []segment{
-			{path: olderF, sessionID: "aa-older", count: 2, startTS: tsMillis(t, "2026-11-01T09:00:00Z")},
-			{path: newerF, sessionID: "zz-newer", count: 3, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+			{path: olderF, count: 2, startTS: tsMillis(t, "2026-11-01T09:00:00Z")},
+			{path: newerF, count: 3, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
 		})
 		if live.path != liveF {
 			t.Errorf("live.path = %q, want %q", live.path, liveF)
@@ -64,9 +64,6 @@ func TestScanChain(t *testing.T) {
 		}
 		if live.startTS != tsMillis(t, "2026-12-03T09:00:00Z") {
 			t.Errorf("live.startTS = %d, want the first user turn's time", live.startTS)
-		}
-		if live.count != 0 {
-			t.Errorf("live.count = %d, want 0 (the live count comes from the hub ring)", live.count)
 		}
 		for _, s := range older {
 			if s.path == liveF {
@@ -106,8 +103,8 @@ func TestScanChain(t *testing.T) {
 			t.Fatalf("scanChain: %v", err)
 		}
 		wantSegments(t, older, []segment{
-			{path: exactF, sessionID: "exact", count: 1, startTS: tsMillis(t, "2026-12-02T10:00:00Z")},
-			{path: commaF, sessionID: "comma", count: 2, startTS: tsMillis(t, "2026-12-02T10:05:00Z")},
+			{path: exactF, count: 1, startTS: tsMillis(t, "2026-12-02T10:00:00Z")},
+			{path: commaF, count: 2, startTS: tsMillis(t, "2026-12-02T10:05:00Z")},
 		})
 	})
 
@@ -132,7 +129,7 @@ func TestScanChain(t *testing.T) {
 			t.Fatalf("scanChain: %v", err)
 		}
 		wantSegments(t, older, []segment{
-			{path: oldF, sessionID: "old", count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+			{path: oldF, count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
 		})
 		if live.path != liveF {
 			t.Errorf("live.path = %q, want %q", live.path, liveF)
@@ -171,7 +168,7 @@ func TestScanChain(t *testing.T) {
 			t.Fatalf("scanChain: %v", err)
 		}
 		wantSegments(t, older, []segment{
-			{path: oldF, sessionID: "p-old", count: 2, startTS: tsMillis(t, "2026-11-01T09:00:00Z")},
+			{path: oldF, count: 2, startTS: tsMillis(t, "2026-11-01T09:00:00Z")},
 		})
 		if live.crew != "" {
 			t.Errorf("live.crew = %q, want empty", live.crew)
@@ -244,8 +241,8 @@ func TestScanChain(t *testing.T) {
 			t.Fatalf("scanChain: %v", err)
 		}
 		wantSegments(t, older, []segment{
-			{path: goodF, sessionID: "good", count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
-			{path: garbledF, sessionID: "garbled", count: 2, startTS: tsMillis(t, "2026-12-02T09:00:00Z")},
+			{path: goodF, count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+			{path: garbledF, count: 2, startTS: tsMillis(t, "2026-12-02T09:00:00Z")},
 		})
 	})
 
@@ -304,9 +301,151 @@ func TestScanChain(t *testing.T) {
 			t.Errorf("live.crew = %q, want empty (the live file is not a handoff)", live.crew)
 		}
 	})
+
+	// (i) a segment whose first-turn time cannot be parsed sorts LAST: startTS 0
+	// is not the oldest time, it is no time, and an unknown time must never
+	// reorder the conversation.
+	t.Run("i unparsable time sorts last", func(t *testing.T) {
+		dir := t.TempDir()
+		// The undated file's name sorts first, so only the rule can order it.
+		undatedF := filepath.Join(dir, "a-undated.jsonl")
+		datedF := filepath.Join(dir, "z-dated.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, undatedF,
+			claudeUserLine("not-a-time", claudeHandoff(crew)),
+			claudeAssistantLine("not-a-time", "on it"),
+		)
+		writeTranscript(t, datedF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: datedF, count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+			{path: undatedF, count: 2, startTS: 0},
+		})
+	})
+
+	// (j) an older transcript that never matches is decoded once, however much
+	// its body grows: the head cache answers the changed version without reading
+	// it, so the neighbour session in the same project directory costs nothing
+	// per request.
+	t.Run("j non-matching file decoded once", func(t *testing.T) {
+		dir := t.TempDir()
+		neighbourF := filepath.Join(dir, "neighbour.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+
+		writeTranscript(t, neighbourF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff("zz-other")),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "another crew's session"),
+		)
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("first scanChain: %v", err)
+		}
+		if len(older) != 0 {
+			t.Fatalf("older = %+v, want no segment for another crew", older)
+		}
+		decoded, ok := chainOlderEntry(neighbourF)
+		if !ok || decoded.crew != "zz-other" {
+			t.Fatalf("cached classification = %+v ok %v, want the first pass's decode", decoded, ok)
+		}
+		if head, ok := chainHeadEntry(neighbourF); !ok || head.head == "" {
+			t.Fatalf("head cache = %+v ok %v, want the file's first line hashed", head, ok)
+		}
+
+		// One more turn in the neighbour: a new size and mtime, the same first
+		// line. A re-decode would overwrite the cached version (its result is
+		// positive — it finds a user turn), so the unchanged entry is the proof
+		// that the file was answered from the head cache.
+		appendTranscript(t, neighbourF, claudeAssistantLine("2026-12-01T09:00:06Z", "still going"))
+		for range 2 {
+			older, _, err = scanChain(dir, "claude", crew, liveF)
+			if err != nil {
+				t.Fatalf("later scanChain: %v", err)
+			}
+			if len(older) != 0 {
+				t.Fatalf("older after an append = %+v, want still no segment", older)
+			}
+			if again, ok := chainOlderEntry(neighbourF); !ok || again.size != decoded.size || again.mtime != decoded.mtime {
+				t.Fatalf("cached version = %+v, want the first pass's %+v (a re-decode would have refreshed it)", again, decoded)
+			}
+		}
+	})
+
+	// (k) a file whose first line changes is re-classified: the head cache never
+	// answers a stale match, and never a stale non-match either.
+	t.Run("k changed head reclassified", func(t *testing.T) {
+		dir := t.TempDir()
+		shiftF := filepath.Join(dir, "shift.jsonl")
+		liveF := filepath.Join(dir, "live.jsonl")
+		writeTranscript(t, liveF, claudeUserLine("2026-12-03T09:00:00Z", "carry on"))
+
+		writeTranscript(t, shiftF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff("zz-other")),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "another crew"),
+		)
+		older, _, err := scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("first scanChain: %v", err)
+		}
+		if len(older) != 0 {
+			t.Fatalf("older = %+v, want no segment before the rewrite", older)
+		}
+
+		// The head now names this crew: the negative must not be latched.
+		writeTranscript(t, shiftF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(crew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		older, _, err = scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("second scanChain: %v", err)
+		}
+		wantSegments(t, older, []segment{
+			{path: shiftF, count: 2, startTS: tsMillis(t, "2026-12-01T09:00:00Z")},
+		})
+
+		// And back: the match must not survive its head naming another crew.
+		writeTranscript(t, shiftF,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff("zz-other")),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "another crew"),
+		)
+		older, _, err = scanChain(dir, "claude", crew, liveF)
+		if err != nil {
+			t.Fatalf("third scanChain: %v", err)
+		}
+		if len(older) != 0 {
+			t.Fatalf("older = %+v, want the stale match dropped", older)
+		}
+	})
 }
 
-// wantSegments compares the segment list's identity, count and start time,
+// chainOlderEntry and chainHeadEntry read the two classification caches under
+// the chain mutex, so a case can tell a cached classification from a re-decode.
+func chainOlderEntry(path string) (fileClass, bool) {
+	chainMu.Lock()
+	defer chainMu.Unlock()
+	class, ok := chainOlder[path]
+	return class, ok
+}
+
+func chainHeadEntry(path string) (headClass, bool) {
+	chainMu.Lock()
+	defer chainMu.Unlock()
+	head, ok := chainHead[path]
+	return head, ok
+}
+
+// wantSegments compares the segment list's path, count and start time,
 // ignoring firstID (which is the reader's byte offset).
 func wantSegments(t *testing.T, got []segment, want []segment) {
 	t.Helper()
@@ -316,9 +455,6 @@ func wantSegments(t *testing.T, got []segment, want []segment) {
 	for i := range want {
 		if got[i].path != want[i].path {
 			t.Errorf("segment %d path = %q, want %q", i, got[i].path, want[i].path)
-		}
-		if got[i].sessionID != want[i].sessionID {
-			t.Errorf("segment %d sessionID = %q, want %q", i, got[i].sessionID, want[i].sessionID)
 		}
 		if got[i].count != want[i].count {
 			t.Errorf("segment %d count = %d, want %d", i, got[i].count, want[i].count)

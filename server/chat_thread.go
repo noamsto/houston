@@ -80,8 +80,15 @@ var _ chatSource = (*chatThread)(nil)
 // answers nil when there is nothing to compose: a chain with no older segment
 // is served by the hub alone, exactly as today.
 //
-// A real failure (no transcript path, no hub epoch, an unreadable hub page) is
-// returned; the caller degrades to today's behavior.
+// It answers nil while the live transcript has no classifiable first user turn
+// yet — a brand-new session whose head holds only bookkeeping lines. The thread
+// places its last boundary marker at that turn's time, so building one before
+// the prompt landed would ship a fabricated ts and leave the handoff turn
+// visible; the next request builds the thread once the prompt is in the file.
+//
+// A real failure (no transcript path, no hub epoch, an unreadable hub page, a
+// transcript directory that cannot be listed) is returned; the caller degrades
+// to today's behavior.
 func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThread, error) {
 	path, err := hubSource.ChatPath(liveSID)
 	if err != nil {
@@ -99,7 +106,7 @@ func buildThread(hubSource chatSource, liveSID, crewID, agent string) (*chatThre
 	if err != nil {
 		return nil, err
 	}
-	if len(older) == 0 {
+	if len(older) == 0 || live.firstID == "" {
 		return nil, nil
 	}
 	liveCount, err := liveChatTotal(hubSource, liveSID)
@@ -273,15 +280,22 @@ func (t *chatThread) segmentSlice(i int, from, to uint64) ([]chat.Update, error)
 // are a page's job (replaying them into one batch is not a catch-up). Any
 // non-zero after below the live marker is not-ok: the client reloads, the same
 // contract the ring already has.
+//
+// A cursor past the thread is NOT checked here: t.total is frozen at build time
+// and the live segment appends past it on every hub tick, so a cursor that
+// outran the build is exactly the normal live case. The hub refuses a cursor
+// past its own total, which is the only cursor that is really unservable.
 func (t *chatThread) ChatSince(sid, epoch string, after uint64) ([]chat.Update, bool, error) {
-	if epoch != t.epoch || after > t.total {
+	if epoch != t.epoch {
 		return nil, false, nil
 	}
 	last := len(t.prefix) - 1
 	marker := t.prefix[last]
 
 	if after == 0 {
-		out := make([]chat.Update, 0, t.liveCount+1)
+		// No capacity hint: t.liveCount is a lifetime total (thousands on a long
+		// session) while this batch holds at most what the ring still holds.
+		var out []chat.Update
 		if last >= 1 {
 			out = append(out, t.marker(last))
 		}

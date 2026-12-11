@@ -480,6 +480,127 @@ func TestChatThread(t *testing.T) {
 		}
 	})
 
+	// The thread's total is frozen at build time while the live segment appends
+	// past it on every hub tick, so a cursor that outran the build is the normal
+	// live case and must not reset the stream.
+	t.Run("a live append past the build's total stays servable", func(t *testing.T) {
+		fx := newThreadFixture(t)
+		th := mustBuildThread(t, fx.src, threadCrew)
+		if th.total != 8 {
+			t.Fatalf("thread total = %d, want 8", th.total)
+		}
+		fx.src.appendN(2)
+
+		ups, ok, err := th.ChatSince(chatSID, th.epoch, th.total)
+		if err != nil || !ok {
+			t.Fatalf("ChatSince(epoch, %d) = ok %v err %v, want ok: a live append must not reset the stream", th.total, ok, err)
+		}
+		liveKey := wantSegmentKey(fx.livePath)
+		if got := seqsOf(ups); got != "9,10" {
+			t.Fatalf("ChatSince(epoch, %d) seqs = %s, want the two appended updates 9,10", th.total, got)
+		}
+		for i, want := range []string{liveKey + ":u5", liveKey + ":u6"} {
+			if ups[i].ID != want {
+				t.Errorf("appended update %d id = %q, want %q", i+1, ups[i].ID, want)
+			}
+		}
+
+		// The client's own cursor after those appends runs PAST the build's
+		// total: that is the pull every other hub tick makes.
+		ups, ok, err = th.ChatSince(chatSID, th.epoch, th.total+1)
+		if err != nil || !ok {
+			t.Fatalf("ChatSince(epoch, %d) = ok %v err %v, want ok: a cursor past the build's total is served by the hub", th.total+1, ok, err)
+		}
+		if got := seqsOf(ups); got != "10" {
+			t.Errorf("ChatSince(epoch, %d) seqs = %s, want the last append alone", th.total+1, got)
+		}
+		// A cursor at the newest seq is servable and empty.
+		if ups, ok, err := th.ChatSince(chatSID, th.epoch, th.total+2); err != nil || !ok || len(ups) != 0 {
+			t.Errorf("ChatSince(epoch, %d) = %s ok %v err %v, want ok and empty", th.total+2, seqsOf(ups), ok, err)
+		}
+
+		// A stale epoch is still not servable.
+		if _, ok, err := th.ChatSince(chatSID, "other", th.total); err != nil || ok {
+			t.Errorf("ChatSince(other, %d) = ok %v err %v, want not ok", th.total, ok, err)
+		}
+	})
+
+	// A brand-new live session whose head holds only bookkeeping lines has no
+	// classifiable first turn yet: its boundary marker would carry ts 0 and the
+	// handoff turn would stay visible, so the hub serves the chat until the
+	// prompt lands.
+	t.Run("a live session with no prompt yet is no thread", func(t *testing.T) {
+		dir := t.TempDir()
+		livePath := filepath.Join(dir, "s-live.jsonl")
+		oldPath := filepath.Join(dir, "s-old.jsonl")
+		writeTranscript(t, oldPath,
+			claudeUserLine("2026-12-01T09:00:00Z", claudeHandoff(threadCrew)),
+			claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
+		)
+		writeTranscript(t, livePath,
+			`{"type":"summary","summary":"no user turn yet"}`,
+			`{"type":"permission-mode","permissionMode":"default"}`,
+		)
+		f := newFakeChat(0)
+		f.path = livePath
+		if th, err := buildThread(f, chatSID, threadCrew, "claude"); err != nil || th != nil {
+			t.Fatalf("buildThread = %+v err %v, want (nil, nil) while the live session has no prompt", th, err)
+		}
+
+		// The prompt lands: the thread is built, with the live segment's start.
+		appendTranscript(t, livePath,
+			claudeUserLine("2026-12-02T09:00:00Z", claudeHandoff(threadCrew)),
+			claudeAssistantLine("2026-12-02T09:00:05Z", "carrying on"),
+		)
+		f.appendN(2)
+		th := mustBuildThread(t, f, threadCrew)
+		if th.live.firstID == "" {
+			t.Fatalf("live classification = %+v, want the appended prompt", th.live)
+		}
+		if want := tsMillis(t, "2026-12-02T09:00:00Z"); th.live.startTS != want {
+			t.Errorf("live.startTS = %d, want %d", th.live.startTS, want)
+		}
+		if th.total != 5 {
+			t.Errorf("thread total = %d, want 5 (old 2, marker, live 2)", th.total)
+		}
+	})
+
+	// An older transcript rewritten under a live thread changes what its seqs
+	// count, so the page is rebuilt under the fresh epoch and the fresh numbering.
+	t.Run("a page is rebuilt when an older segment grows", func(t *testing.T) {
+		fx := newThreadFixture(t)
+		th := mustBuildThread(t, fx.src, threadCrew)
+		if th.total != 8 {
+			t.Fatalf("thread total = %d, want 8", th.total)
+		}
+		// The replaced session gains a turn: the older file's version moves, so
+		// the thread's epoch has to.
+		appendTranscript(t, fx.oldPath, claudeAssistantLine("2026-12-01T09:00:07Z", "one more"))
+
+		page, err := th.ChatPage(chatSID, 0, 50)
+		if err != nil {
+			t.Fatalf("ChatPage: %v", err)
+		}
+		if page.Epoch == th.epoch {
+			t.Fatalf("page epoch = %q, want the rebuilt thread's epoch, not the stale one", page.Epoch)
+		}
+		if len(page.Epoch) != 12 {
+			t.Errorf("page epoch = %q, want a 12-hex thread epoch", page.Epoch)
+		}
+		// Fresh numbering: the older segment holds four updates now, so the
+		// marker sits at 5 and the thread runs to 9.
+		if got := seqsOf(page.Updates); got != wantRangeSeqs(1, 9) {
+			t.Fatalf("rebuilt page seqs = %s, want 1..9", got)
+		}
+		marker := page.Updates[4]
+		if want := "session-start:" + wantSegmentKey(fx.livePath); marker.ID != want {
+			t.Errorf("marker id = %q, want %q at the fresh seq 5", marker.ID, want)
+		}
+		if marker.Seq != 5 {
+			t.Errorf("marker seq = %d, want 5", marker.Seq)
+		}
+	})
+
 	t.Run("a chain with one segment is no thread", func(t *testing.T) {
 		dir := t.TempDir()
 		livePath := filepath.Join(dir, "s-live.jsonl")

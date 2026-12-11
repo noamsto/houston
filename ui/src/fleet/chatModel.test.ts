@@ -254,6 +254,15 @@ describe('the session-start divider', () => {
     expect(item.text).toMatch(/^new session · \d\d:\d\d$/)
   })
 
+  it('renders a bare label when the marker carries no usable ts', () => {
+    // The server's marker carries ts 0 when the timestamp could not be parsed:
+    // stamping a clock there would fabricate the local 1970 offset.
+    const items = buildItems([userChunk('session-start:k1', 4, '', { ts: 0, _meta: { origin: 'session-start' } })])
+
+    expect(items).toHaveLength(1)
+    expect(items).toEqual([{ kind: 'divider', id: 'session-start:k1', text: 'new session', seq: 4 }])
+  })
+
   it('never becomes a user bubble', () => {
     const items = buildItems([userChunk('session-start:k1', 4, '', { _meta: { origin: 'session-start' } })])
     expect(items.some((i) => i.kind === 'user')).toBe(false)

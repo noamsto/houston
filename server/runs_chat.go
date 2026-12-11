@@ -80,12 +80,13 @@ func (s *Server) chatSourceFor(run runs.Run) chatSource {
 	}
 	// One line per run id per process: a poll must not flood the log, and the
 	// default level must still show drift in either engine's prompt or transcript
-	// directory.
+	// directory. A chain that could not be listed at all carries its error, so a
+	// permission failure stays distinguishable from a crew that never handed off.
 	segments := 0 // no segment at all: the chain could not be classified
 	if err == nil {
 		segments = 1 // the live session alone
 	}
-	superChainLoggedOnce(run.ID, run.Crew.Name, segments)
+	superChainLoggedOnce(run.ID, run.Crew.Name, segments, err)
 	return s.chat
 }
 
@@ -101,15 +102,22 @@ func isSuperChatRun(run runs.Run) bool {
 // about one chain, not one server instance, and the tests compose servers freely.
 var superChainLogged sync.Map
 
-// superChainLoggedOnce emits the degradation line — counts and the crew id, never
-// transcript or prompt text — the first time a run's chain resolves to the plain
-// hub. segments is the chain's length as resolved: 0 when it could not be
-// classified, 1 when only the live session is there.
-func superChainLoggedOnce(runID, crewID string, segments int) {
+// superChainLoggedOnce emits the degradation line — counts, the crew id and the
+// reason a chain could not be listed, never transcript or prompt text — the
+// first time a run's chain resolves to the plain hub. segments is the chain's
+// length as resolved: 0 when it could not be classified, 1 when only the live
+// session is there. err is logged as "" when there is none: a missing
+// transcript directory is benign, so its line says so rather than looking like a
+// failure.
+func superChainLoggedOnce(runID, crewID string, segments int, err error) {
 	if _, seen := superChainLogged.LoadOrStore(runID, struct{}{}); seen {
 		return
 	}
-	slog.Info("super chat chain", "run", runID, "crew", crewID, "segments", segments, "matched", max(segments-1, 0))
+	detail := ""
+	if err != nil {
+		detail = err.Error()
+	}
+	slog.Info("super chat chain", "run", runID, "crew", crewID, "segments", segments, "matched", max(segments-1, 0), "err", detail)
 }
 
 func chatRefusal(w http.ResponseWriter, id string, code int, detail string) {
@@ -318,6 +326,14 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 			// too.
 			cur, ok := s.findRun(run.ID)
 			if !ok || cur.Session != run.Session {
+				reset()
+				return
+			}
+			// A thread's ChatEpoch is a constant (it is frozen at build time), so
+			// its epoch comparison below can never fire. Ask the thread itself
+			// instead: chainMoved re-stats the older segments and re-reads the hub
+			// epoch, which is exactly the rewrite a live cursor must not survive.
+			if th, ok := src.(*chatThread); ok && th.chainMoved() {
 				reset()
 				return
 			}

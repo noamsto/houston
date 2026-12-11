@@ -1393,6 +1393,26 @@ func TestRunChatSuperCrewStreamOnATrimmedRingStartsAtTheMarker(t *testing.T) {
 	}
 }
 
+// TestRunChatSuperCrewStreamResetsWhenTheChainMoves pins the check tick's reset
+// for a shared thread: a thread's ChatEpoch is frozen at build time, so the 2 s
+// check has to ask the thread itself whether the chain moved. An older
+// transcript rewritten under a live stream invalidates the cursor even though
+// the run's own session never changes.
+func TestRunChatSuperCrewStreamResetsWhenTheChainMoves(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	_, ts, base := newSuperChatServer(t, fx, fx.src, func(s *Server) { s.chatCheck = 20 * time.Millisecond })
+	th := superChatThread(t, fx.src, fx)
+	marker := uint64(len(fx.oldIDs)) + 1
+
+	c := openChatStream(t, ts, base+"/stream", "")
+	wantSeqs(t, frameSeqsUnder(t, c.next(t), th.epoch), marker, th.total)
+
+	// A turn lands in the replaced session: no hub notify, no new session on the
+	// run, so only the chain check can see it.
+	appendTranscript(t, fx.oldPath, claudeAssistantLine("2026-12-01T09:00:08Z", "and another"))
+	c.wantReset(t)
+}
+
 func TestRunChatSuperCrewToolFromAnEarlierSession(t *testing.T) {
 	fx := newSuperChatFixture(t, superChatPane)
 	s, _, base := newSuperChatServer(t, fx, fx.src)
@@ -1421,6 +1441,11 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 		name   string
 		pane   string
 		detach func(t *testing.T, fx *superChatFixture)
+		// line is what the degradation line must carry beyond the run id and the
+		// crew id: the chain's length as resolved, and the reason a directory
+		// that could not be listed at all gave up on it ("" when it is benign,
+		// which is what a missing directory is).
+		line []string
 	}{
 		{"a chain with one segment", "%43", func(t *testing.T, fx *superChatFixture) {
 			// The sibling transcript still exists, but its first turn is not a
@@ -1429,15 +1454,25 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 				claudeUserLine("2026-12-01T09:00:00Z", "fix the bug"),
 				claudeAssistantLine("2026-12-01T09:00:05Z", "on it"),
 			)
-		}},
+		}, []string{"segments=1", "matched=0", `err=""`}},
 		{"a sibling transcript that does not parse", "%44", func(t *testing.T, fx *superChatFixture) {
 			writeTranscript(t, fx.oldPath, "not json at all")
-		}},
+		}, []string{"segments=1", "matched=0", `err=""`}},
 		{"a transcript directory that is gone", "%45", func(t *testing.T, fx *superChatFixture) {
 			if err := os.RemoveAll(fx.dir); err != nil {
 				t.Fatalf("remove %s: %v", fx.dir, err)
 			}
-		}},
+		}, []string{"segments=1", "matched=0", `err=""`}},
+		{"a transcript path that is not a directory", "%47", func(t *testing.T, fx *superChatFixture) {
+			// A missing directory is benign; a path that exists but cannot be
+			// listed is drift, and the line has to say so.
+			if err := os.RemoveAll(fx.dir); err != nil {
+				t.Fatalf("remove %s: %v", fx.dir, err)
+			}
+			if err := os.WriteFile(fx.dir, []byte("not a directory"), 0o600); err != nil {
+				t.Fatalf("write %s: %v", fx.dir, err)
+			}
+		}, []string{"segments=0", "matched=0", "not a directory"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1468,7 +1503,7 @@ func TestRunChatSuperCrewChainDegradesToTheHub(t *testing.T) {
 			if n := strings.Count(got, "super chat chain"); n != 1 {
 				t.Fatalf("super chat chain logged %d times, want once per run id: %q", n, got)
 			}
-			for _, want := range []string{"run=" + runs.PaneRunID(tc.pane), "crew=" + superChatCrew, "segments=1", "matched=0"} {
+			for _, want := range append([]string{"run=" + runs.PaneRunID(tc.pane), "crew=" + superChatCrew}, tc.line...) {
 				if !strings.Contains(got, want) {
 					t.Errorf("the degradation line lacks %q: %q", want, got)
 				}

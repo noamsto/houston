@@ -1,6 +1,11 @@
 package server
 
 import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,27 +25,24 @@ import (
 const handoffOpening = "Handoff: you are a fresh dispatcher session for crew "
 
 // segment is one transcript of a chain: an older session of the same crew.
-// sessionID is the file's own identity (the engine's session id), count is the
-// number of chat updates the file decodes to, and startTS is the ms time of its
-// first user turn, which places the boundary marker before the segment.
+// count is the number of chat updates the file decodes to and startTS is the ms
+// time of its first user turn, which places the boundary marker before the
+// segment.
 type segment struct {
-	path      string
-	sessionID string
-	count     uint64
-	startTS   int64
-	firstID   string
+	path    string
+	count   uint64
+	startTS int64
+	firstID string
 }
 
 // chainInfo is one file's classification: the identity and time of its first
 // user turn and the crew id that turn names ("" when it names none or the file
-// holds no user turn yet). count is the file's update count for an older file
-// and is left 0 for the live file, whose count is the hub ring's total.
+// holds no user turn yet).
 type chainInfo struct {
 	path    string
 	firstID string
 	startTS int64
 	crew    string
-	count   uint64
 }
 
 // fileClass is one older file's classification, cached on its version.
@@ -50,6 +52,19 @@ type fileClass struct {
 	startTS     int64
 	firstID     string
 	crew        string
+}
+
+// headClass is one older file's classification keyed by its head: the hash of
+// its first line, which is written when the session is created and survives
+// every append. It answers the files that cannot be a segment of the chain —
+// another crew's — without decoding them, so an older transcript that never
+// matches and a neighbour session still growing in the same directory are read
+// once each instead of once per chat request.
+type headClass struct {
+	head    string
+	crew    string
+	startTS int64
+	firstID string
 }
 
 // liveClass is the live file's classification, cached on (path, hub epoch).
@@ -63,17 +78,26 @@ type liveClass struct {
 //
 // An older transcript is immutable for a given version, so its classification —
 // one decode that both counts the updates and reads the first user turn — is
-// kept by (size, mtime). The live transcript grows on every append, and its
-// first user turn cannot change while that session lives, so it is keyed by
-// (path, hub epoch) instead and never re-read while that key holds; a hub epoch
-// bump is exactly the rewrite/truncation/restart where the turn can change.
+// kept by (size, mtime). That entry is what keeps a matched file's count exact.
+// The live transcript grows on every append, and its first user turn cannot
+// change while that session lives, so it is keyed by (path, hub epoch) instead
+// and never re-read while that key holds; a hub epoch bump is exactly the
+// rewrite/truncation/restart where the turn can change.
 //
-// A negative result (no user turn in the file yet) is never cached: a brand-new
-// session's head holds only bookkeeping lines, and the (path, epoch) key would
-// otherwise latch that emptiness for the session's whole life.
+// A second, head-keyed entry answers the files that are not segments of this
+// chain without decoding them: the head (first line) is fixed for a file's
+// whole life, so a file whose head names another crew — or no crew at all — can
+// never become one, however much its body grows.
+//
+// A negative result for the LIVE file (no user turn in it yet) is never cached:
+// a brand-new session's head holds only bookkeeping lines, and the
+// (path, epoch) key would otherwise latch that emptiness for the session's whole
+// life. An older file's negative is safe to keep in the head cache: it cannot be
+// the live session any more.
 var (
 	chainMu    sync.Mutex
 	chainOlder = map[string]fileClass{}
+	chainHead  = map[string]headClass{}
 	chainLive  = map[string]liveClass{}
 )
 
@@ -82,13 +106,16 @@ var (
 //
 // older holds every *.jsonl in dir that is not the live file and whose first
 // user turn opens with the handoff prompt for crewID, ascending by (startTS,
-// path) and deduped by path. live carries the live file's first-turn identity
-// and time whether or not it names crewID (the caller needs them to place the
-// marker and hide the prompt); its count is left 0.
+// path) — a segment whose time cannot be parsed sorts last — and deduped by
+// path. live carries the live file's first-turn identity and time whether or
+// not it names crewID (the caller needs them to place the marker and hide the
+// prompt).
 //
-// Nothing here fails an owner's chat view: an unknown agent, a missing or
-// unreadable directory and an unparsable line all degrade to empty or skipped
-// results and a nil error.
+// Only a directory that cannot be listed at all is an error, and only when the
+// cause is not that it does not exist: a missing transcript directory means no
+// chain, the same answer as an empty one. An unknown agent and an unparsable
+// line degrade to empty or skipped results, so an owner's chat view never fails
+// because one transcript is odd.
 func scanChain(dir, agent, crewID, livePath string) (older []segment, live chainInfo, err error) {
 	return scanChainEpoch(dir, agent, crewID, livePath, "")
 }
@@ -105,7 +132,10 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 	}
 	entries, readErr := os.ReadDir(dir)
 	if readErr != nil {
-		return nil, chainInfo{}, nil //nolint:nilerr // a missing transcript directory means no chain
+		if errors.Is(readErr, fs.ErrNotExist) {
+			return nil, chainInfo{}, nil // no transcripts yet is no chain
+		}
+		return nil, chainInfo{}, readErr // a permission or type failure is drift, not an empty chain
 	}
 
 	liveCanon := ""
@@ -129,24 +159,30 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 		}
 		seen[canon] = struct{}{}
 
-		class, ok := classifyChainFile(reader, path)
+		class, ok := classifyChainFile(reader, path, crewID)
 		if !ok || class.crew != crewID {
 			continue
 		}
 		matched = append(matched, segment{
-			path:      path,
-			sessionID: strings.TrimSuffix(entry.Name(), ".jsonl"),
-			count:     class.count,
-			startTS:   class.startTS,
-			firstID:   class.firstID,
+			path:    path,
+			count:   class.count,
+			startTS: class.startTS,
+			firstID: class.firstID,
 		})
 	}
 
 	sort.Slice(matched, func(i, j int) bool {
-		if matched[i].startTS != matched[j].startTS {
-			return matched[i].startTS < matched[j].startTS
+		a, b := matched[i], matched[j]
+		if (a.startTS == 0) != (b.startTS == 0) {
+			// An unknown time never precedes a known one: the front of the
+			// chain is where the conversation starts, and startTS 0 is not
+			// the oldest time, it is no time.
+			return b.startTS == 0
 		}
-		return matched[i].path < matched[j].path
+		if a.startTS != b.startTS {
+			return a.startTS < b.startTS
+		}
+		return a.path < b.path
 	})
 
 	if livePath != "" {
@@ -159,9 +195,15 @@ func scanChainEpoch(dir, agent, crewID, livePath, hubEpoch string) (older []segm
 }
 
 // classifyChainFile returns one older file's classification, decoding the file
-// only when its version changed. The decode is one pass over the whole file: it
-// counts the updates and reads the first user turn at once.
-func classifyChainFile(reader chat.Reader, path string) (fileClass, bool) {
+// only when neither cache can answer.
+//
+// The lookup order: the file's exact (size, mtime) version, then its head. A
+// head whose crew is another crew (or none) is a file that cannot be a segment
+// of this chain, so it is answered without decoding — a growing neighbour
+// session changes its size every turn but never its first line. Anything else
+// is decoded once, which is one pass over the whole file counting the updates
+// and reading the first user turn at once, and both entries are stored.
+func classifyChainFile(reader chat.Reader, path, crewID string) (fileClass, bool) {
 	info, statErr := os.Stat(path)
 	if statErr != nil || info.IsDir() {
 		return fileClass{}, false
@@ -170,21 +212,66 @@ func classifyChainFile(reader chat.Reader, path string) (fileClass, bool) {
 
 	chainMu.Lock()
 	cached, hit := chainOlder[path]
+	byHead, headHit := chainHead[path]
 	chainMu.Unlock()
 	if hit && cached.size == size && cached.mtime == mtime {
 		return cached, true
 	}
 
+	head := chainHeadHash(path)
+	if head != "" && headHit && byHead.head == head && byHead.crew != crewID {
+		// No count: a file that cannot match this crew is never served as a
+		// segment, so no caller needs one.
+		return fileClass{size: size, mtime: mtime, startTS: byHead.startTS, firstID: byHead.firstID, crew: byHead.crew}, true
+	}
+
 	class, ok := readFirstUserTurn(reader, path)
 	if !ok {
-		return fileClass{}, false // a negative classification is never cached
+		// No user turn yet: not a segment, and the head keys that negative so
+		// the next scan does not decode the file again.
+		if head != "" {
+			chainMu.Lock()
+			chainHead[path] = headClass{head: head}
+			chainMu.Unlock()
+		}
+		return fileClass{}, false
+	}
+	if class.count == 0 {
+		return fileClass{}, false // a classified file always holds the turn it was classified on
 	}
 	class.size, class.mtime = size, mtime
 
 	chainMu.Lock()
 	chainOlder[path] = class
+	if head != "" {
+		chainHead[path] = headClass{head: head, crew: class.crew, startTS: class.startTS, firstID: class.firstID}
+	}
 	chainMu.Unlock()
 	return class, true
+}
+
+// chainHeadHash hashes a transcript's first complete line, or returns "" while
+// it has none or cannot be read. It is hub's own head rule restated here (that
+// helper is unexported): the line is streamed in fixed-size chunks, so a huge
+// first line costs no memory and no whole-file read.
+func chainHeadHash(path string) string {
+	f, err := os.Open(path) //nolint:gosec // the path is a transcript the run's own hook state names, never a request
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	r := bufio.NewReader(f)
+	for {
+		chunk, err := r.ReadSlice('\n')
+		h.Write(chunk)
+		if err == nil {
+			return hex.EncodeToString(h.Sum(nil))
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return ""
+		}
+	}
 }
 
 // classifyLiveChainFile returns the live file's classification from the cache

@@ -7,7 +7,8 @@ Moved verbatim from the root `CLAUDE.md`; section headings are unchanged.
 ## Chat
 
 A run's Chat tab renders the agent's own session transcript as a
-conversation. Design and measured per-engine mapping:
+conversation; for a super crew that is the stitched thread of its handoff
+sessions — see "The super crew's thread". Design and measured per-engine mapping:
 `docs/superpowers/specs/2026-09-27-mobile-chat-and-dispatcher-home.md`
 (slice 1); what was built: `docs/superpowers/plans/2026-09-27-chat-tab-slice-1.md`.
 
@@ -57,8 +58,11 @@ conversation. Design and measured per-engine mapping:
   epoch.
 - **`_meta` keys**: `messageId` (on text chunks and tool calls), `tool` (tool
   name — `title` is the human hint), `origin` (`task-notification`,
-  `pi-branch`, `pi-compaction`, `claude-compaction`; rendered as a divider),
-  `subagent` (on the Agent/Task call's update). The claude reader
+  `pi-branch`, `pi-compaction`, `claude-compaction`, and `session-start` for a
+  super crew's boundary divider; rendered as a divider), `subagent` (on the
+  Agent/Task call's update), `hidden` (`handoff`, on a super crew segment's
+  opening handoff turn: display-only, the seq stays exact and `buildItems`
+  skips it — see "The super crew's thread"). The claude reader
   never sets `phase`: the UI treats a text chunk as commentary when
   `_meta.phase == "commentary"` or a later `tool_call` shares its `messageId`.
   Tool input and output never ride the stream; the tool route serves them.
@@ -112,7 +116,8 @@ narration reads them, while the composer still types into the live pane.
   holds only the newest session (`<engine> <uuid>`, rewritten at every handoff) — no history. The
   prompt's fixed opening plus the crew id is a deterministic signal, not a guess at content.
 - **Numbering**: `prefix_1 = 0`, `prefix_i = prefix_{i-1} + count_{i-1} + 1`, and segment *i*'s own
-  updates take `prefix_i+1 … prefix_i+count_i`; a boundary marker sits at `prefix_i`. Appending a
+  updates take `prefix_i+1 … prefix_i+count_i`; `prefix_i` is the marker's seq for every segment
+  after the first, and the first segment has none. Appending a
   live update or a whole handoff segment never moves an existing seq. An older segment is an
   immutable file, re-read for the page that needs it (≤ 100 updates); the live segment's count is
   the hub's newest seq (`liveChatTotal`), never the file.
@@ -125,8 +130,9 @@ narration reads them, while the composer still types into the live pane.
   live segment's whole held region: its marker plus what the ring can still serve from its oldest
   held seq (`liveHeld`), never the older segments, which are a page's job. A non-zero `after` below
   the live marker is not-ok → `reset`.
-- **`ChatPath`**: the one new hub accessor (`hub/chat.go`) — a hub session's transcript path, which
-  is the directory the chain scans; a session with no transcript is an error, not `("", nil)`.
+- **`ChatPath`**: the one new hub accessor (`hub/chat.go`) — a hub session's transcript path (the
+  file), whose parent (`filepath.Dir`) is the directory the chain scans; a session with no transcript
+  is an error, not `("", nil)`.
   `chatStart` (`server/runs_chat.go`) now takes the run's **source** rather than reading the
   process-wide `s.chat`, so a cursorless super-run stream asks the thread.
 - **Boundary marker**: a `user_message_chunk` with empty text, `_meta.origin` `session-start`, `ts` =
@@ -139,7 +145,7 @@ narration reads them, while the composer still types into the live pane.
 - **Namespaced ids**: every id is `<segment key>:<reader id>`, because a reader mints ids from the
   transcript's byte offset and those repeat across files. `segmentKey` is the first 8 hex of the
   path's hash, stable across rebuilds; `_meta.messageId` and `toolCallId` stay untouched.
-- **Routes**: unchanged in shape — `/chat`, `/chat/stream`, `/chat/tool/{id}` and `/chat/speech` all
+- **Routes**: unchanged in shape — `/chat`, `/chat/stream`, `/chat/tool/{callId}` and `/chat/speech` all
   go through the run's source, the stream's 2 s check compares the run's `Session` and the source's
   epoch, `/chat/tool` searches the live segment then the older ones newest-first, and speech folds
   over the global axis, so an earlier session's message can be played.

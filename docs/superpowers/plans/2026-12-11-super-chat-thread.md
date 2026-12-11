@@ -125,11 +125,12 @@ touched: #445/#446/#447 own them.
   `run.Session` and adds the source's epoch; `server/speech.go`'s `chatRun` call site is updated in
   this step so the package still compiles (its two `s.chat.ChatPage` reads move in step 5). Emit the
   degradation line here: on a super run whose chain has one segment, one **`Info`** line per run id
-  per process (`super chat chain`, `run`, `segments`, `matched`, `rejected`, the crew id — counts
-  only, no transcript text), pinned by a slog-capture test via `captureServerLogs`
-  (`server/pane_ws_partial_input_test.go:36`) asserting the line appears once and holds no prompt
-  text; the same assertion covers the broken-file (f) and missing-dir (g) shapes as well as the
-  one-segment run. Prove: `nix develop -c go test ./server -run 'TestRunChat|TestScanChain' -v` →
+  per process (`super chat chain`, `run`, `crew`, `segments`, `matched`, `err` — the empty string
+  when there is no error — counts only, no transcript text), pinned by a slog-capture test via
+  `captureServerLogs` (`server/pane_ws_partial_input_test.go:36`) asserting the line appears once
+  and holds no prompt text; the same assertion covers the broken-file (f) and missing-dir (g)
+  shapes as well as the one-segment run. Prove:
+  `nix develop -c go test ./server -run 'TestRunChat|TestScanChain' -v` →
   PASS (old and new cases); `nix develop -c go build ./...`.
 
 - [ ] **Step 5: narration over the thread** — widen `newSpeechServer`/`newSpeechServerTimeout` in
