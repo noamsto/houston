@@ -8,6 +8,7 @@ import { QuestionCard } from './QuestionCard'
 import type { Run } from '../api/runs'
 import type { Prompt, QuestionState } from '../api/answer'
 import type { ChatPage, ChatToolDetail, ChatUpdate } from '../api/chat'
+import type { MediaItem } from '../api/media'
 import { installFakeEventSource } from '../testing/fakeEventSource'
 import type { FakeEventSourceHandle } from '../testing/fakeEventSource'
 
@@ -89,6 +90,8 @@ interface FetchOpts {
   pendingInputReads?: (string | Promise<string>)[]
   // Reply to POST /input; default 204.
   inputReply?: AnswerReply
+  // Media the run's listing reports; empty means the run has none.
+  media?: MediaItem[]
 }
 
 interface AnswerReply { status: number; body?: string }
@@ -96,6 +99,8 @@ interface AnswerReply { status: number; body?: string }
 function installFetch(opts: FetchOpts): ReturnType<typeof vi.fn> {
   let pendingReads = 0
   const mock = vi.fn((url: string, init?: RequestInit) => {
+    // Before `/chat`: a run's media listing rides the same API prefix.
+    if (url.includes('/media')) return Promise.resolve(jsonResponse({ media: opts.media ?? [] }))
     if (url.includes('/chat/tool/')) {
       if (opts.toolStatus) return Promise.resolve({ status: opts.toolStatus, ok: false, text: async () => 'boom' } as Response)
       return Promise.resolve(jsonResponse(opts.tool ?? {}))
@@ -175,6 +180,7 @@ async function renderReady(p: Partial<Run>, opts: FetchOpts) {
   const r = run(p)
   const view = render(<ChatTab run={r} now={now} />)
   await waitFor(() => expect(screen.queryByText(/loading chat/i)).toBeNull())
+  if (opts.media?.length) await waitFor(() => expect(view.container.querySelector('.media-strip')).not.toBeNull())
   return { ...view, fetchMock, run: r }
 }
 

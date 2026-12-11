@@ -64,10 +64,25 @@ function liveRun(p: Partial<Run> = {}): Run {
   return run({ tmux: { session: 'sess', window: 0, pane_id: '%1' }, ...p })
 }
 
+// The gallery and the chat tab both read `/api/runs/<id>/media`; a stub that
+// answers every URL with `{ok: true}` rejects in `fetchMedia`, so a "renders the
+// gallery" assertion would pass for the wrong reason.
+const mediaListing = {
+  media: [{ id: 'm1', name: 'shot.png', kind: 'image', source: 'upload', ts: 1, variants: ['dark'] }],
+}
+
 beforeEach(() => {
   // MobileInputBar sends via raw fetch; an unstubbed real relative-URL fetch
   // under happy-dom would reject/flake, so stub it globally for every test.
-  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true } as Response)))
+  vi.stubGlobal('fetch', vi.fn((input: string | URL | Request) => {
+    const url = String(input)
+    if (url.endsWith('/media')) {
+      return Promise.resolve({
+        ok: true, status: 200, json: async () => mediaListing, text: async () => JSON.stringify(mediaListing),
+      } as Response)
+    }
+    return Promise.resolve({ ok: true } as Response)
+  }))
 })
 
 afterEach(async () => {
@@ -507,7 +522,7 @@ describe('RunDetail chat tab', () => {
     expect(screen.getByRole('button', { name: 'Terminal' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('the tabs row holds exactly Chat and Terminal', async () => {
+  it('the tabs row holds exactly Chat, Media and Terminal', async () => {
     stubChatFetch(emptyPage)
     const r = chatRun()
     const { container } = render(<RunDetail mode={null} runs={[r]} hasSnapshot streamConnected now={now} id={r.id} tab="chat" />)
@@ -515,7 +530,7 @@ describe('RunDetail chat tab', () => {
     const names = within(container.querySelector<HTMLElement>('.run-detail-tabs')!)
       .getAllByRole('button')
       .map((b) => b.textContent)
-    expect(names).toEqual(['Chat', 'Terminal'])
+    expect(names).toEqual(['Chat', 'Media', 'Terminal'])
     await waitFor(() => expect(screen.queryByText(/loading chat/i)).toBeNull())
   })
 
@@ -629,6 +644,32 @@ describe('RunDetail chat tab', () => {
   })
 })
 
+describe('RunDetail media tab', () => {
+  const mediaRun = (p: Partial<Run> = {}) => run({ caps: { terminal: true, reply: true, kill: true, chat: true }, ...p })
+  const tiles = () => Array.from(document.querySelectorAll('.media-tile'))
+
+  it('renders the tiles of a media deep link, not Chat', async () => {
+    const r = mediaRun()
+    render(<RunDetail mode={null} runs={[r]} hasSnapshot streamConnected now={now} id={r.id} tab={parseDetailRoute(`#/fleet/${r.id}/media`)!.tab} />)
+
+    expect(screen.getByRole('button', { name: 'Media' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Chat' }).getAttribute('aria-pressed')).toBe('false')
+    await waitFor(() => expect(tiles()).toHaveLength(1))
+    expect(document.querySelector('.media-tile-name')?.textContent).toBe('shot.png')
+    expect(document.querySelector('.chat')).toBeNull()
+  })
+
+  it('a media deep link on a chatless run degrades to the status card, not to an empty gallery', () => {
+    const r = run({ activity: { message: 'still working' } })
+    render(<RunDetail mode={null} runs={[r]} hasSnapshot streamConnected now={now} id={r.id} tab="media" />)
+
+    expect(screen.queryByRole('button', { name: 'Media' })).toBeNull()
+    expect(document.querySelector('.run-status-card')).toBeTruthy()
+    expect(document.querySelector('.media-grid')).toBeNull()
+    expect(document.querySelector('.media-empty')).toBeNull()
+  })
+})
+
 describe('RunDetail crew tab', () => {
   let fake: FakeEventSourceHandle
 
@@ -666,7 +707,7 @@ describe('RunDetail crew tab', () => {
     const d = dispatcher()
     const { container } = render(<RunDetail mode="dispatcher" runs={[d, worker()]} hasSnapshot streamConnected now={now} id={d.id} />)
 
-    expect(tabNames(container)).toEqual(['Crew', 'Chat', 'Terminal'])
+    expect(tabNames(container)).toEqual(['Crew', 'Chat', 'Media', 'Terminal'])
     expect(screen.getByRole('button', { name: 'Crew' }).getAttribute('aria-pressed')).toBe('true')
     await waitFor(() => expect(screen.getByText('dispatched a worker')).toBeTruthy())
     expect(container.querySelector('.crew-tab')).toBeTruthy()
@@ -757,7 +798,7 @@ describe('RunDetail peer run', () => {
   it('renders the host chip and the Crew, Chat and Terminal tabs, with no unavailable note', () => {
     const r = peer()
     const { container } = render(<RunDetail mode="dispatcher" runs={[r]} hasSnapshot streamConnected now={now} id={r.id} />)
-    expect(Array.from(container.querySelectorAll('.run-detail-tabs button')).map((b) => b.textContent)).toEqual(['Crew', 'Chat', 'Terminal'])
+    expect(Array.from(container.querySelectorAll('.run-detail-tabs button')).map((b) => b.textContent)).toEqual(['Crew', 'Chat', 'Media', 'Terminal'])
     expect(container.querySelector('.crew-tab')).toBeTruthy()
     expect(container.querySelector('.run-detail-heading .run-chip.host')?.textContent).toBe('b')
     expect(container.querySelector('.run-detail-heading .run-chip.stale')).toBeNull()

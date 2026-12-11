@@ -250,7 +250,7 @@ describe('MobileShell run tabs', () => {
     window.location.hash = '#/fleet/r/chat'
     const { container } = render(<MobileShell runs={[run]} connected hasSnapshot now={nowSec * 1000} mode="dispatcher" />)
 
-    expect(within(bar()).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Chat', 'Terminal'])
+    expect(within(bar()).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Chat', 'Media', 'Terminal'])
     expect(within(bar()).getByRole('tab', { name: /chat/i }).getAttribute('aria-selected')).toBe('true')
     expect(screen.queryByRole('navigation', { name: 'sections' })).toBeNull()
     expect(container.querySelector('.run-detail-tabs')).toBeNull()
@@ -263,12 +263,27 @@ describe('MobileShell run tabs', () => {
     expect(screen.getByRole('navigation', { name: 'sections' })).toBeTruthy()
   })
 
+  it('opens the Media tab from the bar and routes to #/fleet/<id>/media', () => {
+    // The gallery fetches on mount; a relative URL under happy-dom aborts at
+    // teardown, so answer it with an empty listing.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
+      ok: true, status: 200, json: async () => ({ media: [] }), text: async () => '',
+    } as Response)))
+    window.location.hash = '#/fleet/r/chat'
+    const { container } = render(<MobileShell runs={[run]} connected hasSnapshot now={nowSec * 1000} mode="dispatcher" />)
+
+    fireEvent.click(within(bar()).getByRole('tab', { name: /media/i }))
+    expect(window.location.hash).toBe('#/fleet/r/media')
+    expect(within(bar()).getByRole('tab', { name: /media/i }).getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('.run-detail-tabs')).toBeNull()
+  })
+
   it('draws every bar button, including Back, with one aria-hidden svg icon', () => {
     window.location.hash = '#/fleet/d/crew'
     const d = { ...run, id: 'd', role: 'dispatcher', crew: { name: '1-1' } } as Run
     const { unmount } = render(<MobileShell runs={[d]} connected hasSnapshot now={nowSec * 1000} mode="dispatcher" />)
     const tabs = within(bar()).getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['Crew', 'Chat', 'Terminal'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['Crew', 'Chat', 'Media', 'Terminal'])
     const buttons = [...tabs, document.querySelector('.run-tabs-back') as HTMLElement]
     for (const b of buttons) {
       const icons = b.querySelectorAll('svg')

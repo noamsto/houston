@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -800,5 +801,199 @@ func TestPeerCloseIsForwarded(t *testing.T) {
 	reqs := p.requests()
 	if len(reqs) != 1 || reqs[0].method != "POST" || reqs[0].path != "/api/runs/pane-2/close" || string(reqs[0].body) != `{"force":true}` {
 		t.Fatalf("peer requests %+v, want one POST /api/runs/pane-2/close with the body", reqs)
+	}
+}
+
+// doPeerMedia drives a media request through the real registration
+// (Server.Handler), so the tests below exercise the routes server.go wires —
+// peerOr over the local media handlers — rather than a stand-in mux.
+func doPeerMedia(t *testing.T, s *Server, req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	return doReply(t, s, req)
+}
+
+// startPeerMediaServer serves the media routes over a real listener, for
+// streaming.
+func startPeerMediaServer(t *testing.T, s *Server) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestPeerForwardMediaListingIsForwarded: the listing is an ordinary JSON answer, so
+// it crosses on the plain relay with the run's own id and nothing else.
+func TestPeerForwardMediaListingIsForwarded(t *testing.T) {
+	const listing = `{"media":[{"id":"0123456789abcdef","variants":["dark","light"]}]}`
+	p := newPeerRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Set-Cookie", "x=y")
+		_, _ = io.WriteString(w, listing)
+	})
+	s := newForwardServer(t, p.srv.URL)
+
+	rec := doPeerMedia(t, s, browserRequest("GET", "/api/runs/"+fwdPeerRunID+"/media", ""))
+	if rec.Code != http.StatusOK || rec.Body.String() != listing {
+		t.Fatalf("local answer %d %q, want the peer's 200 listing", rec.Code, rec.Body.String())
+	}
+	wantInertHeaders(t, rec.Header(), "application/json")
+
+	got := p.requests()
+	if len(got) != 1 || got[0].method != "GET" || got[0].path != "/api/runs/pane-2/media" || got[0].rawQuery != "" {
+		t.Fatalf("peer saw %+v, want one GET /api/runs/pane-2/media", got)
+	}
+	if a := got[0].header.Values("Authorization"); !slices.Equal(a, []string{"Bearer " + fwdPeerToken}) {
+		t.Errorf("upstream Authorization %q, want only the peer token", a)
+	}
+
+	// The same route's other half is the real local handler: a local id is
+	// answered here (this server lists no such run) and nothing is forwarded.
+	wantRefusal(t, doPeerMedia(t, s, browserRequest("GET", "/api/runs/nope/media", "")), http.StatusNotFound, "no such run")
+	if n := len(p.requests()); n != 1 {
+		t.Fatalf("peer saw %d requests, want still 1 (the local id must not be forwarded)", n)
+	}
+}
+
+// TestPeerForwardMediaFileRelaysImageBytes: one listed file crosses with the peer's
+// status, an allowlisted image type, its Cache-Control and its bytes, and no
+// other peer header. The SVG type also carries the CSP the local route sends.
+func TestPeerForwardMediaFileRelaysImageBytes(t *testing.T) {
+	const immutable = "private, max-age=31536000, immutable"
+	const png = "\x89PNG\r\n\x1a\n and then pixels"
+	for _, tc := range []struct{ name, path, ct, csp string }{
+		{"png", "/media/0123456789abcdef/dark", "image/png", ""},
+		{"svg", "/media/0123456789abcdef/light.svg", "image/svg+xml", relayMediaSVGCSP},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPeerRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.ct)
+				w.Header().Set("Cache-Control", immutable)
+				w.Header().Set("Set-Cookie", "x=y")
+				w.Header().Set("X-Peer", "1")
+				_, _ = io.WriteString(w, png)
+			})
+			s := newForwardServer(t, p.srv.URL)
+
+			rec := doPeerMedia(t, s, browserRequest("GET", "/api/runs/"+fwdPeerRunID+tc.path, ""))
+			if rec.Code != http.StatusOK || rec.Body.String() != png {
+				t.Fatalf("local answer %d %q, want the peer's 200 bytes", rec.Code, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != tc.ct {
+				t.Errorf("Content-Type %q, want %q", ct, tc.ct)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != immutable {
+				t.Errorf("Cache-Control %q, want the peer's %q", cc, immutable)
+			}
+			if v := rec.Header().Get("X-Content-Type-Options"); v != "nosniff" {
+				t.Errorf("X-Content-Type-Options %q, want nosniff", v)
+			}
+			if v := rec.Header().Get("Content-Security-Policy"); v != tc.csp {
+				t.Errorf("Content-Security-Policy %q, want %q", v, tc.csp)
+			}
+			for _, h := range []string{"Set-Cookie", "X-Peer"} {
+				if v := rec.Header().Get(h); v != "" {
+					t.Errorf("peer header %s relayed: %q", h, v)
+				}
+			}
+
+			got := p.requests()
+			if len(got) != 1 || got[0].method != "GET" || got[0].path != "/api/runs/pane-2"+tc.path {
+				t.Fatalf("peer saw %+v, want one GET /api/runs/pane-2%s", got, tc.path)
+			}
+		})
+	}
+}
+
+// TestPeerForwardMediaRefusalIsInert: a file is the only thing this origin renders as
+// media, so a peer's refusal body or a type outside the image list keeps the
+// peer's status but arrives as plain text, never sniffed.
+func TestPeerForwardMediaRefusalIsInert(t *testing.T) {
+	for _, tc := range []struct {
+		name, peerCT, body string
+		code               int
+	}{
+		{"refusal", "text/plain; charset=utf-8", "no such media\n", http.StatusNotFound},
+		{"html", "text/html", "<script>alert(1)</script>", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPeerRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.peerCT)
+				w.WriteHeader(tc.code)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			s := newForwardServer(t, p.srv.URL)
+
+			rec := doPeerMedia(t, s, browserRequest("GET", "/api/runs/"+fwdPeerRunID+"/media/0123456789abcdef/dark", ""))
+			if rec.Code != tc.code || rec.Body.String() != tc.body {
+				t.Fatalf("local answer %d %q, want the peer's %d body", rec.Code, rec.Body.String(), tc.code)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+				t.Errorf("Content-Type %q, want inert plain text", ct)
+			}
+			if v := rec.Header().Get("X-Content-Type-Options"); v != "nosniff" {
+				t.Errorf("X-Content-Type-Options %q, want nosniff", v)
+			}
+		})
+	}
+}
+
+// TestPeerForwardMediaFileStreamsAsItArrives: the bytes are relayed as they arrive,
+// so a file is not held whole here and the browser starts on it before the
+// peer has finished sending.
+func TestPeerForwardMediaFileStreamsAsItArrives(t *testing.T) {
+	first := bytes.Repeat([]byte("png"), 4096) // past the HTTP server's write buffer
+	const rest = "tail"
+	second := make(chan struct{})
+	p := newPeerRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(first)
+		w.(http.Flusher).Flush()
+		<-second
+		_, _ = io.WriteString(w, rest)
+	})
+	srv := startPeerMediaServer(t, newForwardServer(t, p.srv.URL))
+
+	res := streamRequest(t, context.Background(), srv.URL, "/api/runs/"+fwdPeerRunID+"/media/0123456789abcdef/dark", "")
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("status %d Content-Type %q, want 200 image/png", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	got := make([]byte, len(first))
+	if _, err := io.ReadFull(res.Body, got); err != nil {
+		t.Fatalf("first bytes before the peer finished: %v", err)
+	}
+	if !bytes.Equal(got, first) {
+		t.Fatal("first bytes differ from the peer's")
+	}
+	close(second)
+	if tail, err := io.ReadAll(res.Body); err != nil || string(tail) != rest {
+		t.Fatalf("tail %q, %v; want %q", tail, err, rest)
+	}
+}
+
+// TestPeerForwardMediaFileRefusesBadSegments: the entry id and the variant are one
+// plain segment each and the variant is one of the four names, so a crafted
+// path is refused here and never reaches the peer.
+func TestPeerForwardMediaFileRefusesBadSegments(t *testing.T) {
+	p := newPeerRecorder(t, peerConflict)
+	s := newForwardServer(t, p.srv.URL)
+
+	for _, path := range []string{
+		"/media/0123456789abcdef/dark.webp",
+		"/media/0123456789abcdef/DARK",
+		"/media/0123456789abcdef/svg",
+		"/media/%2e%2e/dark",
+		"/media/a%2Fb/dark",
+		"/media/a%5Cb/dark",
+		"/media/a%25b/dark",
+		"/media/a%0Ab/dark",
+		"/media/" + strings.Repeat("a", 1025) + "/dark",
+	} {
+		t.Run(path, func(t *testing.T) {
+			wantRefusal(t, doPeerMedia(t, s, browserRequest("GET", "/api/runs/"+fwdPeerRunID+path, "")), http.StatusNotFound, "no such media")
+		})
+	}
+	if n := len(p.requests()); n != 0 {
+		t.Fatalf("peer saw %d requests, want 0", n)
 	}
 }

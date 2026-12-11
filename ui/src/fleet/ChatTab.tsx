@@ -27,7 +27,10 @@ import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
 import { preloadChatMarkdown } from './chatMarkdownLoader'
 import { LinkifiedText } from './LinkifiedText'
+import { MediaStrip } from './ChatMedia'
+import { mediaForItem, trailingMedia } from './mediaModel'
 import { PermissionBar } from './PermissionBar'
+import { useRunMedia } from './useRunMedia'
 import { QuestionCard } from './QuestionCard'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
 import { useVoiceTalk, type VoiceTalkProps } from './useVoiceTalk'
@@ -559,6 +562,22 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
 export function ChatTab({ run, now }: { run: Run; now: number }) {
   const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
+  const { media } = useRunMedia(run)
+  // Entries anchored to a row render under it; the rest belong after the last
+  // row (a manifest diagram has no anchor to sit in the thread).
+  const strips = useMemo(() => {
+    const byItem = mediaForItem(items, updates, media)
+    const trailing = trailingMedia(items, media, updates)
+    // An entry newer than every item is placed on the last item too, so it is
+    // dropped there and rendered once, in the trailing strip.
+    const inTrailing = new Set(trailing.map((entry) => entry.id))
+    for (const [id, entries] of byItem) {
+      const kept = entries.filter((entry) => !inTrailing.has(entry.id))
+      if (kept.length > 0) byItem.set(id, kept)
+      else byItem.delete(id)
+    }
+    return { byItem, trailing }
+  }, [items, updates, media])
   const speech = useSpeechEnabled()
   // `speech` is null until the server answers; only a known `true` narrates.
   const narrationOn = speech === true && !run.id.startsWith('peer-')
@@ -643,7 +662,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
-    [items, provisional, reconciled.bubbles, revealVersion],
+    [items, provisional, reconciled.bubbles, strips, revealVersion],
     items[0]?.seq,
   )
 
@@ -786,22 +805,27 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
                 </button>
               )}
 
-              {items.map((item) => (
-                <ChatItemRow
-                  key={item.id}
-                  item={item}
-                  runId={run.id}
-                  canAnswer={canAnswer}
-                  answerable={answerable}
-                  live={liveIds.has(item.id)}
-                  reducedMotion={reducedMotion}
-                  revealed={revealedIds}
-                  onRevealed={markRevealed}
-                  onTick={bumpReveal}
-                  onInteractive={setInteractive}
-                  speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
-                />
-              ))}
+              {items.map((item) => {
+                const strip = strips.byItem.get(item.id)
+                return (
+                  <Fragment key={item.id}>
+                    <ChatItemRow
+                      item={item}
+                      runId={run.id}
+                      canAnswer={canAnswer}
+                      answerable={answerable}
+                      live={liveIds.has(item.id)}
+                      reducedMotion={reducedMotion}
+                      revealed={revealedIds}
+                      onRevealed={markRevealed}
+                      onTick={bumpReveal}
+                      onInteractive={setInteractive}
+                      speak={narrationOn && item.kind === 'assistant' && !item.commentary ? speakFor(item) : undefined}
+                    />
+                    {strip && <MediaStrip items={strip} runId={run.id} />}
+                  </Fragment>
+                )
+              })}
 
               {reconciled.bubbles.map((b) => (
                 <OptimisticBubble
@@ -812,6 +836,10 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
                   onDismiss={() => dropBubble(b)}
                 />
               ))}
+
+              {/* Trailing media: after the last row and the optimistic bubbles,
+                  before the working rows, so a just-sent message stays above it. */}
+              <MediaStrip items={strips.trailing} runId={run.id} />
 
               {provisional && (
                 <div className="chat-provisional" data-id="provisional">

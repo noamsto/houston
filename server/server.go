@@ -28,6 +28,7 @@ import (
 	"github.com/noamsto/houston/crewfeed"
 	"github.com/noamsto/houston/crewview"
 	"github.com/noamsto/houston/hub"
+	"github.com/noamsto/houston/media"
 	"github.com/noamsto/houston/mode"
 	"github.com/noamsto/houston/opencode"
 	"github.com/noamsto/houston/parser"
@@ -183,6 +184,20 @@ type Server struct {
 	launchDir  string
 	// attachDir holds each dispatcher launch's uploaded images.
 	attachDir string
+	// mediaDir is aeye's images dir (<status dir>/images), resolved once at
+	// startup: a run's media listing reads <mediaDir>/<key>.jsonl and serves
+	// diagram renders from <mediaDir>/diagrams/. "" skips the manifest
+	// source, which is what a Server built by hand (a test literal) has.
+	mediaDir string
+	// mediaCache is the process-lifetime listing cache in front of the media
+	// package, so a gallery of N thumbnails parses one transcript once. It lives
+	// as long as the Server; a nil cache serves no media at all.
+	mediaCache *media.Cache
+	// mediaBeforeOpen is nil in production. A test sets it to swap the file
+	// between media.Resolve's judgement and the open, proving that the open
+	// judges the descriptor it holds — identity included — rather than a path
+	// that was judged a moment earlier.
+	mediaBeforeOpen func(path string)
 	// launchSlot caps in-flight dispatcher launches at one, separately from
 	// dispatchSlot so a 120 s worker dispatch doesn't block a launch.
 	launchSlot  chan struct{}
@@ -381,6 +396,7 @@ func New(cfg Config) (*Server, error) {
 	sweepLaunchDir(launchDir)
 	attachDir := filepath.Join(cfg.StatusDir, "attachments")
 	sweepAttachmentDir(attachDir)
+	mediaDir := mediaImagesDir()
 	houstonExe, err := os.Executable()
 	if err != nil {
 		slog.Warn("dispatcher launch unavailable: cannot resolve houston's executable", "error", err)
@@ -441,6 +457,8 @@ func New(cfg Config) (*Server, error) {
 		houstonExe:      houstonExe,
 		launchDir:       launchDir,
 		attachDir:       attachDir,
+		mediaDir:        mediaDir,
+		mediaCache:      media.NewCache(5*time.Second, 32, time.Now),
 		launchSlot:      make(chan struct{}, 1),
 		launchCheck:     3 * time.Second,
 		launchPoll:      200 * time.Millisecond,
@@ -662,6 +680,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/runs/{id}/chat", s.peerOr(fwdChat, s.handleRunChat))
 	apiMux.HandleFunc("GET /api/runs/{id}/chat/stream", s.peerOr(fwdChatStream, s.handleRunChatStream))
 	apiMux.HandleFunc("GET /api/runs/{id}/chat/tool/{callId}", s.peerOr(fwdChatTool, s.handleRunChatTool))
+	apiMux.HandleFunc("GET /api/runs/{id}/media", s.peerOr(fwdMedia, s.handleRunMedia))
+	apiMux.HandleFunc("GET /api/runs/{id}/media/{mediaId}/{variant}", s.peerOr(fwdMediaFile, s.handleRunMediaFile))
 	apiMux.HandleFunc("GET /api/workspace", s.handleWorkspace)
 	apiMux.HandleFunc("GET /api/mode", s.handleMode)
 	apiMux.HandleFunc("GET /api/hosts", s.handleHosts)

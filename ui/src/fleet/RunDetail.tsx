@@ -12,6 +12,7 @@ import { useTerminalLifecycle } from './useTerminalLifecycle'
 import { buildItems } from './chatModel'
 import { ChatTab } from './ChatTab'
 import { CrewTab } from './CrewTab'
+import { MediaTab } from './MediaTab'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
 import { tabHash, type DetailTab } from './routes'
 import { back, switchRunTab } from './nav'
@@ -140,7 +141,9 @@ function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tab
       ? 'crew'
       : routeTab === 'terminal' && (run.caps.terminal || lifecycle.everLive)
         ? 'terminal'
-        : 'chat'
+        : routeTab === 'media' && chatOffered
+          ? 'media'
+          : 'chat'
   // useRunChat keeps its last updates once disabled, so gate the result too.
   const chatEnabled = effectiveTab === 'terminal' && chatOffered && isClaudeAgent(run.agent)
   const { updates } = useRunChat(run.id, chatEnabled)
@@ -174,6 +177,8 @@ function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tab
       <div className={`run-detail-body${effectiveTab === 'terminal' ? ' terminal' : ''}`}>
         {effectiveTab === 'crew' ? (
           <CrewTab key={run.id} run={run} runs={runs} now={now} />
+        ) : effectiveTab === 'media' ? (
+          <MediaTab run={run} />
         ) : effectiveTab === 'chat' ? (
           chatOffered ? <ChatTab key={run.id} run={run} now={now} /> : <RunStatusCard key={run.id} run={run} now={now} />
         ) : (

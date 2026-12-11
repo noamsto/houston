@@ -1364,6 +1364,7 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 .chat-pending-input-choice { display: flex; gap: 6px; }
 .chat-pending-input-choice .composer-btn { flex: 1; }
 
+
 /* Driving mode (phone landscape is not the target; portrait is). Full-viewport
    overlay above .run-detail (z-index 20) and .shell-tabs; its own big Exit is
    the only exit, so the header and the tab bar are intentionally covered. */
@@ -1422,3 +1423,262 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   align-self: flex-end;
 }
 .chat-driving-toggle[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised)); color: var(--text-strong); }
+/* Media — thumbnails in the chat timeline, the per-run gallery, and the
+   full-screen viewer. A tile's caption is `media-tile-name` /
+   `media-tile-source` (name and its `d2`/`Read`/`upload` label); the tile
+   lays any children out in a column, so an unnamed caption still reads. */
+
+/* Inline strip after a chat row: never wider than the timeline, and it
+   scrolls sideways itself rather than pushing the timeline wide. `flex: none`
+   keeps it from shrinking: the chat timeline is a column flex container and a
+   scroll container's automatic minimum size is 0, so the default `flex-shrink:
+   1` would collapse the strip to zero height and clip its buttons.
+   `align-items: flex-start` sizes each button to its image instead of
+   stretching it to a zero-height box. */
+.media-strip {
+  display: flex;
+  flex: none;
+  align-self: flex-start;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.media-thumb {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  cursor: pointer;
+  overflow: hidden;
+}
+.media-thumb:hover { border-color: var(--line-strong); }
+.media-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Capped height, own aspect ratio: a tall screenshot shrinks, it never
+   stretches or crops. */
+.media-thumb img {
+  display: block;
+  height: auto;
+  width: auto;
+  max-width: 220px;
+  max-height: 120px;
+  object-fit: contain;
+}
+
+/* The ✦ that marks a rendered diagram. */
+.media-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-sunken);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* Gallery: 2 up at 390px, 3 once there is room — auto-fill, no breakpoints. */
+.media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  align-content: start;
+  max-width: 100%;
+  padding: 4px 0 16px;
+}
+
+.media-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+}
+.media-tile:hover { border-color: var(--line-strong); }
+.media-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.media-tile img {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* The tile is its own frame: `.media-thumb`'s cap and its own border do not
+     apply inside it, or a narrow column would leave the image left-aligned in
+     a box that is wider than the picture. */
+  max-width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+  background: var(--bg-sunken);
+}
+.media-tile .media-thumb {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.media-tile-name {
+  padding: 6px 8px 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-tile-source {
+  padding: 0 8px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.media-empty,
+.media-error {
+  padding: 16px 8px;
+  color: var(--text-faint);
+  font-size: 13px;
+  text-align: center;
+}
+.media-error { color: var(--state-failed); }
+
+/* Full-screen viewer. `dvh` tracks the iOS standalone app's shrinkable
+   viewport and the insets keep the bar and arrows off the notch and the
+   home indicator. */
+.media-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.media-lightbox-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.media-lightbox-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-lightbox-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.media-lightbox-close,
+.media-lightbox-share {
+  flex: none;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  text-decoration: none;
+}
+.media-lightbox-close { font-size: 22px; }
+.media-lightbox-close:hover,
+.media-lightbox-share:hover { color: var(--text-strong); background: var(--fill); }
+.media-lightbox-close:focus-visible,
+.media-lightbox-share:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The gesture surface owns touch: `touch-action: none` is what lets a pinch
+   and a swipe-down reach the handlers instead of scrolling the page. */
+.media-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: contain;
+  /* No drag, no selection, and no iOS long-press callout: a slow pinch or pan
+     would otherwise pop the system image sheet and cancel the gesture. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.media-lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.media-lightbox-prev,
+.media-lightbox-next {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--bg-sunken);
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.media-lightbox-prev { left: calc(8px + env(safe-area-inset-left)); }
+.media-lightbox-next { right: calc(8px + env(safe-area-inset-right)); }
+.media-lightbox-prev:disabled,
+.media-lightbox-next:disabled { opacity: 0.35; cursor: default; }
+.media-lightbox-prev:focus-visible,
+.media-lightbox-next:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+

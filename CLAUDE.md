@@ -44,6 +44,8 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `POST /api/runs/:id/answer`, `GET /api/runs/:id/prompt` | Answer a question/permission dialog; read the dialog |
 | `GET /api/runs/:id/chat*` | Chat page, SSE stream, tool detail |
 | `GET /api/runs/:id/chat/speech` | Spoken clip (`audio/wav`) of one assistant message, by `epoch`+`seq`+`part` (both modes; local runs only, never forwarded) |
+| `GET /api/runs/:id/media` | Run media listing, `{"media":[…]}` oldest first (both modes; forwarded to peers) |
+| `GET /api/runs/:id/media/:mediaId/:variant` | One listed file's bytes, `variant` ∈ `dark`/`light` (`dark.svg`/`light.svg` for diagrams) (both modes; forwarded to peers) |
 | `POST /api/runs/:id/reply` (D) | Reply to a crew worker's question |
 | `POST /api/runs/:id/restart` (D) | Restart a dispatcher |
 | `POST /api/runs/:id/close` (D) | Close a dispatcher for good (workers keep running) |
@@ -85,6 +87,7 @@ houston/
 ├── claudemod/           # Claude mod: Unix-socket record ingest + per-session fold
 ├── peer/                # Federation: -peer parsing, one runs.Source per peer, forwarding transport
 ├── chat/                # ACP transcript readers (claude, pi); stdlib only
+├── media/               # Run media: manifest + transcript merge, allowed roots, listing cache; stdlib + chat/ (media/boundary_test.go)
 ├── crewfeed/            # Crew-bus activity feed fold + store; stdlib only
 ├── crewview/            # crew dash view decode, action allowlist, stream supervisor; stdlib only
 ├── speech/              # Speakable text, Gemini TTS/transcribe client, clip cache, narrator; stdlib only
@@ -186,7 +189,7 @@ Read the doc for the area you are changing before editing it.
 | [crew-feed.md](docs/reference/crew-feed.md) | changing the crew activity feed (`crewfeed/`, feed routes, `CrewFeedList`) |
 | [terminal-and-mobile.md](docs/reference/terminal-and-mobile.md) | changing the terminal WebSocket protocol, `/input`, mobile gestures, the composer, quick keys or SSE/WS reopen on resume |
 | [navigation.md](docs/reference/navigation.md) | changing hash routes, the history stack, Back, popToRoot or edge swipe |
-| [chat.md](docs/reference/chat.md) | changing the Chat tab, `chat/` readers, chat routes, or answering questions and permission prompts from Chat |
+| [chat.md](docs/reference/chat.md) | changing the Chat tab, `chat/` readers, chat routes, the media listing and media routes (`media/`), or answering questions and permission prompts from Chat |
 | [dispatch.md](docs/reference/dispatch.md) | changing `/api/dispatch*`, the new-dispatcher launcher, dispatcher restart, or the repo registry |
 | [federation.md](docs/reference/federation.md) | changing peers, peer forwarding, `/api/hosts`, or dispatching onto a peer |
 | [security.md](docs/reference/security.md) | changing auth, Origin/Host checks or peer token handling |
@@ -201,7 +204,7 @@ Reference docs cite sections by their old CLAUDE.md heading (e.g. see "Claude mo
 - [crew-feed.md](docs/reference/crew-feed.md): Crew activity feed
 - [terminal-and-mobile.md](docs/reference/terminal-and-mobile.md): Mobile Features, WebSocket Protocol, Stream liveness
 - [navigation.md](docs/reference/navigation.md): Navigation
-- [chat.md](docs/reference/chat.md): Chat, Answering from Chat
+- [chat.md](docs/reference/chat.md): Chat, Answering from Chat, Media
 - [dispatch.md](docs/reference/dispatch.md): Dispatch, New dispatcher, Restart dispatcher, Repo registry
 - [federation.md](docs/reference/federation.md): Federation (peers) (incl. Dispatch onto a peer)
 - [security.md](docs/reference/security.md): Security
