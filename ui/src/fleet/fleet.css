@@ -1169,7 +1169,13 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 
 .composer-btn[data-unavailable] { opacity: 0.5; }
 .chat-voice-grace { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); }
-.chat-voice-transcript { margin: 0; overflow-wrap: anywhere; }
+/* Tapping the transcript holds the countdown, so it is a button, not a paragraph. */
+.chat-voice-transcript {
+  margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start;
+  overflow-wrap: anywhere; cursor: pointer;
+  user-select: text; -webkit-user-select: text;
+}
+.chat-voice-transcript:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .chat-voice-count { margin: 0; font-size: 12px; color: var(--text-dim); }
 .chat-voice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-voice-actions button {

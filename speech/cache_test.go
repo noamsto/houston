@@ -161,6 +161,88 @@ func TestCacheSharesInFlight(t *testing.T) {
 	}
 }
 
+// TestGetTimedCreatorAndJoiner pins the accounting of the two GetTimed
+// outcomes: the request that ran the synthesis reports its own store and
+// eviction, the one that joined it reports Shared and neither.
+func TestGetTimedCreatorAndJoiner(t *testing.T) {
+	c := newTestCache(t, t.TempDir(), 1<<20)
+	key := Key("timed-shared")
+	want := testWAV(100, 6)
+	both := make(chan struct{})
+	var calls atomic.Int32
+	synth := func(ctx context.Context) ([]byte, error) {
+		calls.Add(1)
+		select {
+		case <-both:
+			return want, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	var (
+		wavs  [2][]byte
+		stats [2]CacheStats
+		errs  [2]error
+	)
+	var wg sync.WaitGroup
+	wg.Go(func() { wavs[0], stats[0], errs[0] = c.GetTimed(context.Background(), key, synth) })
+	waitFor(t, "the creator to run the synthesis", func() bool { return calls.Load() == 1 })
+	wg.Go(func() { wavs[1], stats[1], errs[1] = c.GetTimed(context.Background(), key, synth) })
+	// The synthesis is still blocked, so the second call must join the first.
+	waitFor(t, "the joiner to arrive", func() bool { return waiters(c, key) == 2 })
+	close(both)
+	wg.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("synth calls = %d, want 1", got)
+	}
+	for i := range 2 {
+		if errs[i] != nil || !bytes.Equal(wavs[i], want) {
+			t.Fatalf("caller %d: %d bytes, %v; want the synthesised clip", i, len(wavs[i]), errs[i])
+		}
+	}
+
+	creator, joiner := stats[0], stats[1]
+	if creator.Hit || creator.Shared {
+		t.Errorf("creator: Hit %v, Shared %v; want both false", creator.Hit, creator.Shared)
+	}
+	if creator.Wait <= 0 {
+		t.Errorf("creator: Wait = %v, want > 0", creator.Wait)
+	}
+	// The creator's synthesis wrote the clip to the t.TempDir cache and scanned
+	// it for eviction, so both stages took measurable time.
+	if creator.Store <= 0 {
+		t.Errorf("creator: Store = %v, want > 0 (its synthesis wrote the clip)", creator.Store)
+	}
+	if creator.Evict <= 0 {
+		t.Errorf("creator: Evict = %v, want > 0 (its synthesis evicted after the write)", creator.Evict)
+	}
+	if !joiner.Shared {
+		t.Error("joiner: Shared = false, want true")
+	}
+	if joiner.Hit {
+		t.Error("joiner: Hit = true, want false (the clip was not on disk when it arrived)")
+	}
+	if joiner.Store != 0 || joiner.Evict != 0 {
+		t.Errorf("joiner: Store = %v, Evict = %v; want 0 and 0 (the creator stored)", joiner.Store, joiner.Evict)
+	}
+	if joiner.Wait <= 0 {
+		t.Errorf("joiner: Wait = %v, want > 0", joiner.Wait)
+	}
+
+	hitWAV, hit, err := c.GetTimed(context.Background(), key, synth)
+	if err != nil || !bytes.Equal(hitWAV, want) {
+		t.Fatalf("third GetTimed = %d bytes, %v", len(hitWAV), err)
+	}
+	if !hit.Hit || hit.Shared {
+		t.Errorf("third call: Hit %v, Shared %v; want true and false", hit.Hit, hit.Shared)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("synth calls after the third request = %d, want 1", got)
+	}
+}
+
 func TestCacheLimitsConcurrency(t *testing.T) {
 	c := newTestCache(t, t.TempDir(), 1<<20)
 	var running, high, started atomic.Int32

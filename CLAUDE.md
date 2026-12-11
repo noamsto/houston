@@ -33,7 +33,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 |---|---|
 | `GET /api/mode`, `GET /api/hosts` | Mode and `super_name` (the super agent's display name); local host + peers (both modes) |
 | `GET /api/transcribe`, `POST /api/transcribe` | Dictation: capability; send a recorded clip to the configured backend (`-transcribe-url`, else Gemini) (both modes; never forwarded to peers) |
-| `GET /api/speech` | Narration capability, `{"enabled":bool}` (both modes) |
+| `GET /api/speech` | Narration capability and the speaking voice's grammatical gender, `{"enabled":bool,"voice_gender":"f"\|"m"\|""}` (both modes) |
 | `GET /api/push/vapid` | Web Push public key (`{"publicKey": "<base64url>"}`); the private half is never served (both modes; never forwarded to peers) |
 | `POST /api/push/subscribe`, `DELETE /api/push/subscribe` | Store/update (idempotent on `endpoint`, with `events` reply/needs-you) or remove a push subscription (both modes; never forwarded to peers) |
 | `POST /api/presence` | Visible-client heartbeat; a visible houston client suppresses push notifications (both modes; never forwarded to peers) |

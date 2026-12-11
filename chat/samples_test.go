@@ -311,10 +311,28 @@ func checkPiSampleFile(t *testing.T, r Reader, path string) {
 			continue
 		}
 		var e rawPiEntry
-		if json.Unmarshal(line, &e) != nil || e.Type != "message" || e.Message == nil {
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		if e.Type == "branch_summary" || e.Type == "compaction" {
+			// The reader also emits a divider chunk for both summary entries,
+			// whether or not the summary text is empty.
+			userMsgs++
+			continue
+		}
+		if e.Type == "custom_message" {
+			// The reader emits a hidden chunk for every custom_message entry,
+			// whether or not its text is empty.
+			userMsgs++
+			continue
+		}
+		if e.Type != "message" || e.Message == nil {
 			continue
 		}
 		switch e.Message.Role {
+		case "custom":
+			// ... and for every message the engine labels only by role.
+			userMsgs++
 		case "user":
 			var s string
 			if json.Unmarshal(e.Message.Content, &s) == nil {

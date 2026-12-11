@@ -7,25 +7,23 @@ const (
 	contextWindow1M = 1_000_000
 )
 
-// contextLimits maps a model-id prefix to its context window. Only models
-// whose window is known belong here: an unlisted model has no limit rather
-// than a guessed one.
+// contextLimits maps a model-id prefix to its context window. Only an id that
+// names a version whose base window is certain belongs here: Claude Code drops
+// "[1m]" from the API id, so a 5.x session's id cannot settle which window it
+// runs. An unlisted id has no limit rather than a guessed one.
 var contextLimits = []struct {
 	prefix string
 	limit  int
 }{
-	{"claude-opus-", contextWindow},
-	{"claude-sonnet-", contextWindow},
-	{"claude-haiku-", contextWindow},
-	{"claude-fable-", contextWindow},
 	{"claude-3", contextWindow},
+	{"claude-opus-4-", contextWindow},
+	{"claude-sonnet-4-", contextWindow},
+	{"claude-haiku-4-", contextWindow},
 }
 
-// contextLimit returns the model's context window, or 0 when unknown. A
-// "[1m]" id is the 1M variant. A window smaller than the most the session has
-// used is wrong for that session (a 1M run reported under its base id), so
-// it is dropped too. Claude Code writes the API model id, which has no
-// "[1m]", so a 1M session reads against 200k until it first passes 200k.
+// contextLimit returns the model's context window, or 0 when the id does not
+// settle it. A window smaller than the most the session has used is wrong for
+// that session, so it is dropped too.
 func contextLimit(model string, peak int) int {
 	limit := 0
 	switch {

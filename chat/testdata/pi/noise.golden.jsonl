@@ -1,3 +1,5 @@
-{"id":"104:0","seq":0,"ts":1735862401000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"synthetic summary"}}],"_meta":{"origin":"pi-compaction"}}
-{"id":"221:0","seq":0,"ts":1735862402000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"synthetic branch"}}],"_meta":{"origin":"pi-branch"}}
-{"id":"1844:0","seq":0,"ts":1735862413000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"after the noise"}}]}
+{"id":"104:0","seq":0,"ts":1735862401000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"synthetic summary"}}],"_meta":{"entryId":"n2","origin":"pi-compaction"}}
+{"id":"221:0","seq":0,"ts":1735862402000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"synthetic branch"}}],"_meta":{"entryId":"n3","origin":"pi-branch"}}
+{"id":"460:0","seq":0,"ts":1735862404000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"hidden"}}],"_meta":{"customType":"ext","entryId":"n5","origin":"pi-custom","parentId":"n4"}}
+{"id":"963:0","seq":0,"ts":1735862408000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"c"}}],"_meta":{"entryId":"n9","origin":"pi-custom","parentId":"n8"}}
+{"id":"1844:0","seq":0,"ts":1735862413000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"after the noise"}}],"_meta":{"entryId":"n14"}}

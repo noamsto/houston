@@ -14,7 +14,7 @@ The screenshots use invented data.
 - **Fleet**: every agent run in one list, with state (thinking, running, blocked, done, ...), the current tool, context usage and PR status. A run that needs a human is marked *needs you*; filters narrow the list to Active, Needs you, Stuck, Done or All.
 - **Chat**: the run's transcript as a conversation, live. Permission dialogs and Claude's multi-question prompts (`AskUserQuestion`) can be answered from here, step by step, with Back and a review screen.
 - **Terminal**: the run's tmux pane in the browser (xterm.js), with a composer, quick keys, image attach and voice input for the phone.
-- **Voice**: with a Gemini key, listen to a reply (Play on a message, or Listen to hear new replies as they finish) and talk to the agent (dictate, review the transcript during a 3 second countdown, then it sends). The super agent's name in the UI is `-super-name`. Without a key nothing changes: dictation uses `-transcribe-url` or the browser's Web Speech.
+- **Voice**: with a Gemini key, listen to a reply (Play on a message, or Listen to hear new replies as they finish) and talk to the agent (dictate, review the transcript during a 3-7 second countdown that grows with the transcript's length — Hold stops it — then it sends). The super agent's name in the UI is `-super-name`. Without a key nothing changes: dictation uses `-transcribe-url` or the browser's Web Speech.
 - **Dispatcher and crew mode**: with the `dispatch` and `crew` CLIs installed, houston can start workers, group a crew under its dispatcher, show the crew bus feed, reply to a worker's question and restart a dispatcher.
 - **Federation**: mirror other houston instances (`-peer`) so one Fleet list covers several machines, and dispatch onto a peer.
 
@@ -56,6 +56,7 @@ houston listens on `127.0.0.1:9090` by default. On first run it writes a random 
 | `-gemini-url` | `https://generativelanguage.googleapis.com/v1beta/interactions` | Gemini endpoint. `https`, or `http` to a loopback host |
 | `-gemini-tts-model` | `gemini-3.8-flash-lite-tts` | Model that speaks replies |
 | `-gemini-tts-voice` | `Sulafat` | Prebuilt voice for narration |
+| `-gemini-tts-voice-gender` | from `-gemini-tts-voice` | The voice's grammatical gender, `f` or `m`, stamped on Talk messages (`[voice f] `) so the agent can refer to itself correctly; empty looks it up from the voice, else unknown |
 | `-gemini-transcribe-model` | `gemini-4-hydrogen` | Model that transcribes dictation; empty turns Gemini dictation off and keeps narration |
 | `-super-name` | `Garage` | Display name of the super agent in the UI and the dictation vocabulary |
 | `-claude-mod` | on | Listen for the read-only Claude Code mod's records |

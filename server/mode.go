@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/noamsto/houston/mode"
+	"github.com/noamsto/houston/speech"
 )
 
 // ModeProbe looks for dispatch and crew on the PATH dispatch itself gets: the
@@ -51,4 +52,18 @@ func CheckSuperName(name string) (string, error) {
 		return "", errors.New("super name: contains a control character")
 	}
 	return name, nil
+}
+
+// CheckVoiceGender resolves the grammatical gender Talk stamps on a dictated
+// message: "f" or "m" when the flag names one, else the gender of the Gemini
+// prebuilt voice it speaks in, "" when that voice is not one houston knows.
+func CheckVoiceGender(flag, voice string) (string, error) {
+	switch {
+	case flag == "f" || flag == "m":
+		return flag, nil
+	case strings.TrimSpace(flag) == "":
+		return speech.VoiceGender(voice), nil
+	default:
+		return "", errors.New("voice gender: want f, m, or empty")
+	}
 }

@@ -58,6 +58,21 @@
   background: var(--bg-sunken, var(--bg-header));
 }
 .composer { position: relative; }
+/* A clip is with the transcription backend. Its own panel, because the mic
+   button's label alone reads as decoration while nothing seems to happen. */
+.composer-transcribing {
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px;
+  border: 1px solid var(--composer-line); border-radius: 8px; background: var(--composer-bg);
+  color: var(--text-dim, var(--text-secondary)); font-size: 13px;
+}
+.composer-spinner {
+  flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--composer-line);
+  border-top-color: var(--text-dim, var(--text-secondary)); animation: composer-spin 0.8s linear infinite;
+}
+@keyframes composer-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .composer-spinner { animation: none; }
+}
 .composer-drop {
   position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
   border: 2px dashed var(--accent, var(--accent-working)); border-radius: 10px; pointer-events: none;
