@@ -64,16 +64,9 @@ type presenceSource interface {
 //	    once on the working → settled edge;
 //	(b) a run entered needs-you — fired once on the edge into blocked.
 //
-// The first observation of a run is not a transition unless the run was absent
-// from the baseline snapshot, which is why run primes lastState from a Snapshot
-// before it reads the channel: a restart cannot replay an episode already in
-// progress, and a buffered update that arrived between Subscribe and the prime
-// is an ordinary observation that can fire.
-//
-// An empty baseline is not a real baseline but the startup case: server.go
-// starts the notifier before the run sources, so the prime can only be empty
-// while they are still discovering the runs they already have. arming closes
-// that window (see armPending).
+// run primes lastState from a Snapshot before it reads the channel, so a restart
+// cannot replay an episode already in progress; an empty baseline is the startup
+// case and arms the first tick instead (see armPending).
 type notifier struct {
 	src       runsSource
 	sender    push.Sender
@@ -97,19 +90,11 @@ type notifier struct {
 	// run id, cleared on fire, on the edge into settled that never worked, and
 	// after stampTTL.
 	stamps map[string]time.Time
-	// armPending is set when the baseline snapshot was empty — the startup case,
-	// because server.go starts the notifier before the run sources feed the
-	// registry. For the first tick after the prime, observations only record
-	// lastState and push nothing: an empty baseline cannot say which episodes were
-	// already in progress, so a run that is already blocked when houston starts
-	// must not send one "needs you" per restart, and a run already working must
-	// not lose its baseline. The window has two costs: an edge inside it is not
-	// pushed (a real transition inside that one tick is missed, not merely
-	// suppressed), and a stamp inside it is not spent (the settle edge that would
-	// spend it is not evaluated, so the stamp stays live for the next edge, under
-	// the 15-minute clamp). The first ticker tick ends the window, so an edge
-	// after it fires normally — absent → blocked included, which is trigger (b)'s
-	// case for a run that appears once the sources are running.
+	// armPending marks the startup window: server.go starts the notifier before
+	// the run sources feed the registry, so the priming snapshot can be empty and
+	// an empty baseline cannot say which blocked episodes were already in
+	// progress. Until the first ticker tick, observations only record lastState —
+	// an edge inside the window is not pushed and a stamp inside it is not spent.
 	armPending bool
 }
 
@@ -261,12 +246,10 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 	// blocked is not settled on purpose — (b) owns it — so a run that asks a
 	// question mid-turn does not also send a reply push.
 	//
-	// The stamp is spent only on the edge into settled, never by an observation
-	// that merely reports a settled state: the registry re-broadcasts an idle run
-	// whenever a field of its signature changes (activity, tokens, trail,
-	// context, draft key) and a dirty resync replays a whole snapshot, so
-	// "any settled observation spends it" would drop the stamp before the run
-	// ever reached working and the reply push would never fire.
+	// The stamp is spent on this edge alone. The registry re-broadcasts an idle
+	// run whenever a field of its signature changes, and a dirty resync replays a
+	// whole snapshot, so a still-settled observation is not a settle and the run
+	// keeps its stamp until stampTTL expires it.
 	if at, stamped := n.stamps[r.ID]; stamped {
 		if settled(r.State) && !settled(prev) {
 			if working(prev) && !n.staleStamp(at) {
@@ -275,11 +258,8 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 					payload: push.ReplyPayload(n.replyTitle(r), replyBodyOf(r), r.ID),
 				})
 			}
-			// The stamp is spent by this settle EDGE — settled now, not settled
-			// before — even when the run never worked. A run that stays settled
-			// keeps its stamp until the 15-minute stampTTL expires it, so text typed
-			// into a pane that never leaves settled cannot fire on a later unasked
-			// turn.
+			// Spent even when the run never worked: text typed into a pane that
+			// stays settled must not fire on a later unasked turn.
 			delete(n.stamps, r.ID)
 		}
 	}

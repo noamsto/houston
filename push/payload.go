@@ -9,14 +9,12 @@ import (
 // and body to show, a tag that collapses repeats of the same run and kind, and
 // the URL to open when the owner taps it.
 //
-// It is deliberately only these four fields. A push crosses a third-party push
-// service (Apple, FCM, Mozilla) and lands in a notification centre, so it
-// carries the flattened one-line summary the notifier built: the run's own
-// activity or question text, first 120 runes, unredacted — a secret that appears
-// in that text is sent to the push service. It never carries the run's endpoint
-// or key material, and the URL is the run's real chat path, so the tap lands on
-// the content itself: the payload is a teaser for that content, not a sanitized
-// copy of it.
+// It carries only these four fields, because it crosses a third-party push
+// service (Apple, FCM, Mozilla) and lands in a notification centre: the body is
+// the run's own activity or question text, first 120 runes, unredacted — a
+// secret in that text is sent to the push service. No endpoint, key material or
+// transcript tail rides along, and the URL is the run's real chat path, so the
+// tap opens the content.
 type Payload struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
