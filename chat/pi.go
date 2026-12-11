@@ -21,11 +21,15 @@ var piReader Reader = NewPi()
 func (pi) Engine() string { return "pi" }
 
 type piEntry struct {
-	Type      string     `json:"type"`
-	ID        string     `json:"id"`
-	Timestamp string     `json:"timestamp"`
-	Message   *piMessage `json:"message"`
-	Summary   string     `json:"summary"` // branch_summary, compaction
+	Type       string          `json:"type"`
+	ID         string          `json:"id"`
+	ParentID   string          `json:"parentId"`
+	Timestamp  string          `json:"timestamp"`
+	CustomType string          `json:"customType"` // custom_message
+	Display    bool            `json:"display"`    // custom_message
+	Content    json.RawMessage `json:"content"`    // custom_message: string, or []piBlock
+	Message    *piMessage      `json:"message"`
+	Summary    string          `json:"summary"` // branch_summary, compaction
 }
 
 type piMessage struct {
@@ -57,9 +61,22 @@ func decodePiLine(line []byte, lineOffset int64) []Update {
 	}
 	switch e.Type {
 	case "branch_summary":
-		return []Update{userChunk(fmt.Sprintf("%d:0", lineOffset), parseClaudeTS(e.Timestamp), e.Summary, map[string]any{"origin": "pi-branch"})}
+		return []Update{userChunk(fmt.Sprintf("%d:0", lineOffset), parseClaudeTS(e.Timestamp), e.Summary, userMeta("pi-branch", e.ID, ""))}
 	case "compaction":
-		return []Update{userChunk(fmt.Sprintf("%d:0", lineOffset), parseClaudeTS(e.Timestamp), e.Summary, map[string]any{"origin": "pi-compaction"})}
+		return []Update{userChunk(fmt.Sprintf("%d:0", lineOffset), parseClaudeTS(e.Timestamp), e.Summary, userMeta("pi-compaction", e.ID, ""))}
+	case "custom_message":
+		// A harness-injected entry (hookyard's advisory): a turn boundary with
+		// no item of its own, emitted even when its text is empty.
+		text, _ := piText(e.Content)
+		meta := userMeta("pi-custom", e.ID, e.ParentID)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		if e.CustomType != "" {
+			meta["customType"] = e.CustomType
+		}
+		meta["display"] = e.Display
+		return []Update{userChunk(fmt.Sprintf("%d:0", lineOffset), parseClaudeTS(e.Timestamp), text, meta)}
 	}
 	if e.Type != "message" || e.Message == nil {
 		return nil
@@ -83,7 +100,11 @@ func decodePiLine(line []byte, lineOffset int64) []Update {
 		if text == "" {
 			return nil
 		}
-		return []Update{userChunk(nextID(), ts, text, nil)}
+		return []Update{userChunk(nextID(), ts, text, userMeta("", e.ID, ""))}
+	case "custom":
+		// A harness-injected message the engine labels only by role.
+		text, _ := piText(m.Content)
+		return []Update{userChunk(nextID(), ts, text, userMeta("pi-custom", e.ID, e.ParentID))}
 	case "assistant":
 		var ups []Update
 		toolStatus := StatusInProgress

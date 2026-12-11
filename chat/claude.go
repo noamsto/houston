@@ -47,10 +47,13 @@ func (c *claude) Engine() string { return "claude-code" }
 // an error.
 type claudeRecord struct {
 	Type             string          `json:"type"`
+	UUID             string          `json:"uuid"`
+	ParentUUID       string          `json:"parentUuid"`
 	Timestamp        string          `json:"timestamp"`
 	IsSidechain      bool            `json:"isSidechain"`
 	IsMeta           bool            `json:"isMeta"`
 	IsCompactSummary bool            `json:"isCompactSummary"`
+	TurnOrigin       string          `json:"turnOrigin"`
 	Message          *claudeMessage  `json:"message"`
 	Origin           *claudeOrigin   `json:"origin"`
 	Attachment       *claudeAttach   `json:"attachment"`
@@ -149,7 +152,7 @@ func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, di
 		if !k {
 			return nil
 		}
-		return []Update{userChunk(nextID(), ts, t, map[string]any{"origin": "claude-compaction"})}
+		return []Update{userChunk(nextID(), ts, t, userMeta("claude-compaction", rec.UUID, ""))}
 	}
 
 	if isArray {
@@ -172,26 +175,37 @@ func (c *claude) decodeUser(rec claudeRecord, ts int64, nextID func() string, di
 			if !k {
 				return nil
 			}
-			return []Update{userChunk(nextID(), ts, t, nil)}
+			return []Update{userChunk(nextID(), ts, t, userMeta("", rec.UUID, ""))}
 		case "task-notification":
 			t, k := joinTextBlocks(text, blocks, isArray)
 			if !k {
 				return nil
 			}
-			return []Update{userChunk(nextID(), ts, t, map[string]any{"origin": "task-notification"})}
+			return []Update{userChunk(nextID(), ts, t, userMeta("task-notification", "", rec.ParentUUID))}
 		default:
 			c.logOnce(rec.Origin.Kind)
 			return nil
 		}
 	}
 
-	// Older Claude Code writes no origin: a human prompt is then plain text
-	// not starting with "<".
+	// Older Claude Code writes no origin. A human prompt is then plain text not
+	// starting with "<"; a harness-injected record is either a
+	// <task-notification> block (or turnOrigin "task_notification", the same
+	// wake-up marked only there) or a <system-reminder> block. Any other
+	// "<"-prefixed text is a shape the reader doesn't know.
 	t, ok := joinTextBlocks(text, blocks, isArray)
-	if !ok || strings.HasPrefix(t, "<") {
+	if !ok {
 		return nil
 	}
-	return []Update{userChunk(nextID(), ts, t, nil)}
+	switch {
+	case rec.TurnOrigin == "task_notification" || strings.HasPrefix(t, "<task-notification"):
+		return []Update{userChunk(nextID(), ts, t, userMeta("task-notification", "", rec.ParentUUID))}
+	case strings.HasPrefix(t, "<system-reminder"):
+		return []Update{userChunk(nextID(), ts, t, userMeta("system-reminder", "", rec.ParentUUID))}
+	case strings.HasPrefix(t, "<"):
+		return nil
+	}
+	return []Update{userChunk(nextID(), ts, t, userMeta("", rec.UUID, ""))}
 }
 
 func (c *claude) toolResultUpdate(b claudeBlock, rec claudeRecord, ts int64, id string, dir, sid string) Update {
@@ -269,7 +283,7 @@ func decodeAttachment(rec claudeRecord, ts int64, nextID func() string) []Update
 	if a == nil || a.Type != "queued_command" || a.CommandMode != "prompt" {
 		return nil
 	}
-	return []Update{userChunk(nextID(), ts, a.Prompt, nil)}
+	return []Update{userChunk(nextID(), ts, a.Prompt, userMeta("", rec.UUID, ""))}
 }
 
 // decodeQueueOperation maps Claude's input-queue log rows so Chat can tell a
@@ -551,6 +565,28 @@ func userChunk(id string, ts int64, text string, meta map[string]any) Update {
 		Content:       []Content{textContent(text)},
 		Meta:          meta,
 	}
+}
+
+// userMeta builds a user chunk's _meta. origin names a chunk that came from
+// something other than the owner's typed prompt; entryId is the raw transcript
+// entry id of an owner chunk, parentId the entry id of the record an injected
+// chunk was appended to. Empty values are never written: a consumer compares
+// ids, and "" must not match "".
+func userMeta(origin, entryID, parentID string) map[string]any {
+	m := map[string]any{}
+	if origin != "" {
+		m["origin"] = origin
+	}
+	if entryID != "" {
+		m["entryId"] = entryID
+	}
+	if parentID != "" {
+		m["parentId"] = parentID
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 func subagentFileExists(dir, sid, agentID string) bool {

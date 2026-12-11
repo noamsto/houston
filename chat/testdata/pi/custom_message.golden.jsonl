@@ -1,0 +1,8 @@
+{"id":"0:0","seq":0,"ts":1738368000000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"fix the flaky test"}}],"_meta":{"entryId":"b1"}}
+{"id":"167:0","seq":0,"ts":1738368001000,"sessionUpdate":"agent_message_chunk","content":[{"type":"content","content":{"type":"text","text":"Ran it."}}],"_meta":{"messageId":"a1"}}
+{"id":"373:0","seq":0,"ts":1738368002000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"[hookyard advisory] x"}}],"_meta":{"customType":"hookyard","display":false,"entryId":"c1","origin":"pi-custom","parentId":"a1"}}
+{"id":"538:0","seq":0,"ts":1738368003000,"sessionUpdate":"agent_message_chunk","content":[{"type":"content","content":{"type":"text","text":"Restarted the watch."}}],"_meta":{"messageId":"a2"}}
+{"id":"757:0","seq":0,"ts":1738368004000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"now the docs"}}],"_meta":{"entryId":"b2"}}
+{"id":"918:0","seq":0,"ts":1738368005000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"[hookyard advisory] y"}}],"_meta":{"customType":"hookyard","display":false,"entryId":"c2","origin":"pi-custom","parentId":"b2"}}
+{"id":"1083:0","seq":0,"ts":1738368006000,"sessionUpdate":"agent_message_chunk","content":[{"type":"content","content":{"type":"text","text":"Docs updated."}}],"_meta":{"messageId":"a3"}}
+{"id":"1295:0","seq":0,"ts":1738368007000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"c"}}],"_meta":{"entryId":"c3","origin":"pi-custom","parentId":"a3"}}

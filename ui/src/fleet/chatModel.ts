@@ -1,4 +1,4 @@
-import type { ChatUpdate } from '../api/chat'
+import type { ChatMeta, ChatUpdate } from '../api/chat'
 
 /** Seq-ascending, deduped by id — a later update with the same id wins. */
 export function mergeUpdates(existing: ChatUpdate[], incoming: ChatUpdate[]): ChatUpdate[] {
@@ -36,6 +36,16 @@ function textOf(u: ChatUpdate): string {
     .join('')
 }
 
+/**
+ * A non-empty string-valued `_meta` key. `_meta` is an extension bag of
+ * `unknown`, so every read narrows here; an absent, null, non-string or empty
+ * value reads as `undefined` (empty ids must never compare equal).
+ */
+function metaString(meta: ChatMeta | undefined, key: string): string | undefined {
+  const v = meta?.[key]
+  return typeof v === 'string' && v !== '' ? v : undefined
+}
+
 export interface UserItem {
   kind: 'user'
   id: string
@@ -56,6 +66,12 @@ export interface AssistantItem {
   id: string
   text: string
   commentary: boolean
+  /**
+   * `false` when the turn that produced this reply was started by harness
+   * content (a wake-up) rather than by the owner's own message. Absent means
+   * narrated: an unrecognised shape fails open.
+   */
+  narrate?: boolean
   seq: number
 }
 
@@ -128,12 +144,36 @@ const DIVIDER_LABELS = new Map([
 ])
 
 /**
+ * Origin classes over a user chunk's `_meta.origin` (see docs/ "Chat"): what
+ * the chunk means for the turn it lands in.
+ *
+ * - owner: no origin at all (a human prompt, a legacy plain prompt, a queued
+ *   attachment). An absent origin is the only owner case.
+ * - wake: harness-injected input, which starts a turn of its own unless the
+ *   engine appended it to a user entry of the current turn.
+ * - neutral: a divider that continues the current turn (its owner ids stay).
+ * - hidden: harness-injected input that renders nothing but still breaks an
+ *   assistant/tool run, like any user chunk.
+ */
+const WAKE = new Set(['task-notification', 'system-reminder', 'pi-custom'])
+const NEUTRAL = new Set(DIVIDER_LABELS.keys())
+const HIDDEN = new Set(['system-reminder', 'pi-custom'])
+
+/** A chunk the harness wrote: never the owner's own message. */
+function isInjected(origin: string | undefined): boolean {
+  return origin !== undefined && (WAKE.has(origin) || NEUTRAL.has(origin))
+}
+
+/**
  * Turns the update list into render items in stream order: a user bubble, a
  * divider (task notification, pi branch switch or compaction), assistant
  * text (consecutive chunks sharing a messageId joined), or a tools row
  * collapsing a run of consecutive tool_calls (tool_call_update never breaks
  * the run — it folds into its call by toolCallId). Each item's `seq` is the
- * minimum seq of its members.
+ * minimum seq of its members. An assistant item also carries `narrate: false`
+ * when the turn it answers was started by harness content, and a hidden origin
+ * chunk (a system reminder, a pi custom message) renders nothing at all while
+ * still breaking the run it lands in.
  */
 export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   const sorted = [...updates].sort((a, b) => a.seq - b.seq)
@@ -144,13 +184,34 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
   let currentTools: ToolsItem | null = null
   let currentAssistant: AssistantItem | null = null
   let currentAssistantMessageId: string | undefined
+  // Origin-class fold: whether the current turn answers the owner (narrated) or
+  // a harness wake-up (silent), and the `entryId`s of the user chunks emitted in
+  // it — what an injected chunk may be parented to. Starts owner, so a stream
+  // with no user chunk is narrated.
+  let turn: 'owner' | 'harness' = 'owner'
+  let turnEntryIds = new Set<string>()
 
   for (const u of sorted) {
     if (u.sessionUpdate === 'user_message_chunk') {
       currentTools = null
       currentAssistant = null
       currentAssistantMessageId = undefined
-      const origin = u._meta?.origin
+      const origin = metaString(u._meta, 'origin')
+      const parentId = metaString(u._meta, 'parentId')
+      const entryId = metaString(u._meta, 'entryId')
+      if (origin === undefined) {
+        turn = 'owner'
+        turnEntryIds = new Set()
+      } else if (origin !== undefined && WAKE.has(origin)) {
+        // A wake-up rides inside the current owner turn when the engine appended
+        // it to a user entry emitted in that turn (a session-start reminder,
+        // hookyard's advisory); otherwise it starts a turn of its own.
+        const rides = turn === 'owner' && parentId !== undefined && turnEntryIds.has(parentId)
+        if (!rides) turn = 'harness'
+      }
+      // A NEUTRAL origin is a divider that continues the turn: nothing changes.
+      if (origin !== undefined && HIDDEN.has(origin)) continue
+      if (entryId !== undefined) turnEntryIds.add(entryId)
       const label = origin ? DIVIDER_LABELS.get(origin) : undefined
       if (label) {
         const summary = origin === 'task-notification' ? '' : textOf(u)
@@ -168,9 +229,12 @@ export function buildItems(updates: ChatUpdate[]): ChatItem[] {
         currentAssistant.text += '\n\n' + textOf(u)
         currentAssistant.commentary = currentAssistant.commentary || commentary.has(u.id)
       } else {
-        currentAssistant = { kind: 'assistant', id: u.id, text: textOf(u), commentary: commentary.has(u.id), seq: u.seq }
+        const item: AssistantItem = { kind: 'assistant', id: u.id, text: textOf(u), commentary: commentary.has(u.id), seq: u.seq }
+        // Silent only for a harness turn; absent (narrated) otherwise.
+        if (turn === 'harness') item.narrate = false
+        currentAssistant = item
         currentAssistantMessageId = messageId
-        items.push(currentAssistant)
+        items.push(item)
       }
       continue
     }
@@ -270,7 +334,7 @@ export function normalizeText(s: string): string {
  */
 export function reconcileOptimistic<T extends Anchored>(pending: T[], updates: ChatUpdate[], now: number): ReconcileResult<T> {
   const chunks = updates
-    .filter((u) => u.sessionUpdate === 'user_message_chunk' && !DIVIDER_LABELS.has(u._meta?.origin ?? ''))
+    .filter((u) => u.sessionUpdate === 'user_message_chunk' && !isInjected(metaString(u._meta, 'origin')))
     .map((u) => ({ text: normalizeText(textOf(u)), ts: u.ts }))
     .sort((a, b) => a.ts - b.ts)
   const claimed = new Set<number>()

@@ -1,0 +1,4 @@
+{"id":"0:0","seq":0,"ts":1704067200000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"fix the failing test"}}],"_meta":{"entryId":"u1"}}
+{"id":"249:0","seq":0,"ts":1704067201000,"sessionUpdate":"agent_message_chunk","content":[{"type":"content","content":{"type":"text","text":"Looking at it."}}],"_meta":{"messageId":"m1"}}
+{"id":"576:0","seq":0,"ts":1704067203000,"sessionUpdate":"user_message_chunk","content":[{"type":"content","content":{"type":"text","text":"\u003csystem-reminder\u003eignore me\u003c/system-reminder\u003e"}}],"_meta":{"origin":"system-reminder","parentId":"s1"}}
+{"id":"764:0","seq":0,"ts":1704067204000,"sessionUpdate":"agent_message_chunk","content":[{"type":"content","content":{"type":"text","text":"Restarted the watch."}}],"_meta":{"messageId":"m2"}}
