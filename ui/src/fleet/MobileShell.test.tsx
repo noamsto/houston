@@ -6,6 +6,7 @@ import type { Run } from '../api/runs'
 import { installFakeHistory, settle, type FakeHistory } from '../testing/fakeHistory'
 import { openRun } from './nav'
 import { dictation, resetDictationForTest } from '../components/dictation'
+import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from '../components/pendingClips'
 
 vi.mock('./useWorkspace', () => ({
   useWorkspace: () => ({ workspace: null, error: null, loading: false }),
@@ -503,5 +504,57 @@ describe('MobileShell dictation elsewhere', () => {
     // Its composer goes away again: the capture is still live and the shell speaks for it.
     act(() => unsubscribe())
     expect(screen.getByText(/Recording for houston\/main/).closest('.shell-dictation')).toBeTruthy()
+  })
+})
+
+describe('MobileShell saved dictation', () => {
+  beforeEach(() => {
+    setPendingClipsBackendForTest(memoryBackend())
+  })
+  afterEach(() => {
+    resetPendingClipsForTest()
+  })
+
+  // The clips go in through the engine's own backend, so the shell gets them from its snapshot.
+  async function saveClips(count: number) {
+    await act(async () => {
+      for (let i = 0; i < count; i += 1) {
+        await pendingClips.save({ key: 'chat:A', label: 'houston/main', blob: new Blob(['audio'], { type: 'audio/webm' }) })
+      }
+    })
+  }
+
+  it('shows a saved clip with Retry and Discard in the dictation slot, and Discard clears it', async () => {
+    render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
+    await saveClips(1)
+
+    const note = screen.getByText('Saved offline — will send when back online')
+    expect(note.closest('.shell-dictation')).toBeTruthy()
+    expect(screen.getByLabelText('Saved dictation for houston/main')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    })
+
+    expect(screen.queryByText('Saved offline — will send when back online')).toBeNull()
+    expect(pendingClips.clips()).toEqual([])
+  })
+
+  it('shows the cap notice and clears it on Dismiss', async () => {
+    // Saved before the shell mounts, so its activation is what prunes them and sets the notice.
+    await saveClips(11)
+    render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
+    await act(async () => {})
+
+    const notice = screen.getByText('Saved clips were cleared — a day old or storage full')
+    expect(notice.closest('.shell-dictation')).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    })
+
+    expect(screen.queryByText('Saved clips were cleared — a day old or storage full')).toBeNull()
+    expect(dictation.getSnapshot().pendingNotice).toBeNull()
   })
 })

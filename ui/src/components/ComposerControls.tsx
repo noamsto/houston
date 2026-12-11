@@ -68,6 +68,39 @@ const stopStyle: React.CSSProperties = {
   cursor: 'pointer',
 }
 
+/** A dictation whose transcription failed while the clip stayed readable: it is
+ *  kept and delivered to its run's draft by a retry. The shell shows one per
+ *  saved clip, with the run it belongs to. */
+export function SavedClipNote({ label, onRetry, onDiscard }: { label: string; onRetry: () => void; onDiscard: () => void }) {
+  const name = label || 'another run'
+  return (
+    <p className="chat-voice-note" role="status" aria-label={`Saved dictation for ${name}`}>
+      Saved offline — will send when back online
+      {label && <span style={italicLabel}> {label}</span>}
+      <button type="button" style={stopStyle} title={`Retry the saved dictation for ${name}`} onClick={onRetry}>
+        Retry
+      </button>
+      <button type="button" style={stopStyle} title={`Discard the saved dictation for ${name}`} onClick={onDiscard}>
+        Discard
+      </button>
+    </p>
+  )
+}
+
+/** The caps or a day dropped saved clips: said once, and the owner dismisses it. */
+export function PendingNotice({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <p className="chat-voice-note" role="status">
+      {message}
+      <button type="button" style={stopStyle} title="Dismiss the saved-clip notice" onClick={onDismiss}>
+        Dismiss
+      </button>
+    </p>
+  )
+}
+
+const italicLabel: React.CSSProperties = { fontStyle: 'italic' }
+
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" className="composer-btn composer-btn--send" style={tapSize} title="Send" aria-label="Send" disabled={disabled} onClick={onClick}>

@@ -15,7 +15,7 @@ import { tabHash, useDetailRoute, useShellTab } from './routes'
 import { back, backLabel, selectRun, useNavEntry } from './nav'
 import type { ShellData } from './MobileShell'
 import { useGroupByProject } from '../hooks/useLayout'
-import { RecordingElsewhere } from '../components/ComposerControls'
+import { RecordingElsewhere, SavedClipNote, PendingNotice } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
 import '../theme/mocha.css'
 import './fleet.css'
@@ -216,9 +216,20 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
           )}
         </div>
 
-        {liveRecording && (
+        {(liveRecording || dictated.pending.length > 0 || dictated.pendingNotice) && (
           <div className="console-dictation">
-            <RecordingElsewhere label={liveRecording.label} onStop={() => dictation.stop(liveRecording.key)} />
+            {liveRecording && <RecordingElsewhere label={liveRecording.label} onStop={() => dictation.stop(liveRecording.key)} />}
+            {dictated.pending.map((clip) => (
+              <SavedClipNote
+                key={clip.id}
+                label={clip.label}
+                onRetry={() => void dictation.retryPending(clip.id)}
+                onDiscard={() => void dictation.discardPending(clip.id)}
+              />
+            ))}
+            {dictated.pendingNotice && (
+              <PendingNotice message={dictated.pendingNotice} onDismiss={() => dictation.dismissPendingNotice()} />
+            )}
           </div>
         )}
 

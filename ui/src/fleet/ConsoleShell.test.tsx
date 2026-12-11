@@ -4,6 +4,7 @@ import { ConsoleShell } from './ConsoleShell'
 import { fetchDispatchOptions } from '../api/dispatch'
 import type { Run } from '../api/runs'
 import { dictation, resetDictationForTest } from '../components/dictation'
+import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from '../components/pendingClips'
 
 const now = 1_800_000_000_000 // fixed ms
 const nowSec = Math.floor(now / 1000)
@@ -582,5 +583,57 @@ describe('ConsoleShell dictation elsewhere', () => {
     // Its composer goes away again: the capture is still live and the rail speaks for it.
     act(() => unsubscribe())
     expect(rail().getByText(/Recording for houston\/main/).closest('.console-dictation')).toBeTruthy()
+  })
+})
+
+describe('ConsoleShell saved dictation', () => {
+  beforeEach(() => {
+    setPendingClipsBackendForTest(memoryBackend())
+  })
+  afterEach(() => {
+    resetPendingClipsForTest()
+  })
+
+  // The clips go in through the engine's own backend, so the rail gets them from its snapshot.
+  async function saveClips(count: number) {
+    await act(async () => {
+      for (let i = 0; i < count; i += 1) {
+        await pendingClips.save({ key: 'chat:A', label: 'houston/main', blob: new Blob(['audio'], { type: 'audio/webm' }) })
+      }
+    })
+  }
+
+  it('shows a saved clip with Retry and Discard in the rail, and Discard clears it', async () => {
+    render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
+    await saveClips(1)
+
+    const rail = within(screen.getByLabelText('rail'))
+    expect(rail.getByText('Saved offline — will send when back online').closest('.console-dictation')).toBeTruthy()
+    expect(rail.getByLabelText('Saved dictation for houston/main')).toBeTruthy()
+    expect(rail.getByRole('button', { name: 'Retry' })).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.click(rail.getByRole('button', { name: 'Discard' }))
+    })
+
+    expect(rail.queryByText('Saved offline — will send when back online')).toBeNull()
+    expect(pendingClips.clips()).toEqual([])
+  })
+
+  it('shows the cap notice and clears it on Dismiss', async () => {
+    // Saved before the rail mounts, so its activation is what prunes them and sets the notice.
+    await saveClips(11)
+    render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
+    await act(async () => {})
+
+    const rail = within(screen.getByLabelText('rail'))
+    expect(rail.getByText('Saved clips were cleared — a day old or storage full')).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.click(rail.getByRole('button', { name: 'Dismiss' }))
+    })
+
+    expect(rail.queryByText('Saved clips were cleared — a day old or storage full')).toBeNull()
+    expect(dictation.getSnapshot().pendingNotice).toBeNull()
   })
 })

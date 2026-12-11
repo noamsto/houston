@@ -1,0 +1,20 @@
+direction: down
+
+classes: {
+  store: { shape: cylinder; style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  ext: { style: { stroke: "#E65100"; stroke-width: 2; stroke-dash: 3 } }
+}
+
+cap: "dictation.ts startClip\nMediaRecorder → Blob" { class: store }
+fin: "dictation.ts finish()\nkind: clip"
+tx: "dictation.ts transcribe()\ntranscribing.add(key)"
+api: "api/transcribe.ts transcribeClip()\nPOST /api/transcribe"
+srv: "server/transcribe.go\nhandleTranscribe" { class: ext }
+up: "transcription endpoint\n502 / timeout / unreachable" { class: ext }
+
+ok: "deliver()\nappendDraft | sink.onTranscript" { class: good }
+lost: "report(onError)\nBlob dropped — dictation lost" { class: warn }
+
+cap -> fin -> tx -> api -> srv -> up { style.animated: true }
+tx -> ok: "ok + text"
+up -> lost: "fetch rejects / 5xx / timeout" { class: warn }

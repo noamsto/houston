@@ -1,0 +1,26 @@
+direction: down
+
+classes: {
+  store: { shape: cylinder; style: { stroke: "#2E7D32"; stroke-width: 2 } }
+  new: { style: { stroke: "#6A1B9A"; stroke-width: 2; stroke-dash: 4 } }
+  ext: { style: { stroke: "#E65100"; stroke-width: 2; stroke-dash: 3 } }
+}
+
+cap: "dictation.ts startClip\nMediaRecorder → Blob"
+tx: "dictation.ts transcribe()"
+api: "transcribe.ts transcribeClip()\nretryable: bool"
+srv: "server/transcribe.go\n400/413/415 keep-drop\n5xx/401/408/429 retry" { class: ext }
+
+pc: "pendingClips.ts\nIndexedDB record + prune\nclaim → at most once" { class: new }
+snap: "DictationSnapshot\npending + pendingNotice" { class: new }
+note: "SavedClipNote\nRetry · Discard\n+ pending notice" { class: new }
+
+draft: "appendDraft(key, text)\ndraft of that run" { class: good }
+
+trig: "online · visibilitychange\nbackoff 5→60 s (5 tries)" { class: new }
+
+cap -> tx -> api -> srv { style.animated: true }
+srv -> pc: "retryable failure" { class: new }
+pc -> snap -> note { class: new }
+trig -> pc: "retry attempt" { style.animated: true }
+pc -> draft: "ok + text, once" { class: good }
