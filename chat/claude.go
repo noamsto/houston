@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,9 @@ func NewClaude(logf func(string)) Reader {
 	return &claude{logf: logf}
 }
 
-var claudeReader Reader = NewClaude(nil)
+// claudeReader logs through the default slog logger, which main installs,
+// so an unknown transcript shape shows up in houston's log.
+var claudeReader Reader = NewClaude(func(msg string) { slog.Warn(msg) })
 
 var readers = map[string]Reader{
 	"claude":      claudeReader,
