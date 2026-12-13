@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +197,62 @@ func TestClaudeUnknownOriginLogsOnce(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("logf called %d times, want 1: %v", len(calls), calls)
 	}
+}
+
+// TestClaudePackageReaderLogsUnknownOnce: the package-level claude reader
+// (For("claude")) logs an unknown origin.kind exactly once through the
+// default slog logger, as a WARN.
+func TestClaudePackageReaderLogsUnknownOnce(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	var buf lockedBuffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+
+	raw, err := os.ReadFile(fixturePath("unknown_origin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use a kind unique to this test so the package reader's shared
+	// once-per-kind memory cannot hide the log line.
+	raw = bytes.ReplaceAll(raw, []byte("weird-thing"), []byte("pkg-reader-unknown-kind"))
+	path := copyToTemp(t, t.TempDir(), "s1", raw)
+
+	r := For("claude")
+	if r == nil {
+		t.Fatal(`For("claude") returned nil`)
+	}
+	if _, _, _, err := r.Read(path, Cursor{}); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if _, _, _, err := r.Read(path, Cursor{}); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	out := buf.String()
+	if n := strings.Count(out, "pkg-reader-unknown-kind"); n != 1 {
+		t.Fatalf("logged %d times, want 1: %s", n, out)
+	}
+	if !strings.Contains(out, "level=WARN") {
+		t.Fatalf("log output has no level=WARN: %s", out)
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // TestClaudeReadNeverCarriesToolOutputOrRawInput covers the parent spec's
