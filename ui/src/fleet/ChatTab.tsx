@@ -663,8 +663,10 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   }
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
+  // The "working…" row renders on this and adds height under the pin.
+  const working = run.state === 'running' || run.state === 'thinking'
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
-    [items, provisional, reconciled.bubbles, strips, revealVersion],
+    [items, provisional, reconciled.bubbles, strips, revealVersion, working],
     items[0]?.seq,
   )
 
@@ -872,7 +874,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
                 </div>
               )}
 
-              {(run.state === 'running' || run.state === 'thinking') && (
+              {working && (
                 <div className="chat-working">
                   <span className="chat-working-dot" aria-hidden="true">●</span>
                   working…

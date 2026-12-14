@@ -533,6 +533,21 @@ describe('ChatTab', () => {
     }
   })
 
+  it('re-pins when the working row appears, so it is not left below the fold', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+    try {
+      const view = await renderReady({ state: 'idle' }, { page: page('e1', [textUpdate('a1', 1, 'hello')]) })
+      const timeline = view.container.querySelector('.chat-timeline') as HTMLElement
+      timeline.scrollTop = 900
+      height.mockReturnValue(1023)
+      view.rerender(<ChatTab run={{ ...view.run, state: 'thinking' }} now={now} />)
+      expect(screen.getByText(/working…/)).toBeTruthy()
+      expect(timeline.scrollTop).toBe(1023)
+    } finally {
+      height.mockRestore()
+    }
+  })
+
   it('sending while scrolled up moves the view to the new message and hides the Latest pill', async () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
     const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
