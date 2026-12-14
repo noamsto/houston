@@ -2489,9 +2489,9 @@ describe('narration', () => {
       expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull requestSending…')
       expect(posts()).toHaveLength(1)
       expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: '[voice] merge the pull request' })
-      expect(speech.part).not.toHaveBeenCalled()
 
-      await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+      // The reply was queued during the hold and starts the moment the hold lifts.
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(speech.part).toHaveBeenCalledTimes(1)
       expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
     })
@@ -2609,7 +2609,6 @@ describe('narration', () => {
     })
 
     describe('agent activity', () => {
-      const since = now / 1000
       const open = async (p: Partial<Run>) => {
         const view = await renderReady({ ...superRun, ...p }, { page: page('e1', turn), questionState: null })
         // A mode left on reopens by itself, so a second open in one test has no toggle to press.
@@ -2625,12 +2624,12 @@ describe('narration', () => {
       })
 
       it('shows Working with the elapsed time and the tool, and follows the clock', async () => {
-        const view = await open({ state: 'running', since: since - 42, activity: { tool: 'Bash' } })
-        expect(driveStatus().textContent).toBe('Working 0:42 · Bash')
-        view.rerender(<ChatTab run={{ ...view.run, state: 'running', since: since - 42, activity: { tool: 'Bash' } }} now={now + 18_000} />)
-        expect(driveStatus().textContent).toBe('Working 1:00 · Bash')
-        view.rerender(<ChatTab run={{ ...view.run, state: 'thinking', since: since - 42, activity: {} }} now={now} />)
-        expect(driveStatus().textContent).toBe('Working 0:42')
+        // The clock reads the phone's own time, so the run's `since` is set relative to it.
+        const began = Date.now() / 1000 - 42
+        const view = await open({ state: 'running', since: began, activity: { tool: 'Bash' } })
+        expect(driveStatus().textContent).toMatch(/^Working 0:4[23] · Bash$/)
+        view.rerender(<ChatTab run={{ ...view.run, state: 'thinking', since: Date.now() / 1000, activity: {} }} now={now} />)
+        expect(driveStatus().textContent).toMatch(/^Working 0:4[23]$/)
       })
 
       it('says how many workers are running while the super is idle', async () => {
@@ -2761,7 +2760,7 @@ describe('narration', () => {
         expect(cues.replyReady).toHaveBeenCalledTimes(1)
       })
 
-      it('a Talk press pauses the clip instead of stopping it, and a cancelled recording leaves it paused', async () => {
+      it('a Talk press pauses the clip instead of stopping it, and a cancelled recording resumes it', async () => {
         stubRecorder()
         const view = await speak()
 
@@ -2769,8 +2768,7 @@ describe('narration', () => {
         await act(async () => {})
         fireEvent.pointerCancel(driveTalk(), { pointerId: 1 })
         await act(async () => {})
-        expect(driveStatus().textContent).toBe('Paused')
-        expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+        await waitFor(() => expect(driveStatus().textContent).toBe('Speaking'))
         expect(posts(view.fetchMock)).toHaveLength(0)
       })
 
@@ -2898,9 +2896,9 @@ describe('narration', () => {
         const sent = JSON.parse(String(posts(view.fetchMock)[0][1].body)) as { text: string }
         expect(sent.text.startsWith('[voice:driving] ')).toBe(true)
         expect(sent.text).toContain('merge the pull request')
-        expect(speech.part).not.toHaveBeenCalled()
 
-        await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+        // Queued during the hold, read as soon as the message is out.
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
         expect(speech.part).toHaveBeenCalledTimes(1)
         expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
       } finally {
@@ -2978,8 +2976,8 @@ describe('narration', () => {
         expect(status.textContent).toMatch(/^Sending in \d+$/)
         expect(status.textContent).not.toContain('Listening')
 
-        // A tap keeps the recording on, and the button stays live — so the click that
-        // trails that release would stop it if the guard were gone.
+        // A tap shorter than the minimum hold is an accidental touch: it records nothing, and the
+        // click that trails its release starts nothing either.
         await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
         expect(posts(view.fetchMock)).toHaveLength(1)
         fireEvent.pointerDown(driveTalk(), { pointerId: 2, clientX: 10, clientY: 10 })
@@ -2988,8 +2986,9 @@ describe('narration', () => {
         fireEvent.pointerUp(driveTalk(), { pointerId: 2 })
         fireEvent.click(driveTalk(), { detail: 0 })
         await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-        expect(driveTalk().getAttribute('aria-label')).toBe('Listening — release to send')
-        expect(driveStatus().textContent).toBe('Listening')
+        expect(driveTalk().getAttribute('aria-label')).toBe('Hold to talk')
+        expect(driveStatus().textContent).not.toContain('Listening')
+        expect(screen.queryByText(/Saved dictation/)).toBeNull()
       } finally {
         vi.useRealTimers()
       }

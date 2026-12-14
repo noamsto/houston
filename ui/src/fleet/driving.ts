@@ -75,6 +75,23 @@ export interface DriveInput {
   liveWorkers: number
 }
 
+/** When the current working stretch began, in ms: kept across running, thinking and tool
+ *  changes, dropped on idle or blocked. A stretch already under way when first seen starts at
+ *  the server's `since`, unless that is in the future (the phone's clock is behind): then it
+ *  is unknown, and one entered while watching starts at the phone's own clock. */
+export function workingStart(prev: number | null | undefined, state: string, since: number | undefined, nowMs: number, seen: boolean): number | null {
+  if (!WORKING_STATES.has(state)) return null
+  if (prev !== undefined && prev !== null) return prev
+  if (seen) return nowMs
+  return since !== undefined && since * 1000 <= nowMs ? since * 1000 : null
+}
+
+/** Seconds of working time to show, or undefined (hide the clock) when unknown or negative. */
+export function workingSeconds(start: number | null, nowMs: number): number | undefined {
+  if (start === null || nowMs < start) return undefined
+  return (nowMs - start) / 1000
+}
+
 /** `m:ss`, or `h:mm:ss` from the hour. */
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))

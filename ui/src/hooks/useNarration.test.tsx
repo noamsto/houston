@@ -475,6 +475,37 @@ describe('useNarration forced (driving mode)', () => {
   })
 })
 
+describe('useNarration replies that land around a recording', () => {
+  it('queues a reply that lands while the owner records and reads it when the recording ends, even if the next turn already works', async () => {
+    const m = mount({ forced: true })
+    m.update({ hold: true })
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(2000)
+    expect(player().play).not.toHaveBeenCalled()
+    expect(m.result.current.waiting).toBe(1)
+
+    // The send put the run back to work before the hold lifted.
+    m.update({ runState: 'running', hold: false })
+    await advance(0)
+    expect(ids(player())).toEqual(['a'])
+  })
+
+  it('queues a reply that lands while the clip is sending, behind the hold, and reads every one in order', async () => {
+    const m = mount({ forced: true, runState: 'idle' })
+    m.update({ hold: true, items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(700)
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(player().play).not.toHaveBeenCalled()
+
+    m.update({ hold: false })
+    await advance(0)
+    expect(ids(player())).toEqual(['a'])
+    await finishPlay(player())
+    expect(ids(player())).toEqual(['a', 'b'])
+  })
+})
+
 describe('useNarration identity changes', () => {
   it('a new epoch stops playback, clears the queue and forgets what was narrated', async () => {
     const m = mount()

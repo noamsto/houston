@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, type MouseEvent } from 'react'
-import { useVoiceTalk, type VoiceTalkMechanics } from './useVoiceTalk'
+import { MIN_HOLD_MS, useVoiceTalk, type VoiceTalkMechanics } from './useVoiceTalk'
 import { graceSeconds } from './voiceTalk'
 import { setSuperAgentNameForTest } from '../api/mode'
 import { readPendingInput } from '../api/terminal'
@@ -262,6 +262,84 @@ describe('useVoiceTalk', () => {
       act(() => probe.mechanics?.act.sendNow())
       await settle()
       expect(n.skip).toHaveBeenCalledTimes(1)
+    })
+
+    const down = (id = 1) => fireEvent.pointerDown(talk(), { pointerId: id, clientX: 10, clientY: 10 })
+
+    it('resumes a clip it paused for the recording once the message is sent, and never skips it', async () => {
+      const n = narration({ listening: true, state: { id: 'a1', phase: 'playing' } })
+      const onSend = vi.fn().mockResolvedValue(null)
+      const view = renderBar({ narration: n, onSend, mode: 'driving' })
+      down()
+      expect(n.pause).toHaveBeenCalledTimes(1)
+      await tick(400)
+      // The recorder reports itself on in the next render.
+      voice.listening = true
+      view.update({})
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      await say()
+      expect(n.resume).not.toHaveBeenCalled()
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(n.resume).toHaveBeenCalledTimes(1)
+      expect(n.skip).not.toHaveBeenCalled()
+    })
+
+    it('resumes a clip it paused when the recording is cancelled, and leaves a pause the owner chose alone', async () => {
+      const n = narration({ listening: true, state: { id: 'a1', phase: 'loading' } })
+      renderBar({ narration: n, mode: 'driving' })
+      down()
+      fireEvent.pointerCancel(talk(), { pointerId: 1 })
+      expect(n.pause).toHaveBeenCalledTimes(1)
+      expect(n.resume).toHaveBeenCalledTimes(1)
+      cleanup()
+
+      const own = narration({ listening: true, state: { id: 'a1', phase: 'paused' } })
+      renderBar({ narration: own, mode: 'driving' })
+      down()
+      fireEvent.pointerCancel(talk(), { pointerId: 1 })
+      expect(own.resume).not.toHaveBeenCalled()
+    })
+
+    it('treats a driving press shorter than the minimum hold as a touch: nothing is recorded, sent or reported', async () => {
+      const n = narration({ listening: true, state: { id: 'a1', phase: 'playing' } })
+      const onSend = vi.fn().mockResolvedValue(null)
+      const onHold = vi.fn()
+      renderBar({ narration: n, onSend, onHold, mode: 'driving' })
+      down()
+      await tick(MIN_HOLD_MS - 50)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      await settle()
+      expect(voice.cancel).toHaveBeenCalledTimes(1)
+      expect(onHold).toHaveBeenLastCalledWith(false)
+      expect(n.resume).toHaveBeenCalledTimes(1)
+      expect(onSend).not.toHaveBeenCalled()
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+      // The click that trails the release starts nothing.
+      voice.toggle = vi.fn()
+      fireEvent.click(talk(), { detail: 0 })
+      expect(voice.toggle).not.toHaveBeenCalled()
+    })
+
+    it('stops and transcribes a driving press held for the minimum, and keeps the composer tap toggle', async () => {
+      const view = renderBar({ narration: on(), mode: 'driving' })
+      down()
+      voice.listening = true
+      view.update({})
+      await tick(MIN_HOLD_MS)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(voice.toggle).toHaveBeenCalledTimes(2)
+      cleanup()
+
+      voice.toggle = vi.fn()
+      voice.listening = false
+      renderBar({ narration: on() })
+      down()
+      await tick(MIN_HOLD_MS - 50)
+      fireEvent.pointerUp(talk(), { pointerId: 1 })
+      expect(voice.cancel).not.toHaveBeenCalled()
+      expect(voice.toggle).toHaveBeenCalledTimes(1)
     })
 
     it('leaves a clip that is not paused alone when a message is sent, and sounds no error cue outside driving', async () => {

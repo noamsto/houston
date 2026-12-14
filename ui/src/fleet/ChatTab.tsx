@@ -816,7 +816,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
       {drivingOn ? (
         // `drivingOn` swaps the composer for the overlay, which `talkBlocked` covers from
         // the run's data (the wizard the mode unmounts cannot report itself any more).
-        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} now={now} />
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} />
       ) : (
         <>
           <div className="chat-timeline-wrap">
