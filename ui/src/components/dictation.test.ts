@@ -17,8 +17,8 @@ class FakeRecorder {
   mimeType: string
   ondataavailable: ((e: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
-  options: { mimeType?: string } | undefined
-  constructor(_stream: MediaStream, options?: { mimeType?: string }) {
+  options: { mimeType?: string; audioBitsPerSecond?: number } | undefined
+  constructor(_stream: MediaStream, options?: { mimeType?: string; audioBitsPerSecond?: number }) {
     this.options = options
     this.mimeType = options?.mimeType ?? ''
     FakeRecorder.instances.push(this)
@@ -73,6 +73,14 @@ afterEach(() => {
   resetPendingClipsForTest()
   localStorage.clear()
   vi.unstubAllGlobals()
+})
+
+describe('recording', () => {
+  it('asks the recorder for a speech-grade bitrate to keep the upload small', async () => {
+    await recordClip('chat:A')
+
+    expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/webm', audioBitsPerSecond: 24000 })
+  })
 })
 
 describe('a failed transcription', () => {

@@ -127,7 +127,7 @@ func TestClipNoSuchPart(t *testing.T) {
 	text := prose(80)
 	parts, _ := Speakable(text)
 
-	for _, part := range []int{len(parts) + 1, len(parts) + 3, -1} {
+	for _, part := range []int{len(parts) + 2, len(parts) + 3, -1} {
 		if _, err := n.Clip(context.Background(), text, part, ""); !errors.Is(err, ErrNoSuchPart) {
 			t.Fatalf("part %d: err = %v, want ErrNoSuchPart", part, err)
 		}
@@ -160,7 +160,7 @@ func TestClipETag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := len(parts) + 1; clip.Parts != want {
+	if want := len(parts) + len(partRamp); clip.Parts != want {
 		t.Fatalf("Parts = %d, want %d", clip.Parts, want)
 	}
 	if len(clip.ETag) != 34 || !strings.HasPrefix(clip.ETag, `"`) || !strings.HasSuffix(clip.ETag, `"`) {
@@ -192,7 +192,7 @@ func TestClipETag(t *testing.T) {
 		t.Fatal(err)
 	}
 	grownParts, _ := Speakable(prose(40))
-	if want := len(grownParts) + 1; grown.Parts != want {
+	if want := len(grownParts) + len(partRamp); grown.Parts != want {
 		t.Fatalf("grown Parts = %d, want %d", grown.Parts, want)
 	}
 	if grown.NotModified || grown.ETag == clip.ETag {
@@ -218,13 +218,13 @@ func TestClipTruncated(t *testing.T) {
 	text := prose(300)
 	parts, _ := Speakable(text)
 
-	// The served count is one higher than Speakable's: the last served index is
-	// len(parts), the truncated Speakable part with its note.
-	clip, err := n.Clip(context.Background(), text, len(parts), "")
+	// The served count is len(partRamp) higher than Speakable's: the last served
+	// index is len(parts)+1, the truncated Speakable part with its note.
+	clip, err := n.Clip(context.Background(), text, len(parts)+1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := len(parts) + 1; clip.Parts != want || !clip.Truncated {
+	if want := len(parts) + len(partRamp); clip.Parts != want || !clip.Truncated {
 		t.Fatalf("Parts %d, Truncated %v; want %d, true", clip.Parts, clip.Truncated, want)
 	}
 	if !strings.HasSuffix(spokenText(t, up), wantNote) {
@@ -304,10 +304,10 @@ func TestClipFirstPartIsShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := utf8.RuneCountInString(spokenText(t, up)); got > firstPartRunes {
-		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, firstPartRunes)
+	if got := utf8.RuneCountInString(spokenText(t, up)); got > partRamp[0] {
+		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, partRamp[0])
 	}
-	if want := len(parts) + 1; first.Parts != want {
+	if want := len(parts) + len(partRamp); first.Parts != want {
 		t.Fatalf("Parts = %d, want %d (Speakable gives %d)", first.Parts, want, len(parts))
 	}
 
@@ -317,6 +317,11 @@ func TestClipFirstPartIsShort(t *testing.T) {
 			t.Fatalf("part %d: %v", p, err)
 		}
 		walk = append(walk, spokenText(t, up))
+		if p < len(partRamp) {
+			if got := utf8.RuneCountInString(walk[p]); got > partRamp[p] {
+				t.Fatalf("part %d speaks %d runes, want ≤ %d", p, got, partRamp[p])
+			}
+		}
 	}
 	got := strings.Join(strings.Fields(strings.Join(walk, " ")), " ")
 	want := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
@@ -397,13 +402,13 @@ func TestClipServesPartZeroWithoutLaterParts(t *testing.T) {
 	if first == "" {
 		t.Fatal("the upstream request carried no text")
 	}
-	if got := utf8.RuneCountInString(first); got > firstPartRunes {
-		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, firstPartRunes)
+	if got := utf8.RuneCountInString(first); got > partRamp[0] {
+		t.Fatalf("the first part speaks %d runes, want ≤ %d", got, partRamp[0])
 	}
 }
 
 // TestSplitFirstPart pins the hard-cut fallback of the first-part split: when
-// no sentence boundary fits under firstPartRunes, the head is cut inside a
+// no sentence boundary fits under partRamp[0], the head is cut inside a
 // sentence and the two halves still carry every word of p.
 func TestSplitFirstPart(t *testing.T) {
 	tests := []struct {
@@ -413,16 +418,16 @@ func TestSplitFirstPart(t *testing.T) {
 	}{
 		{
 			// One 601-rune token with no spaces: no sentence boundary, no
-			// whitespace to cut at, so the head is exactly firstPartRunes.
+			// whitespace to cut at, so the head is exactly partRamp[0].
 			name: "one long token",
 			p:    strings.Repeat("x", 601),
 			ok:   true,
 		},
 		{
-			// 201 runes: rune 200 is a space and the last rune is its own
+			// partRamp[0]+1 runes: rune partRamp[0] is a space and the last rune is its own
 			// token, so the cut drops the space and leaves a one-rune tail.
 			name: "one-rune tail after the cut",
-			p:    strings.Repeat("a", 199) + " b",
+			p:    strings.Repeat("a", partRamp[0]-1) + " b",
 			ok:   true,
 		},
 		{
@@ -432,13 +437,13 @@ func TestSplitFirstPart(t *testing.T) {
 			ok:   true,
 		},
 		{
-			// At the cap: nothing to split.
+			// At the first cap: nothing to split.
 			name: "exactly at the cap",
-			p:    strings.Repeat("b", 200),
+			p:    strings.Repeat("b", partRamp[0]),
 			ok:   false,
 		},
 		{
-			// Well under the cap: nothing to split.
+			// Well under the first cap: nothing to split.
 			name: "short",
 			p:    strings.Repeat("c", 40),
 			ok:   false,
@@ -447,10 +452,10 @@ func TestSplitFirstPart(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := utf8.RuneCountInString(tt.p); got > 0 && tt.ok && got <= firstPartRunes {
+			if got := utf8.RuneCountInString(tt.p); got > 0 && tt.ok && got <= partRamp[0] {
 				t.Fatalf("the fixture is %d runes, too short to force a split", got)
 			}
-			head, tail, ok := splitFirstPart(tt.p)
+			head, tail, ok := splitFirstPart(tt.p, partRamp[0])
 			if ok != tt.ok {
 				t.Fatalf("splitFirstPart(%d runes) ok = %v, want %v (head %q, tail %q)",
 					utf8.RuneCountInString(tt.p), ok, tt.ok, head, tail)
@@ -461,16 +466,16 @@ func TestSplitFirstPart(t *testing.T) {
 				if len(parts) != 1 {
 					t.Fatalf("partsFor(%d runes) = %d parts, want 1", utf8.RuneCountInString(tt.p), len(parts))
 				}
-				if got := utf8.RuneCountInString(parts[0]); got > firstPartRunes {
-					t.Fatalf("the single part is %d runes, want ≤ %d", got, firstPartRunes)
+				if got := utf8.RuneCountInString(parts[0]); got > partRamp[0] {
+					t.Fatalf("the single part is %d runes, want ≤ %d", got, partRamp[0])
 				}
 				if got, want := strings.Join(strings.Fields(parts[0]), " "), strings.Join(strings.Fields(tt.p), " "); got != want {
 					t.Fatalf("the single part reads %q, want %q", got, want)
 				}
 				return
 			}
-			if got := utf8.RuneCountInString(head); got > firstPartRunes {
-				t.Fatalf("head = %d runes, want ≤ %d", got, firstPartRunes)
+			if got := utf8.RuneCountInString(head); got > partRamp[0] {
+				t.Fatalf("head = %d runes, want ≤ %d", got, partRamp[0])
 			}
 			if head == "" || tail == "" {
 				t.Fatalf("head %q, tail %q; want both non-empty", head, tail)
@@ -494,4 +499,56 @@ func TestClipUpstreamError(t *testing.T) {
 	if ue := upstreamErr(t, err); ue.Timeout {
 		t.Fatalf("err = %v, want a non-timeout UpstreamError", err)
 	}
+}
+
+func TestPartsForRamp(t *testing.T) {
+	lens := func(parts []string) []int {
+		out := make([]int, len(parts))
+		for i, p := range parts {
+			out[i] = utf8.RuneCountInString(p)
+		}
+		return out
+	}
+	words := func(parts []string) string { return strings.Join(strings.Fields(strings.Join(parts, " ")), " ") }
+
+	t.Run("long first part ramps", func(t *testing.T) {
+		text := prose(80)
+		base, _ := Speakable(text)
+		parts, _ := partsFor(text)
+		if len(parts) != len(base)+len(partRamp) {
+			t.Fatalf("got %d parts %v, want %d", len(parts), lens(parts), len(base)+len(partRamp))
+		}
+		for i, limit := range partRamp {
+			if got := utf8.RuneCountInString(parts[i]); got > limit {
+				t.Fatalf("part %d = %d runes, want ≤ %d", i, got, limit)
+			}
+		}
+		if got, want := words(parts), words(base); got != want {
+			t.Fatalf("words changed: %q, want %q", got, want)
+		}
+	})
+
+	t.Run("medium reply is one head and a remainder", func(t *testing.T) {
+		text := strings.TrimSpace(strings.Repeat("Alpha beta gamma delta. ", 11))
+		if got := utf8.RuneCountInString(text); got < 250 || got > partRamp[0]+partRamp[1] {
+			t.Fatalf("fixture is %d runes, want about 250", got)
+		}
+		parts, _ := partsFor(text)
+		if len(parts) != 2 {
+			t.Fatalf("got %d parts %v, want 2", len(parts), lens(parts))
+		}
+		if h, r := utf8.RuneCountInString(parts[0]), utf8.RuneCountInString(parts[1]); h > partRamp[0] || r > partRamp[1] {
+			t.Fatalf("lengths %d, %d; want ≤ %d, ≤ %d", h, r, partRamp[0], partRamp[1])
+		}
+		if got, want := words(parts), words([]string{text}); got != want {
+			t.Fatalf("words changed: %q, want %q", got, want)
+		}
+	})
+
+	t.Run("short reply stays whole", func(t *testing.T) {
+		parts, _ := partsFor(strings.Repeat("c", partRamp[0]))
+		if len(parts) != 1 {
+			t.Fatalf("got %d parts, want 1", len(parts))
+		}
+	})
 }

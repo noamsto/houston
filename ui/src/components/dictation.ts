@@ -303,7 +303,8 @@ async function startClip(handle: DictationHandle, label: string, generation: num
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const type = RECORDING_TYPES.find((t) => MediaRecorder.isTypeSupported(t))
-    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
+    // Speech stays intelligible at 24 kbps Opus; the browser default is several times larger to upload.
+    const recorder = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 24_000 })
     const chunks: Blob[] = []
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data)

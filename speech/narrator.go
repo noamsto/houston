@@ -55,32 +55,43 @@ func (n *Narrator) SetLexicon(l *Lexicon) {
 	n.lex = l
 }
 
-// firstPartRunes caps the first spoken part. A part may hold MaxPartRunes,
-// about forty seconds of speech, and the first clip cannot play until the
-// model has generated all of it.
-const firstPartRunes = 200
+// partRamp caps the leading served parts. The first clip cannot play until the
+// model has generated all of it, while a later part's synthesis hides behind
+// the previous part's playback, so each cap may be larger than the last. A part
+// may hold MaxPartRunes, about forty seconds of speech.
+var partRamp = []int{100, 300}
 
 // partsFor returns the parts to serve: Speakable's parts, its first part split
-// under firstPartRunes (cut rule: splitFirstPart's) when longer. Splitting makes
-// the served count one higher than Speakable's, so it may exceed MaxParts;
-// words and order are unchanged.
+// along partRamp (cut rule: splitFirstPart's) when longer. Splitting makes the
+// served count up to len(partRamp) higher than Speakable's, so it may exceed
+// MaxParts; words and order are unchanged.
 func partsFor(text string) ([]string, bool) {
 	parts, truncated := Speakable(text)
-	if len(parts) == 0 || utf8.RuneCountInString(parts[0]) <= firstPartRunes {
+	if len(parts) == 0 {
 		return parts, truncated
 	}
-	head, tail, ok := splitFirstPart(parts[0])
-	if !ok {
-		return parts, truncated
+	var out []string
+	rest := parts[0]
+	for _, limit := range partRamp {
+		if utf8.RuneCountInString(rest) <= limit {
+			break
+		}
+		head, tail, ok := splitFirstPart(rest, limit)
+		if !ok {
+			break
+		}
+		out = append(out, head)
+		rest = tail
 	}
-	return append([]string{head, tail}, parts[1:]...), truncated
+	out = append(out, rest)
+	return append(out, parts[1:]...), truncated
 }
 
-// splitFirstPart cuts p into a head of at most firstPartRunes runes and the
+// splitFirstPart cuts p into a head of at most limit runes and the
 // remaining tail, preferring a sentence boundary and falling back to a hard
 // cut when not even the first sentence fits. It reports false when either side
 // would be empty.
-func splitFirstPart(p string) (head, tail string, ok bool) {
+func splitFirstPart(p string, limit int) (head, tail string, ok bool) {
 	var kept, rest []string
 	used := 0
 	for _, s := range sentences(p) {
@@ -88,7 +99,7 @@ func splitFirstPart(p string) (head, tail string, ok bool) {
 		if len(kept) > 0 {
 			n++ // the space joining it to the words before
 		}
-		if len(rest) == 0 && used+n <= firstPartRunes {
+		if len(rest) == 0 && used+n <= limit {
 			kept = append(kept, s)
 			used += n
 			continue
@@ -96,7 +107,7 @@ func splitFirstPart(p string) (head, tail string, ok bool) {
 		rest = append(rest, s)
 	}
 	if len(kept) == 0 {
-		h, left := cutAt([]rune(p), firstPartRunes)
+		h, left := cutAt([]rune(p), limit)
 		head, tail = strings.TrimSpace(string(h)), strings.TrimSpace(string(left))
 	} else {
 		head = strings.Join(kept, " ")
@@ -108,8 +119,9 @@ func splitFirstPart(p string) (head, tail string, ok bool) {
 	return head, tail, true
 }
 
-// Clip returns part of text as speech. The first served part is kept short
-// (see firstPartRunes), so the served count may be one higher than Speakable's.
+// Clip returns part of text as speech. The leading served parts are kept short
+// (see partRamp), so the served count may be up to len(partRamp) higher than
+// Speakable's.
 // The ETag covers the part's audio and the reply's part count and truncation,
 // which change as a streaming reply grows even when the part's own words do
 // not. ifNoneMatch equal to the ETag (or its weak form) returns NotModified

@@ -35,6 +35,8 @@ const (
 // holds the key.
 type UpstreamError struct {
 	Timeout bool
+	// Status is the HTTP status of a non-2xx reply, 0 for any other failure.
+	Status  int
 	Message string
 }
 
@@ -130,6 +132,12 @@ type transcribeRequest struct {
 	System string `json:"system_instruction,omitempty"`
 	Input  []any  `json:"input"`
 	Store  bool   `json:"store"`
+
+	GenerationConfig *generationConfig `json:"generation_config,omitempty"`
+}
+
+type generationConfig struct {
+	ThinkingLevel string `json:"thinking_level"`
 }
 
 type interaction struct {
@@ -237,15 +245,16 @@ func severalParts() *UpstreamError {
 
 // Transcribe returns the text of clip (of mimeType) as the model hears it
 // under the system instruction and prompt. A completed reply without text is
-// "": the system instruction asks for no output on silence.
-func (g *Gemini) Transcribe(ctx context.Context, model, mimeType string, clip []byte, system, prompt string) (string, error) {
-	text, _, _, err := g.TranscribeTimed(ctx, model, mimeType, clip, system, prompt)
+// "": the system instruction asks for no output on silence. A non-empty
+// thinking is the model's thinking_level; empty leaves the model default.
+func (g *Gemini) Transcribe(ctx context.Context, model, mimeType string, clip []byte, system, prompt, thinking string) (string, error) {
+	text, _, _, err := g.TranscribeTimed(ctx, model, mimeType, clip, system, prompt, thinking)
 	return text, err
 }
 
 // TranscribeTimed is Transcribe, reporting the encode (base64 of the clip and
 // the JSON marshal of the request body) and the upstream call separately.
-func (g *Gemini) TranscribeTimed(ctx context.Context, model, mimeType string, clip []byte, system, prompt string) (text string, encode, upstream time.Duration, err error) {
+func (g *Gemini) TranscribeTimed(ctx context.Context, model, mimeType string, clip []byte, system, prompt, thinking string) (text string, encode, upstream time.Duration, err error) {
 	encodeStart := time.Now()
 	req := transcribeRequest{
 		Model:  model,
@@ -254,6 +263,9 @@ func (g *Gemini) TranscribeTimed(ctx context.Context, model, mimeType string, cl
 			textPart{Type: "text", Text: prompt},
 			audioPart{Type: "audio", Data: base64.StdEncoding.EncodeToString(clip), MimeType: mimeType},
 		},
+	}
+	if thinking != "" {
+		req.GenerationConfig = &generationConfig{ThinkingLevel: thinking}
 	}
 	payload, err := json.Marshal(req)
 	encode = time.Since(encodeStart)
@@ -316,7 +328,7 @@ func (g *Gemini) send(ctx context.Context, payload []byte, limit int64) (*intera
 		if detail := upstreamMessage(raw, g.key); detail != "" {
 			msg += ": " + detail
 		}
-		return nil, &UpstreamError{Message: msg}
+		return nil, &UpstreamError{Status: resp.StatusCode, Message: msg}
 	}
 	if int64(len(raw)) > limit {
 		return nil, &UpstreamError{Message: "speech endpoint response too large"}

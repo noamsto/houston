@@ -502,6 +502,7 @@ func TestTranscribeLogsTiming(t *testing.T) {
 		bytes   int
 		runes   int
 		encode  bool // the encode stage must be a non-zero duration
+		retried bool
 	}
 	check := func(t *testing.T, before string, want wantLine) {
 		t.Helper()
@@ -510,7 +511,7 @@ func TestTranscribeLogsTiming(t *testing.T) {
 			t.Fatalf("got %d transcribe lines for one request, want 1: %q", len(lines), buf.String())
 		}
 		line := lines[0]
-		for _, key := range []string{"backend", "bytes", "recv", "prompt", "encode", "upstream", "total", "status", "runes"} {
+		for _, key := range []string{"backend", "bytes", "recv", "prompt", "encode", "upstream", "total", "status", "runes", "retried"} {
 			if v, ok := line[key]; !ok || v == "" {
 				t.Errorf("line has no %s: %q", key, line)
 			}
@@ -520,6 +521,7 @@ func TestTranscribeLogsTiming(t *testing.T) {
 			"bytes":   strconv.Itoa(want.bytes),
 			"status":  strconv.Itoa(want.status),
 			"runes":   strconv.Itoa(want.runes),
+			"retried": strconv.FormatBool(want.retried),
 		} {
 			if got := line[key]; got != wantVal {
 				t.Errorf("line %s = %q, want %q", key, got, wantVal)
@@ -575,6 +577,23 @@ func TestTranscribeLogsTiming(t *testing.T) {
 		check(t, before, wantLine{
 			backend: "gemini", status: http.StatusOK,
 			bytes: len(clip), runes: utf8.RuneCountInString(transcript), encode: true,
+		})
+	})
+
+	t.Run("gemini thinking rejected", func(t *testing.T) {
+		up := &thinkingUpstream{reject: func(b string) bool { return strings.Contains(b, "thinking_level") }}
+		srv := httptest.NewServer(up)
+		defer srv.Close()
+		s := newReplyServer(t, nil)
+		s.auth.token = transcribeToken
+		s.transcribe = newThinkingBackend(t, srv.URL, "low")
+		before := buf.String()
+		if rec := serve(s, transcribeRequest("POST", "audio/webm", clip)); rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		check(t, before, wantLine{
+			backend: "gemini", status: http.StatusOK,
+			bytes: len(clip), runes: utf8.RuneCountInString("hello"), encode: true, retried: true,
 		})
 	})
 

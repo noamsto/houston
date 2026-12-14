@@ -58,6 +58,7 @@ houston listens on `127.0.0.1:9090` by default. On first run it writes a random 
 | `-gemini-tts-voice` | `Sulafat` | Prebuilt voice for narration |
 | `-gemini-tts-voice-gender` | from `-gemini-tts-voice` | The voice's grammatical gender, `f` or `m`, stamped on Talk messages (`[voice f] `) so the agent can refer to itself correctly; empty looks it up from the voice, else unknown |
 | `-gemini-transcribe-model` | `gemini-4-hydrogen` | Model that transcribes dictation; empty turns Gemini dictation off and keeps narration |
+| `-gemini-transcribe-thinking` | `low` | `thinking_level` sent with each Gemini dictation clip (`minimal`, `low`, `medium`, `high`; anything else is rejected at startup); empty leaves the model default. An endpoint that rejects the field is retried once without it |
 | `-super-name` | `Garage` | Display name of the super agent in the UI and the dictation vocabulary |
 | `-claude-mod` | on | Listen for the read-only Claude Code mod's records |
 | `-debug` | off | Debug logging |
