@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { SavedClipNote } from '../components/ComposerControls'
+import { dictation } from '../components/dictation'
 import type { Run } from '../api/runs'
 import type { useNarration } from '../hooks/useNarration'
 import { useWakeLock } from '../hooks/useWakeLock'
 import type { AssistantItem } from './chatModel'
 import { DRIVING_VOICE_MODE, driveStatus } from './driving'
+import { WORKING_STATES } from './narration'
 import { useVoiceTalk } from './useVoiceTalk'
 
 interface DrivingViewProps {
@@ -22,24 +25,21 @@ interface DrivingViewProps {
   onExit: () => void
 }
 
-const FOCUSABLE = 'button:not([disabled]), [href], input, textarea, [tabindex]:not([tabindex="-1"])'
-
-/** `aria-modal` promises an inert background that nothing enforces here, so Tab
- *  wraps first ⇄ last over the mode's own controls instead of walking out to
- *  the chat behind it. */
-function trapTab(e: React.KeyboardEvent<HTMLDivElement>, root: HTMLElement | null) {
-  if (e.key !== 'Tab' || !root) return
-  const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))
-  if (items.length === 0) return
-  const first = items[0]
-  const last = items[items.length - 1]
-  const target = e.target as HTMLElement
-  // At the far end (or already outside the dialog): send Tab to the other end.
-  const atEnd = e.shiftKey ? target === first : target === last
-  if (atEnd || !items.includes(target)) {
-    e.preventDefault()
-    ;(e.shiftKey ? last : first).focus()
-  }
+/** The overlay is a modal `<dialog>`: the top layer paints it above every
+ *  ancestor's stacking and clipping (an iOS home-screen web app otherwise draws
+ *  the shell's tab bar over a fixed overlay and routes taps to it), and makes the
+ *  rest of the page inert. Esc leaves the mode like the Exit button. */
+function DriveDialog({ onExit, children }: { onExit: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    if (dialog && !dialog.open) dialog.showModal()
+  }, [])
+  return (
+    <dialog ref={ref} className="drive" aria-label="Driving mode" onCancel={(e) => { e.preventDefault(); onExit() }}>
+      {children}
+    </dialog>
+  )
 }
 
 /** Full-screen, eyes-off Chat view for one run: the last reply large, a status
@@ -55,23 +55,23 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   // Exit after mount instead of relying on autoFocus during mount.
   const exitRef = useRef<HTMLButtonElement>(null)
   useEffect(() => { exitRef.current?.focus() }, [])
-  const rootRef = useRef<HTMLDivElement>(null)
+  const saved = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot).pending
 
   // `useVoiceTalk` returns null when it is disabled; TS cannot narrow on `voiceOn`.
   if (!talk) {
     return (
-      <div ref={rootRef} className="drive" role="dialog" aria-modal="true" aria-label="Driving mode" onKeyDown={(e) => trapTab(e, rootRef.current)}>
+      <DriveDialog onExit={onExit}>
         <div className="drive-header">
           <h1 className="drive-title">Driving</h1>
           <button type="button" className="drive-exit" ref={exitRef} onClick={onExit}>Exit</button>
         </div>
         <p className="drive-note" role="status">Voice controls are not available for this run — exit to review it.</p>
-      </div>
+      </DriveDialog>
     )
   }
 
   const mechanics = talk.mechanics
-  const status = driveStatus({ stage: mechanics.stage, count: mechanics.count, speaking: narration.state.phase === 'playing' })
+  const status = driveStatus({ stage: mechanics.stage, count: mechanics.count, speaking: narration.state.phase === 'playing', loading: narration.state.phase === 'loading', working: WORKING_STATES.has(run.state) })
   const sending = mechanics.stage === 'sending'
   const panel = mechanics.stage === 'grace' || mechanics.stage === 'held' || sending || mechanics.stage === 'failed'
   const talkLabel = mechanics.recording ? 'Listening — release to send' : mechanics.busy ? 'Transcribing…' : 'Hold to talk'
@@ -85,7 +85,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   }
 
   return (
-    <div ref={rootRef} className="drive" role="dialog" aria-modal="true" aria-label="Driving mode" onKeyDown={(e) => trapTab(e, rootRef.current)}>
+    <DriveDialog onExit={exit}>
       <div className="drive-header">
         <h1 className="drive-title">Driving</h1>
         <button type="button" className="drive-exit" ref={exitRef} onClick={exit}>Exit</button>
@@ -101,13 +101,23 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
         {/* Without a Gemini key `narration.play` returns at once and `stop` has nothing
             to stop, so both buttons would do nothing at all — the owner gets no signal
             that replies will not be spoken. */}
-        <button type="button" className="drive-btn" onClick={narration.stop} disabled={!narrationEnabled || narration.state.phase !== 'playing'}>Stop speaking</button>
+        <button type="button" className="drive-btn" onClick={narration.stop} disabled={!narrationEnabled || (narration.state.phase !== 'playing' && narration.state.phase !== 'loading')}>Stop speaking</button>
         <button type="button" className="drive-btn" onClick={() => { if (latest) narration.play(latest) }} disabled={!narrationEnabled || !latest}>Replay last reply</button>
       </div>
 
       {/* Only once the capability is known: a narration-capable server would otherwise
           wear the "unavailable" note for the one round trip it takes to answer. */}
       {narrationKnown && !narrationEnabled && <p className="drive-note" role="status">Narration is unavailable on this server — replies are not spoken</p>}
+
+      {saved.map((clip) => (
+        <SavedClipNote
+          key={clip.id}
+          large
+          label={clip.label}
+          onRetry={() => void dictation.retryPending(clip.id)}
+          onDiscard={() => void dictation.discardPending(clip.id)}
+        />
+      ))}
 
       {panel && (
         <div className="drive-panel">
@@ -143,6 +153,6 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
         <span className="drive-glyph" aria-hidden="true">🎤</span>
         <span className="drive-talk-label">{talkLabel}</span>
       </button>
-    </div>
+    </DriveDialog>
   )
 }

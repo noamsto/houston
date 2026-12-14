@@ -2426,7 +2426,10 @@ describe('narration', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
-      expect(screen.getByRole('dialog', { name: 'Driving mode' }).getAttribute('aria-modal')).toBe('true')
+      // A modal <dialog> in the top layer, not a fixed div inside the run detail's scroller.
+      const overlay = screen.getByRole('dialog', { name: 'Driving mode' }) as HTMLDialogElement
+      expect(overlay.tagName).toBe('DIALOG')
+      expect(overlay.open).toBe(true)
       // The chat behind the overlay leaves the tab order, toggle included.
       expect(screen.queryByRole('button', { name: 'Driving' })).toBeNull()
       expect(composerTalk()).toBeNull()
@@ -2447,6 +2450,66 @@ describe('narration', () => {
       expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
       expect(listen().getAttribute('aria-pressed')).toBe('true')
       expect(screen.getByRole('button', { name: 'Driving' }).getAttribute('aria-pressed')).toBe('false')
+    })
+
+    it('shows a saved offline clip inside the overlay with Retry and Discard that act', async () => {
+      const clip = { id: 'c1', key: 'chat:r1', label: 'moss', createdAt: 1, size: 10 }
+      const snap = { ...dictation.getSnapshot(), pending: [clip] }
+      const spies = [
+        vi.spyOn(dictation, 'getSnapshot').mockReturnValue(snap),
+        vi.spyOn(dictation, 'retryPending').mockResolvedValue(),
+        vi.spyOn(dictation, 'discardPending').mockResolvedValue(),
+      ]
+      try {
+        await renderReady(superRun, { page: page('e1', turn) })
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+
+        const overlay = screen.getByRole('dialog', { name: 'Driving mode' })
+        const note = within(overlay).getByRole('status', { name: 'Saved dictation for moss' })
+        expect(note.textContent).toContain('Saved offline')
+        const retryBtn = within(note).getByRole('button', { name: 'Retry' })
+        expect(retryBtn.className).toContain('drive-btn')
+        fireEvent.click(retryBtn)
+        expect(spies[1]).toHaveBeenCalledWith('c1')
+        fireEvent.click(within(note).getByRole('button', { name: 'Discard' }))
+        expect(spies[2]).toHaveBeenCalledWith('c1')
+      } finally {
+        cleanup()
+        spies.forEach((spy) => spy.mockRestore())
+      }
+    })
+
+    it('says Loading while a reply clip is fetched and keeps Stop enabled', async () => {
+      speech.enabled = true
+      speech.part.mockReturnValue(new Promise(() => {}))
+      await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      const stop = screen.getByRole('button', { name: 'Stop speaking' }) as HTMLButtonElement
+      expect(stop.disabled).toBe(true)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Replay last reply' }))
+      await waitFor(() => expect(driveStatus().textContent).toBe('Loading'))
+      expect(stop.disabled).toBe(false)
+    })
+
+    it('shows Working in the status line while the run is mid-turn', async () => {
+      const view = await renderReady({ ...superRun, state: 'idle' }, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      expect(driveStatus().textContent).toBe('Idle')
+      view.rerender(<ChatTab run={{ ...view.run, state: 'running' }} now={now} />)
+      expect(driveStatus().textContent).toBe('Working')
+    })
+
+    it('re-pins the chat to the latest message when driving is left', async () => {
+      const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+      try {
+        const { container } = await renderReady(superRun, { page: page('e1', turn) })
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Exit' }))
+        expect((container.querySelector('.chat-timeline') as HTMLElement).scrollTop).toBe(1000)
+      } finally {
+        height.mockRestore()
+      }
     })
 
     it('narrates a reply that arrives while driving is on, and nothing while it is off', async () => {
@@ -2746,26 +2809,17 @@ describe('narration', () => {
       }
     })
 
-    it('traps Tab inside the overlay and gives focus back to the toggle on exit', async () => {
+    it('focuses Exit on entry, leaves on Esc and gives focus back to the toggle', async () => {
       speech.enabled = true
       await renderReady(superRun, { page: page('e1', turn) })
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       await act(async () => {})
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Exit' }))
 
-      const exit = screen.getByRole('button', { name: 'Exit' }) as HTMLButtonElement
-      expect(document.activeElement).toBe(exit)
-      const root = document.querySelector('.drive') as HTMLElement
-      const focusables = Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, textarea, [tabindex]:not([tabindex="-1"])'))
-      const last = focusables[focusables.length - 1]
-      expect(last).toBe(driveTalk())
-
-      fireEvent.keyDown(exit, { key: 'Tab', shiftKey: true })
-      expect(document.activeElement).toBe(last)
-      fireEvent.keyDown(last, { key: 'Tab' })
-      expect(document.activeElement).toBe(exit)
-
-      fireEvent.click(exit)
+      // A modal dialog's Esc fires `cancel`: it leaves the mode instead of closing the dialog.
+      fireEvent(document.querySelector('.drive') as HTMLElement, new Event('cancel', { cancelable: true }))
       await act(async () => {})
+      expect(screen.queryByRole('dialog', { name: 'Driving mode' })).toBeNull()
       const toggle = screen.getByRole('button', { name: 'Driving' }) as HTMLButtonElement
       expect(document.activeElement).toBe(toggle)
       expect(toggle.disabled).toBe(false)

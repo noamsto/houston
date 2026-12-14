@@ -73,8 +73,22 @@ const labelStyle: React.CSSProperties = { display: 'block', fontStyle: 'italic' 
 
 /** A dictation whose transcription failed while the clip stayed readable: it is
  *  kept and delivered to its run's draft by a retry. */
-export function SavedClipNote({ label, onRetry, onDiscard }: { label: string; onRetry: () => void; onDiscard: () => void }) {
+export function SavedClipNote({ label, onRetry, onDiscard, large }: { label: string; onRetry: () => void; onDiscard: () => void; large?: boolean }) {
   const name = label || 'another run'
+  if (large) {
+    return (
+      <div className="drive-panel" role="status" aria-label={`Saved dictation for ${name}`}>
+        <p className="drive-transcript">
+          Saved offline — will send when back online
+          {label && <span style={labelStyle}>for {label}</span>}
+        </p>
+        <div className="drive-actions">
+          <button type="button" className="drive-btn" title={`Retry the saved dictation for ${name}`} onClick={onRetry}>Retry</button>
+          <button type="button" className="drive-btn" title={`Discard the saved dictation for ${name}`} onClick={onDiscard}>Discard</button>
+        </div>
+      </div>
+    )
+  }
   return (
     <p className="chat-voice-note" role="status" aria-label={`Saved dictation for ${name}`}>
       Saved offline — will send when back online
