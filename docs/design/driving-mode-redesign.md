@@ -24,7 +24,7 @@ You see the bottom bar and the saved-clip buttons; Chromium paints the overlay o
 | B, whole-screen surface | The whole screen is the touch target; colour and sound say the state | medium |
 | C, car stereo | Transport bar plus car and headset media keys | medium to large |
 
-All three add pause and resume, a saved-offline Retry/Discard at 64 px or more inside the mode, and an "Agent activity" display (working, waiting on workers, reply ready, needs you, offline).
+All three add pause and resume, a saved-offline Retry and Discard inside the mode (72 px buttons in A, 64 px in C; in B a tap anywhere retries and Discard sits in the 56 px mirrored row), and an "Agent activity" display (working, waiting on workers, reply ready, needs you, offline).
 
 ### Minimal fix
 
@@ -167,7 +167,7 @@ Eight entries, each with its own label.
 - 412×915: idle 297, countdown 165, failed 137.
 - 390×664 (emulated): idle 159, countdown 27, failed 0.
 
-Cause (flex sizing): `.drive-talk` is `flex: 0 0 auto; min-height: 45%` (`ui/src/fleet/fleet.css:1409`), so 368 px at 844 in every state. The header, the two 64 px button rows, the status line and the gaps are `flex: none`. Only `.drive-reply` (`flex: 1 1 auto; min-height: 0`, `ui/src/fleet/fleet.css:1383-1385`) can shrink. The countdown or failed panel takes about 120 px from it.
+Cause (flex sizing): `.drive-talk` is `flex: 0 0 auto; min-height: 45%` (`ui/src/fleet/fleet.css:1409`), so 368 px at 844 in every state. The header and the status line are `flex: none` (`ui/src/fleet/fleet.css:1380`, `:1388`); the button rows, the panel and the note have no `flex: none` but cannot shrink below their content's automatic minimum size (`ui/src/fleet/fleet.css:1392`, `:1401`). Only `.drive-reply` (`flex: 1 1 auto; min-height: 0`, `ui/src/fleet/fleet.css:1383-1385`) can shrink. The countdown or failed panel takes about 120 px from it.
 
 | Idle, long reply | Countdown |
 |---|---|
@@ -234,10 +234,11 @@ What pause needs:
 1. A `paused` phase in the narration state (`ui/src/fleet/narration.ts:9`), so the view can show it and offer Resume.
 2. `pause()` = `audio.pause()` without ending the run: it keeps `audio.currentTime`, the object URL and the part position held in the closure of `narrate`.
 3. The awaited `ended` promise stays pending, so `narrate` does not advance and the pump's `await player.play(...)` (`ui/src/hooks/useNarration.ts:79-80`) holds the queue. `resume()` calls `audio.play()`.
-4. The guard in `prime()` (`ui/src/fleet/narration.ts:46`) must also return for `paused`. Otherwise the next gesture swaps the audio source to the silent clip and destroys the paused clip.
-5. A product decision for Talk: today it stops. With pause it can pause and offer resume.
-6. Leaving the mode, a new epoch or a run change still stop.
-7. iOS: whether a paused `<audio>` survives a lock screen or a phone call needs a device check.
+4. `narrate` must check for a pause before every `audio.play()`: it sets `playing` and plays for each part of a reply (`ui/src/fleet/narration.ts:151`, `:155`), so a pause during loading or between parts would otherwise be lost.
+5. The guard in `prime()` (`ui/src/fleet/narration.ts:46`) must also return for `paused`. Otherwise a later `prime()` call would swap the audio source to the silent clip and destroy the paused clip (Play, the Listen toggle and entering the mode call it today).
+6. A product decision for Talk: today it stops. With pause it can pause and offer resume.
+7. Leaving the mode, a new epoch or a run change still stop.
+8. iOS: whether a paused `<audio>` survives a lock screen or a phone call needs a device check.
 
 ### Agent activity today
 
@@ -336,17 +337,18 @@ All driving controls are 64 px high or more. The only small targets are the save
 
 ### What every option shares
 
-The overlay becomes the only thing on screen and the only thing that takes touches. That is the fix for problems 2 and 3 whichever cause holds. The saved-offline clip is shown and acted on inside the mode. Narration gains a Paused phase.
+The overlay becomes the only thing on screen and the only thing that takes touches. That fixes problem 2 whichever cause holds (the saved clip moves inside the overlay). It fixes problem 3 if the top layer escapes the clipping on the phone, which needs the device check. The saved-offline clip is shown and acted on inside the mode. Narration gains a Paused phase.
 
 **Shared code change for pause**, needed by every option:
 
 - `NarrationPlayer` gets `pause()` and `resume()`. `audio.pause()` keeps `currentTime`; resume calls `audio.play()` on the same element and part.
-- A new `paused` phase, and `prime()`'s guard (`ui/src/fleet/narration.ts:46`) must also cover it, or priming would swap the paused clip for the silent one.
+- A new `paused` phase, and `prime()`'s guard (`ui/src/fleet/narration.ts:46`) must also cover it, so that no later caller of `prime()` can swap the paused clip for the silent one.
+- `narrate` must check a paused flag before every `audio.play()` and wait there until resume. Today it sets the phase to `playing` and calls `play()` for every part of a reply (`ui/src/fleet/narration.ts:151`, `:155`), so a pause that lands while a clip loads, or between two parts of a long reply, would be overwritten and the clip would start anyway. This is what makes the armed pause work.
 - A Talk press calls pause instead of `interrupt` (which is stop today).
 - "Pause while loading" is an armed pause: the clip loads and waits at its start.
-- Pause is sticky against the `hold` gate in every option: `hold` (press, recording, countdown, send) still keeps new replies from starting, and `hold` clearing never resumes a clip the owner paused.
+- Pause is sticky against the `hold` gate: `hold` (press, recording, countdown, send) still keeps new replies from starting, and `hold` clearing never resumes a clip the owner paused with a pause control. The one exception is Option B's temporary barge-in pause, which resumes when the hold ends without a send.
 
-**Common transitions** (every option's table repeats them): loading to playing; loading to Paused (armed); playing and Paused in both directions; loading, playing or Paused to idle on Stop, Exit or epoch change (all three exist today); playing to idle on end, then the next waiting reply; loading or playing to error on a fetch or audio failure; error to loading on Replay; error to idle when dismissed or when the next reply starts.
+**Common transitions** (each option's table carries them; where an option differs, its table says so): loading to playing; loading to Paused (armed); playing and Paused in both directions; loading, playing or Paused to idle on Stop, Exit or epoch change (all three exist today); playing to idle on end, then the next waiting reply; loading or playing to error on a fetch or audio failure; error to loading on Replay; error to idle when dismissed or when the next reply starts.
 
 **Shared Agent activity wiring**, listed by every option: the runs stream's `connected` flag must be plumbed from `RunDetail` into the driving view (it stops at `ui/src/fleet/MobileShell.tsx:133`), debounced because `useRuns` drops it on every reopen (`ui/src/hooks/useRuns.ts:75`). The view must also read the narration error, `run.state`, `run.activity.tool`, `run.since`, `crew.live_workers` and `question.kind`.
 
@@ -356,7 +358,7 @@ The overlay becomes the only thing on screen and the only thing that takes touch
 2. Session ended: run `done` or `failed`.
 3. Needs you, exit to answer: a dialog, picker or crew question blocks Talk.
 4. Talk stages: listening, transcribing, countdown, sending, not sent. The owner's own action wins the display.
-5. Speaking or Paused. Reply ready from the moment the pump picks the reply (start of `loading`) until the audio starts.
+5. Narration: Speaking, Paused, Reply ready (from the moment the pump picks the reply, the start of `loading`, until the audio starts), or Could not speak (a narration error, shown until it is dismissed or the next reply starts).
 6. Question, answer by voice: blocked with `question.kind` `turn`.
 7. Working: run in `WORKING_STATES`, with the tool name and the elapsed time.
 8. Waiting on workers: run idle with `crew.live_workers` above 0.
@@ -430,6 +432,7 @@ Mocks at 390×844. First: the band reads "Working 0:42 · Bash", row Replay 72 p
 | Countdown or held | Send now, Cancel (Hold becomes a tap on the transcript) | disabled |
 | Saved offline | Retry, Discard | 236 px |
 | Narration error | Replay, Dismiss | 236 px |
+| Reply ready (clip loading) | Pause, Stop | 236 px, pauses narration |
 | Speaking | Pause, Stop | 236 px, pauses narration |
 | Paused | Resume, Stop | 236 px |
 | Idle | Replay | 236 px |
@@ -447,7 +450,7 @@ Mocks at 390×844. First: the band reads "Working 0:42 · Bash", row Replay 72 p
 | Paused | Resume pressed | Playing: audio continues from where it stopped |
 | Paused | Talk pressed | stays Paused, recording starts |
 | Paused | a reply arrives | stays Paused, band "Paused · 1 new", short cue |
-| Paused | message sent | Idle: the paused reply is dropped, Replay brings it back from the start |
+| Paused | message sent | the paused reply is dropped (Replay brings it back from the start); the next waiting reply loads, or Idle if none waits |
 | Loading, Playing, Paused | Stop, Exit, or epoch change | Idle: the clip and the queue are cleared |
 | Playing | clip ends | Idle, then the next waiting reply |
 | Loading, Playing | fetch or audio failure | Error: band "Could not speak", error cue, row Replay and Dismiss |
@@ -458,7 +461,7 @@ Mocks at 390×844. First: the band reads "Working 0:42 · Bash", row Replay 72 p
 
 1. **Talk press while speaking:** pauses the clip.
 2. **Talk press while paused:** stays paused and recording starts.
-3. **After the message is sent:** the paused reply is dropped (the owner has answered it; Replay brings it back from the start). Replies waiting behind it are kept. They are spoken only after the send finishes and the agent's next turn ends: the pump does not advance while `hold` is set (`ui/src/hooks/useNarration.ts:79`) and the auto-narration effect waits while the run is working (`ui/src/hooks/useNarration.ts:89`). This needs a new "skip current" call (`player.stop()` without `clearQueue`, so the pump moves on). Today's only drop is `stop`, which clears the queue, and queued replies are already marked narrated (`ui/src/hooks/useNarration.ts:93-95`), so they would never be spoken.
+3. **After the message is sent:** the paused reply is dropped (the owner has answered it; Replay brings it back from the start). Replies waiting behind it are kept and are spoken right after the send, while the agent works on the new message. Two changes are needed. First, a new "skip current" call (`player.stop()` without `clearQueue`, so the pump moves on): today's only drop is `stop`, which clears the queue, and queued replies are already marked narrated (`ui/src/hooks/useNarration.ts:93-95`), so they would never be spoken. Second, an explicit pump after the send: today a successful send clears `hold` (`ui/src/fleet/useVoiceTalk.tsx:146`, `:128`), and the effect that pumps only runs when the run is not working (`ui/src/hooks/useNarration.ts:89`), after a 700 ms settle (`ui/src/hooks/useNarration.ts:8`). Without the explicit pump, whether a kept reply is spoken at once or only after the agent's next turn would depend on how fast the new run state arrives.
 4. **After a cancelled recording:** stays paused, Resume is shown. No surprise audio.
 5. **A reply arriving while paused:** queued, with a short cue. The band reads "Paused · 1 new". Resume finishes the current reply, then the new one.
 6. **The auto-narration queue:** held by the pending play promise; order kept.
@@ -534,6 +537,7 @@ Mocks at 390×844. First: "Working 0:42", the reply clipped to two lines, hint "
 | Countdown | cancel (the safe default for an accidental touch; no touch means send) | Send now, Hold, Cancel |
 | Saved offline | retry | Retry, Discard |
 | Narration error | replay | Replay, Dismiss |
+| Reply ready (clip loading) | pause (armed) | Pause, Stop, Cancel |
 | Speaking | pause | Pause, Stop, Cancel |
 | Paused | resume | Resume, Stop, Cancel |
 | Idle | replay last reply | Replay, Stop, Cancel |
@@ -557,8 +561,10 @@ Every state change has an audio cue, so no look is needed.
 | Paused | message sent | Idle: the paused reply and any waiting one are dropped |
 | Paused | a reply arrives | Paused: the new reply replaces the old one, armed at its start; cue and "New reply — tap to hear". It does not auto-play, because the owner paused |
 | Loading, Playing, Paused | Stop, Exit, or epoch change | Idle |
+| Playing | clip ends | the waiting reply loads, or Idle if the slot is empty |
 | Loading, Playing | fetch or audio failure | Error: full-screen error colour, error cue, "Could not speak — tap to retry" |
-| Error | tap, or next reply starts | Loading, or Idle |
+| Error | tap | Loading: the reply is fetched again |
+| Error | Dismiss in the mirrored row, or the next reply starts | Idle, or Loading for the next reply |
 
 **The 12 interaction answers:**
 
@@ -568,7 +574,7 @@ Every state change has an audio cue, so no look is needed.
 4. **After a cancelled recording:** a temporary pause auto-resumes. A sticky one stays paused.
 5. **A reply arriving while paused:** it replaces the paused one, armed at its start, with a cue and "New reply — tap to hear". It does not auto-play, because the owner paused.
 6. **The auto-narration queue:** no queue beyond the one waiting slot. While a reply plays, the newest arrival waits and plays next.
-7. **The `hold` gate:** as the shared rule.
+7. **The `hold` gate:** as the shared rule, with its one exception: a temporary (barge-in) pause resumes when the hold ends without a send.
 8. **Exit:** stops.
 9. **Pause while loading:** an armed pause.
 10. **Narration error:** full-screen error colour, error cue, "Could not speak — tap to retry".
@@ -643,6 +649,8 @@ Mocks at 390×844. First: the card "Garage is working… 0:42" (72 px), transpor
 | Loading, Playing, Paused | Stop, Exit, or epoch change | Idle: queue cleared |
 | Loading, Playing | fetch or audio failure | Error: the card shows "Could not speak"; Replay retries, Next skips; error cue; Media Session playback state cleared |
 | Playing | clip ends | next item in the queue, or Idle |
+| Error | Replay | Loading: the reply is fetched again |
+| Error | Next, or the next reply starts | the next item loads, or Idle |
 
 **The 12 interaction answers:**
 
@@ -694,7 +702,7 @@ Activity is presented as the player's state.
 
 ## Minimal fix now
 
-Only what follows from the confirmed causes of problems 2 and 3. The same fix holds whichever cause is true.
+Only what follows from the diagnosed causes of problems 2 and 3. Change 2 fixes problem 2 whichever cause holds. Change 1 fixes problem 3 if the top layer escapes the clipping on the phone; that needs the device check.
 
 ![Mock of the minimal fix: saved offline box with Retry and Discard at 64 px, Talk capped at 264 px](../images/driving-redesign-minimal-fix-saved-offline.png)
 
@@ -702,7 +710,7 @@ Mock of the minimal fix at 390×844: the overlay with a "Saved offline — will 
 
 **Three changes:**
 
-1. **Take the overlay out of the run detail's scroll container.** Render it in the top layer (`<dialog>` plus `showModal()`, which also makes the shell inert) or portal it to `body`. No ancestor then has overflow plus z-index, and the shell bars neither paint nor take touches. A second design was considered: lift the mode to `MobileShell` so the shell does not render its bars at all. It is bigger, because the driving state lives in `ChatTab`. Files: `ui/src/fleet/DrivingView.tsx`, `ui/src/fleet/ChatTab.tsx`.
+1. **Take the overlay out of the run detail's scroll container.** Render it in the top layer (`<dialog>` plus `showModal()`, which also makes the shell inert) or portal it to `body`. No ancestor then has overflow plus z-index, and the shell bars neither paint nor take touches. A second design was considered: lift the mode to `MobileShell` so the shell does not render its bars at all. It is bigger, because the driving state lives in `ChatTab`. A `<dialog>` brings browser default styles (fit-content size, auto margin, a border, padding, maximum sizes) that the overlay's rules do not reset, so its CSS must set full width and height and zero margin, border and padding. Files: `ui/src/fleet/DrivingView.tsx`, `ui/src/fleet/ChatTab.tsx`, `ui/src/fleet/fleet.css`.
    - Addresses: problem 2 (a tap can no longer be taken by a hidden layer) and problem 3 (nothing paints over Talk).
 2. **Show the saved clip inside the overlay** with Retry and Discard at 64 px and a "Saved offline" status. Files: `ui/src/fleet/DrivingView.tsx`, `ui/src/components/ComposerControls.tsx` (the saved-clip row's size), `ui/src/fleet/MobileShell.tsx`.
    - Addresses: problem 2 (the buttons exist, are big and are reachable).
@@ -730,7 +738,7 @@ Mock of the minimal fix at 390×844: the overlay with a "Saved offline — will 
 
 **Minimal fix first, then Option A, then a Media Session spike on top of A.**
 
-- The minimal fix is small and fixes the part that breaks the mode (problems 2 and 3), whichever cause holds.
+- The minimal fix is small and aims at the part that breaks the mode. It fixes problem 2 whichever cause holds, and problem 3 if the top layer escapes the clipping (device check).
 - A delivers pause, resume and the activity display with the least new concept. It keeps today's controls and the hold-to-talk gesture.
 - C's media keys are the only route that needs no touch, but they depend on Media Session behaviour that could not be verified. Treat it as a spike on top of A, after a device check.
 - B is the boldest. It is also the riskiest for accidental touches on a propped phone.
@@ -787,7 +795,7 @@ Label: **Reproduced** (layout mechanism by viewport resize and by composer growt
 
 ![Chat with the Already typed in the terminal box open above the composer](../images/driving-redesign-chat-pending-input.png)
 
-Evidence: at 390×844, d 0. Viewport to 390×520: timeline 453 px to 129 px, d 324, `scrollTop` unchanged at 1613, no `.chat-latest` (the last message is cut in half). A six-line draft at 390×844: composer 137 to 211 px, timeline 429 to 355 px, d 96. The pill did appear this time, because `scrollTop` was clamped from 1637 to 1615 and a scroll event fired. Focusing the field with `/pending-input` stubbed to return text: `.chat-pending-input` 97 px, composer 113 to 218, timeline 453 to 348, d 105, no `.chat-latest`.
+Evidence: at 390×844, d 0. Viewport to 390×520: timeline 453 px to 129 px, d 324, `scrollTop` unchanged at 1613, no `.chat-latest` (the last message is cut in half). A six-line draft at 390×844, starting from a state where the composer was already 137 px high (timeline 429 px, `scrollTop` 1637, d 0): composer 137 to 211 px, timeline 429 to 355 px, `scrollTop` 1637 to 1615, d 96 (2066 − 1615 − 355). The pill did appear this time, because `scrollTop` moved and a scroll event fired. The move fits `autoGrow`, which sets the field's height to `auto` before measuring it (`ui/src/components/composerHooks.ts:49-53`): the timeline briefly grows and clamps `scrollTop`; that step was not observed directly. Focusing the field with `/pending-input` stubbed to return text: `.chat-pending-input` 97 px, composer 113 to 218, timeline 453 to 348, d 105, no `.chat-latest`.
 
 Root cause: only a change in `[items, provisional, reconciled.bubbles, strips, revealVersion]` re-pins (`ui/src/fleet/ChatTab.tsx:665`, `ui/src/hooks/useStickyScroll.ts:57-62`). The timeline has `overflow-anchor: none` (`ui/src/fleet/fleet.css:873`), so the browser does not compensate. A change of the timeline's own height (the keyboard inset in `ui/src/fleet/MobileShell.tsx:100-101`; `autoGrow` in `ui/src/components/composerHooks.ts:49-53`; the pending-input box at `ui/src/fleet/ChatTab.tsx:507`) fires no dep and no scroll event, and `stuck` stays true (`ui/src/hooks/useStickyScroll.ts:32-36`), so no pill.
 
@@ -912,9 +920,9 @@ Label: **Reproduced** (the fixture super run reports claude with narration on).
 
 Evidence: at 360×740 `.composer-actions` scrollWidth 346 against clientWidth 316. Send spans 305.1 to 368.3 against composer right 346 and viewport 360. At 390: row 346/346, Send right 368.3 (inside). At 412: 368/368.
 
-Root cause: every `.composer-btn` is `flex: none` (`ui/src/components/composer.css:17`) and the row does not wrap (`ui/src/components/composer.css:14`). The row is built at `ui/src/fleet/ChatTab.tsx:543-554`.
+Root cause: every `.composer-btn` is `flex: none` (`ui/src/components/composer.css:17`) and the row does not wrap (`ui/src/components/composer.css:14`). The row is built at `ui/src/fleet/ChatTab.tsx:544-554`.
 
-Proposed fix: let the row shrink its spacer first and drop the `Esc` label to an icon (or wrap the row) below about 380 px.
+Proposed fix: below about 380 px, drop the `Esc` label to an icon, wrap the row, or let the buttons shrink (`flex: 0 1 auto` with a smaller minimum width). The spacer cannot help: it is already `flex: 1` (`ui/src/components/composer.css:15`) and is 0 px wide when the row overflows.
 
 ### 10. Expanded tool rows with long MCP tool names push the title and status off-screen
 
@@ -970,7 +978,7 @@ Owner check on a phone: on a real run, send a message and watch whether `working
 
 - Content that changes height after the pin (lazy markdown): d stayed 0 at 0.1 s, 0.5 s and 1.5 s after three hash navigations and a reload. The chunk was cached after the first load, so a cold first load was not isolated. Thumbnails and a last-row tool expand were not testable (the fixture has no media). The mechanism is the same as finding 2.
 - Collapsed tool rows with long names wrap inside `.chat-tools` (scrollWidth 306/306 and 271/271). Only the expanded row overflows (finding 10).
-- Esc has no confirmation: the gap to its neighbours is 8 px (Esc 53.2×44). Intended per the comment at `ui/src/fleet/ChatTab.tsx:381`.
+- Esc has no confirmation: the gap to its neighbours is 8 px (Esc 53.2×44). Esc is the stop-the-agent key and deliberately skips the in-flight gate (comment at `ui/src/fleet/ChatTab.tsx:381-383`); the code has no confirmation step, and none was judged missing without a real thumb to test mis-taps.
 - Nothing announces new messages: no `aria-live` or `role="log"` in `ui/src/fleet/ChatTab.tsx`. Confirmed by code, low impact, left out for space. A one-line fix is `role="log"` on `.chat-timeline`.
 - Focus after Send: `document.activeElement` is the Send button right after the tap and 0.5 s later, not the textarea. Whether the keyboard closes is device-dependent, so it is not listed.
 - Tap sizes of the composer, Play, tool toggle, Latest, Show earlier and permission-choice buttons: all 44 px or more.
