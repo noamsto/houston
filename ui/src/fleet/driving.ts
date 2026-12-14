@@ -32,7 +32,7 @@ export function answerBlocksTalk(input: { state: string; questionKind: string | 
   return input.questionKind !== 'turn'
 }
 
-export type DriveState = 'idle' | 'listening' | 'transcribing' | 'sending' | 'held' | 'speaking' | 'failed'
+export type DriveState = 'idle' | 'listening' | 'transcribing' | 'sending' | 'held' | 'speaking' | 'loading' | 'working' | 'failed'
 
 export interface DriveStatus {
   state: DriveState
@@ -49,14 +49,17 @@ const STAGE_STATUS: Record<string, DriveStatus> = {
   failed: { state: 'failed', label: 'Not sent', canSendNow: true },
 }
 
-/** One row per `useVoiceTalk` stage; narration only fills the otherwise idle
- *  ones, so a reply never covers the recording or send the owner is watching. */
-export function driveStatus(input: { stage: string; count: number; speaking: boolean }): DriveStatus {
+/** One row per `useVoiceTalk` stage; narration and the run's own state only fill
+ *  the otherwise idle ones, so a reply never covers the recording or send the
+ *  owner is watching. `loading` is a clip being fetched, which Stop can cancel. */
+export function driveStatus(input: { stage: string; count: number; speaking: boolean; loading?: boolean; working?: boolean }): DriveStatus {
   if (input.stage === 'grace') {
     return { state: 'sending', label: `Sending in ${input.count}`, canSendNow: true }
   }
   const known = STAGE_STATUS[input.stage]
   if (known) return { ...known }
   if (input.speaking) return { state: 'speaking', label: 'Speaking', canSendNow: false }
+  if (input.loading) return { state: 'loading', label: 'Loading', canSendNow: false }
+  if (input.working) return { state: 'working', label: 'Working', canSendNow: false }
   return { state: 'idle', label: 'Idle', canSendNow: false }
 }

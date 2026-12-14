@@ -40,6 +40,13 @@ describe('driveStatus', () => {
     expect(driveStatus({ stage: 'handed-off', count: 0, speaking: true }).state).toBe('speaking')
   })
 
+  it('says Loading while a clip is fetched, and Working while the run is mid-turn', () => {
+    expect(driveStatus({ stage: 'idle', count: 0, speaking: false, loading: true }).label).toBe('Loading')
+    expect(driveStatus({ stage: 'idle', count: 0, speaking: false, working: true }).label).toBe('Working')
+    expect(driveStatus({ stage: 'idle', count: 0, speaking: true, working: true }).state).toBe('speaking')
+    expect(driveStatus({ stage: 'recording', count: 0, speaking: false, loading: true }).state).toBe('listening')
+  })
+
   it('never lets narration talk over the recording or sending stages', () => {
     expect(driveStatus({ stage: 'recording', count: 0, speaking: true }).state).toBe('listening')
     expect(driveStatus({ stage: 'grace', count: 3, speaking: true }).label).toBe('Sending in 3')

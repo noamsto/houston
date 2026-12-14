@@ -667,6 +667,16 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     items[0]?.seq,
   )
 
+  // Driving unmounts the timeline, so the scroller that comes back is a fresh element:
+  // pin it to the latest message instead of wherever the old one was left.
+  const wasDriving = useRef(drivingOn)
+  useLayoutEffect(() => {
+    if (wasDriving.current && !drivingOn) scrollToLatest()
+    wasDriving.current = drivingOn
+    // scrollToLatest is a fresh closure each render; only the mode flip matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drivingOn])
+
   const handleShowEarlier = () => {
     preserveAnchor()
     void loadEarlier()
