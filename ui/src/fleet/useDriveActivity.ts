@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DriveInput } from './driving'
+import { workingSeconds, workingStart, type DriveInput } from './driving'
 import { cueError, cueNeedsYou, cueNewReply, cueOffline, cueReplyReady, cueWorking } from './voiceCues'
 import { WORKING_STATES } from './narration'
 
@@ -61,4 +61,31 @@ export function useDriveCues(input: Pick<DriveInput, 'online' | 'runState' | 'st
     if (narration === 'paused' && waiting > before.waiting) fire(cueNewReply)
     if (!before.working && working) fire(cueWorking)
   }, [online, asking, working, narration, waiting, stage])
+}
+
+/** Seconds the run has been working, ticking every second while it works; undefined when unknown. */
+export function useWorkingClock(runState: string, since: number | undefined): number | undefined {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [start, setStart] = useState(() => workingStart(null, runState, since, nowMs, false))
+  const working = WORKING_STATES.has(runState)
+  const mounted = useRef(false)
+  useEffect(() => {
+    if (!working) {
+      mounted.current = true
+      setStart(null)
+      return
+    }
+    // The first pass already read the stretch under way; later entries start on this clock.
+    if (mounted.current) {
+      const t = Date.now()
+      setNowMs(t)
+      setStart((prev) => workingStart(prev, runState, since, t, true))
+    }
+    mounted.current = true
+    const id = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(id)
+    // Only entering or leaving work moves the start: running, thinking and tool changes keep it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [working])
+  return working ? workingSeconds(start, nowMs) : undefined
 }

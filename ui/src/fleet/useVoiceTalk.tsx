@@ -28,8 +28,10 @@ export interface VoiceTalkProps {
 const tapSize = { minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }
 /** A press-to-talk button must not scroll, select or open the long-press menu under the finger. */
 const pressStyle = { ...tapSize, touchAction: 'none' as const, userSelect: 'none' as const, WebkitUserSelect: 'none' as const }
-/** Below this a press is a tap: start recording and keep it (today's toggle). */
-const TAP_MS = 300
+/** Below this a press is a tap. The composer keeps the recording it started (tap-to-toggle); Driving is
+ *  hold-to-talk only, so there a press released sooner is an accidental touch and records nothing:
+ *  no clip is made, saved for retry or reported. */
+export const MIN_HOLD_MS = 300
 /** Sliding this far off the button before release cancels the recording. */
 const SLIDE_OFF_PX = 60
 
@@ -99,9 +101,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // The press in flight: a quick release keeps the toggle, a long one stops and
   // transcribes, sliding off the button cancels.
   const pressHold = useRef<{ id: number; x: number; y: number; at: number; wasRecording: boolean; cancelled: boolean } | null>(null)
-  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', paused: narration.state.phase === 'paused', skip: narration.skip, gender, mode })
+  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', speaking: narration.state.phase === 'playing' || narration.state.phase === 'loading', paused: narration.state.phase === 'paused', pause: narration.pause, resume: narration.resume, skip: narration.skip, gender, mode })
   useEffect(() => {
-    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', paused: narration.state.phase === 'paused', skip: narration.skip, gender, mode }
+    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', speaking: narration.state.phase === 'playing' || narration.state.phase === 'loading', paused: narration.state.phase === 'paused', pause: narration.pause, resume: narration.resume, skip: narration.skip, gender, mode }
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
@@ -117,6 +119,18 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     } catch { /* a broken cue is silent, never a failed send */ }
   }
 
+  // Set while this hook holds a clip paused for a recording: only it resumes that clip,
+  // so a pause the owner chose themselves stays theirs.
+  const pausedForTalk = useRef(false)
+
+  // The end of a recording, sent or not: the hold lifts and a clip paused for it plays on.
+  const release = () => {
+    latest.current.onHold(false)
+    if (!pausedForTalk.current) return
+    pausedForTalk.current = false
+    latest.current.resume()
+  }
+
   // Everything that ends a transcript without sending it goes through here; `keepError`
   // leaves a microphone error that is already on screen up.
   const discard = (opts?: { keepError?: boolean }) => {
@@ -125,7 +139,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     clearTimeout(timer.current)
     setPhase('none')
     if (!opts?.keepError) setError(null)
-    latest.current.onHold(false)
+    release()
   }
 
   const send = (t: Transcript) => {
@@ -136,6 +150,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setPhase('sending')
     void latest.current.onSend(markVoice(t.text, latest.current.gender, latest.current.mode)).then((err) => {
       if (current.current !== t) return
+      const talkPaused = pausedForTalk.current
       if (err) {
         t.sending = false
         setError(err)
@@ -146,8 +161,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       // Eyes-off: the tone is the only confirmation that it left.
       discard()
       cue(cueSent)
-      // The owner has answered a reply they paused: drop it and speak what waits behind it.
-      if (latest.current.paused) latest.current.skip()
+      // The owner has answered a reply they paused themselves: drop it and speak what waits behind it.
+      // A clip paused only for the recording was resumed by `discard`.
+      if (latest.current.paused && !talkPaused) latest.current.skip()
     })
   }
 
@@ -174,7 +190,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       appendDraft(draftKey, spoken)
       current.current = null
       setPhase('handed-off')
-      latest.current.onHold(false)
+      release()
     }
     void readPendingInput(address).then((pending) => {
       if (current.current !== t) return
@@ -197,7 +213,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const { cancel: cancelVoice } = voice
 
   // A hold must never outlive the bar, or queued narration would wait forever.
-  useEffect(() => () => latest.current.onHold(false), [])
+  useEffect(() => () => release(), [])
 
   // Entering question mode drops whatever is recording or waiting to send; the
   // panel is derived hidden meanwhile. Listen has no say: Talk works without it.
@@ -225,11 +241,16 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     }
     if (!recorderSeen.current || phase !== 'none') return
     recorderSeen.current = false
-    latest.current.onHold(false)
+    release()
   }, [voice.listening, voice.transcribing, phase])
 
   // Driving pauses the clip so Resume can bring it back; the composer has no Resume, so it still stops.
-  const silenceNarration = () => (latest.current.mode === 'driving' ? narration.pause() : narration.interrupt())
+  const silenceNarration = () => {
+    if (latest.current.mode !== 'driving') return narration.interrupt()
+    // Only a clip that is on its way out is paused for the recording; it resumes when the recording ends.
+    if (latest.current.speaking) pausedForTalk.current = true
+    narration.pause()
+  }
 
   const press = () => {
     if (!voice.supported) return setReasonShown(true)
@@ -242,7 +263,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   }
 
   // Hold-to-talk: the press starts the recording, so a release after more than
-  // TAP_MS stops it and the transcript follows; a quicker one keeps today's
+  // MIN_HOLD_MS stops it and the transcript follows; a quicker one keeps today's
   // tap-to-start toggle.
   const pressDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!voice.supported) return setReasonShown(true)
@@ -275,8 +296,15 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     if (!held || held.id !== e.pointerId) return
     pressHold.current = null
     if (held.cancelled) return
-    // A recording this press started stays on when the press was a tap.
-    if (!held.wasRecording && Date.now() - held.at < TAP_MS) return
+    if (!held.wasRecording && Date.now() - held.at < MIN_HOLD_MS) {
+      if (latest.current.mode !== 'driving') return
+      // Driving has no tap-to-start: a touch this short is accidental, so the recording it began is dropped unheard.
+      held.cancelled = true
+      cancelVoice()
+      discard()
+      return
+    }
+    // In the composer, a recording this press started stays on when the press was a tap.
     // A clip that already ended, or a transcript that already arrived while the finger
     // stayed down, is not waiting on getUserMedia: the release must leave it alone, or
     // canceling would throw its transcript away.
@@ -332,7 +360,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     clearTimeout(timer.current)
     setPhase('none')
     setError(null)
-    latest.current.onHold(false)
+    release()
   }
 
   // `saveToDraft` closes over this render's draftKey; the effects below reach it through a

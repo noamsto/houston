@@ -5,7 +5,7 @@ import type { useNarration } from '../hooks/useNarration'
 import { useWakeLock } from '../hooks/useWakeLock'
 import type { AssistantItem } from './chatModel'
 import { DRIVING_VOICE_MODE, driveRow, driveStatus, type DriveState } from './driving'
-import { useDriveCues, useOnline } from './useDriveActivity'
+import { useDriveCues, useOnline, useWorkingClock } from './useDriveActivity'
 import { useVoiceTalk } from './useVoiceTalk'
 
 interface DrivingViewProps {
@@ -24,8 +24,6 @@ interface DrivingViewProps {
   onExit: () => void
   /** The runs stream's `connected` flag, raw: the view debounces it. */
   connected: boolean
-  /** Wall clock in ms, for the working timer. */
-  now: number
 }
 
 /** One glyph per state, so the band reads without its words. */
@@ -55,7 +53,7 @@ function DriveDialog({ onExit, children }: { onExit: () => void; children: React
  *  reflow: a status band, the reply (the only scrolling zone) and a dock of one
  *  action row over one big hold-to-talk button. It renders the same
  *  `useVoiceTalk` machine the composer uses, over its own controls. */
-export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected, now }: DrivingViewProps) {
+export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected }: DrivingViewProps) {
   // The phone is propped up in a car: it must not sleep while the mode is on.
   useWakeLock(voiceOn)
   const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode: talkBlocked, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE })
@@ -69,6 +67,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   const online = useOnline(connected)
   const phase = narration.state.phase
   const questionKind = run.question?.kind
+  const workingFor = useWorkingClock(run.state, run.since)
   useDriveCues({ online, runState: run.state, stage: talk?.mechanics.stage ?? 'none', needsYou: talkBlocked, narration: phase, waiting: narration.waiting, questionKind })
 
   // `useVoiceTalk` returns null when it is disabled; TS cannot narrow on `voiceOn`.
@@ -86,7 +85,6 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
 
   const mechanics = talk.mechanics
   const stage = mechanics.stage
-  const workingFor = run.since ? now / 1000 - run.since : undefined
   const status = driveStatus({
     online,
     runState: run.state,

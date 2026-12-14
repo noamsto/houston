@@ -81,8 +81,8 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   }, [enabled, epoch, player, clearQueue])
 
   const pump = useCallback(
-    async (ep: string) => {
-      if (pumping.current) return
+    async (ep: string, force = false) => {
+      if (pumping.current || (holdRef.current && !force)) return
       pumping.current = true
       const gen = generation.current
       for (let next = queue.current.shift(); next; next = holdRef.current ? undefined : queue.current.shift()) {
@@ -96,7 +96,8 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   )
 
   useEffect(() => {
-    if (!listening || hold || epoch === null || WORKING_STATES.has(runState ?? '')) return
+    // Queued even during a hold; the pump plays it once the hold ends.
+    if (!listening || epoch === null || WORKING_STATES.has(runState ?? '')) return
     const timer = setTimeout(() => {
       let seen = narrated.current.get(epoch)
       if (!seen) narrated.current.set(epoch, (seen = new Set()))
@@ -108,7 +109,13 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       void pump(epoch)
     }, SETTLE_MS)
     return () => clearTimeout(timer)
-  }, [items, liveIds, runState, hold, listening, epoch, pump])
+  }, [items, liveIds, runState, listening, epoch, pump])
+
+  // The hold ending is what starts what queued behind it, even while the next turn already works.
+  useEffect(() => {
+    if (hold || !listening || epoch === null || queue.current.length === 0) return
+    void pump(epoch)
+  }, [hold, listening, epoch, pump])
 
   // Entering forced listening speaks only replies that arrive afterwards, and re-bumps after the
   // identity effect above zeroes the watermark on an epoch change or an `enabled` flip.
@@ -145,7 +152,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     generation.current++
     pumping.current = false
     player.stop()
-    void pump(epoch)
+    void pump(epoch, true)
   }
 
   // `stop` is re-created every render, so listing it would re-run this effect on every
