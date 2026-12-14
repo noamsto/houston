@@ -8,7 +8,7 @@ import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
 import { useVoiceGender } from '../hooks/useVoiceGender'
 import { nameLabel } from './format'
-import { cueReady, cueSent, primeVoiceCues } from './voiceCues'
+import { cueError, cueReady, cueSent, primeVoiceCues } from './voiceCues'
 import { graceSeconds, markVoice } from './voiceTalk'
 
 export interface VoiceTalkProps {
@@ -99,9 +99,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // The press in flight: a quick release keeps the toggle, a long one stops and
   // transcribes, sliding off the button cancels.
   const pressHold = useRef<{ id: number; x: number; y: number; at: number; wasRecording: boolean; cancelled: boolean } | null>(null)
-  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', gender, mode })
+  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', paused: narration.state.phase === 'paused', skip: narration.skip, gender, mode })
   useEffect(() => {
-    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', gender, mode }
+    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', paused: narration.state.phase === 'paused', skip: narration.skip, gender, mode }
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
@@ -140,11 +140,14 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         t.sending = false
         setError(err)
         setPhase('failed')
+        if (latest.current.mode === 'driving') cue(cueError)
         return
       }
       // Eyes-off: the tone is the only confirmation that it left.
       discard()
       cue(cueSent)
+      // The owner has answered a reply they paused: drop it and speak what waits behind it.
+      if (latest.current.paused) latest.current.skip()
     })
   }
 
@@ -225,10 +228,13 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     latest.current.onHold(false)
   }, [voice.listening, voice.transcribing, phase])
 
+  // Driving pauses the clip so Resume can bring it back; the composer has no Resume, so it still stops.
+  const silenceNarration = () => (latest.current.mode === 'driving' ? narration.pause() : narration.interrupt())
+
   const press = () => {
     if (!voice.supported) return setReasonShown(true)
     primeVoiceCues()
-    narration.interrupt()
+    silenceNarration()
     latest.current.onHold(true)
     setError(null)
     setPhase('none')
@@ -245,7 +251,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     primeVoiceCues()
     pressHold.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: Date.now(), wasRecording: voice.listening, cancelled: false }
     if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
-    narration.interrupt()
+    silenceNarration()
     latest.current.onHold(true)
     setError(null)
     if (voice.listening) return

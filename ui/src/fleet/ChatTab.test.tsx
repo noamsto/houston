@@ -30,8 +30,15 @@ vi.mock('../api/speech', () => ({
 }))
 
 // The audible cues belong to the Talk path only; dictation must never touch them.
-const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), prime: vi.fn() }))
-vi.mock('../fleet/voiceCues', () => ({ cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime }))
+const cues = vi.hoisted(() => ({
+  ready: vi.fn(), sent: vi.fn(), prime: vi.fn(),
+  working: vi.fn(), replyReady: vi.fn(), newReply: vi.fn(), needsYou: vi.fn(), offline: vi.fn(), error: vi.fn(),
+}))
+vi.mock('../fleet/voiceCues', () => ({
+  cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime,
+  cueWorking: cues.working, cueReplyReady: cues.replyReady, cueNewReply: cues.newReply,
+  cueNeedsYou: cues.needsYou, cueOffline: cues.offline, cueError: cues.error,
+}))
 
 const now = 1_800_000_000_000 // fixed ms
 const REVEAL_TICK_MS = 1000 / 16
@@ -157,9 +164,7 @@ beforeEach(() => {
   speech.pending = null
   speech.gender = null
   speech.part.mockReset()
-  cues.ready.mockClear()
-  cues.sent.mockClear()
-  cues.prime.mockClear()
+  for (const cue of Object.values(cues)) cue.mockClear()
   localStorage.clear()
   fake = installFakeEventSource()
   mockMatchMedia(false)
@@ -2575,8 +2580,9 @@ describe('narration', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
 
         const overlay = screen.getByRole('dialog', { name: 'Driving mode' })
-        const note = within(overlay).getByRole('status', { name: 'Saved dictation for moss' })
-        expect(note.textContent).toContain('Saved offline')
+        // The band says so, and the action row carries the two 72 px buttons.
+        expect(driveStatus().textContent).toBe('Saved offline')
+        const note = within(overlay).getByRole('group', { name: 'Saved dictation for moss' })
         const retryBtn = within(note).getByRole('button', { name: 'Retry' })
         expect(retryBtn.className).toContain('drive-btn')
         fireEvent.click(retryBtn)
@@ -2589,25 +2595,242 @@ describe('narration', () => {
       }
     })
 
-    it('says Loading while a reply clip is fetched and keeps Stop enabled', async () => {
+    it('says Reply ready while a clip is fetched, with Pause and Stop in the action row', async () => {
       speech.enabled = true
       speech.part.mockReturnValue(new Promise(() => {}))
       await renderReady(superRun, { page: page('e1', turn) })
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
-      const stop = screen.getByRole('button', { name: 'Stop speaking' }) as HTMLButtonElement
-      expect(stop.disabled).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Replay last reply' }))
-      await waitFor(() => expect(driveStatus().textContent).toBe('Loading'))
-      expect(stop.disabled).toBe(false)
+      fireEvent.click(screen.getByRole('button', { name: 'Replay' }))
+      await waitFor(() => expect(driveStatus().textContent).toBe('Reply ready'))
+      expect((screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(false)
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
     })
 
-    it('shows Working in the status line while the run is mid-turn', async () => {
-      const view = await renderReady({ ...superRun, state: 'idle' }, { page: page('e1', turn) })
-      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
-      expect(driveStatus().textContent).toBe('Idle')
-      view.rerender(<ChatTab run={{ ...view.run, state: 'running' }} now={now} />)
-      expect(driveStatus().textContent).toBe('Working')
+    describe('agent activity', () => {
+      const since = now / 1000
+      const open = async (p: Partial<Run>) => {
+        const view = await renderReady({ ...superRun, ...p }, { page: page('e1', turn), questionState: null })
+        // A mode left on reopens by itself, so a second open in one test has no toggle to press.
+        const toggle = screen.queryByRole('button', { name: 'Driving' })
+        if (toggle) fireEvent.click(toggle)
+        return view
+      }
+
+      it('reads a quiet run as Your turn, never a blank Idle', async () => {
+        await open({ state: 'idle' })
+        expect(driveStatus().textContent).toBe('Your turn')
+        expect(driveStatus().getAttribute('data-state')).toBe('your-turn')
+      })
+
+      it('shows Working with the elapsed time and the tool, and follows the clock', async () => {
+        const view = await open({ state: 'running', since: since - 42, activity: { tool: 'Bash' } })
+        expect(driveStatus().textContent).toBe('Working 0:42 · Bash')
+        view.rerender(<ChatTab run={{ ...view.run, state: 'running', since: since - 42, activity: { tool: 'Bash' } }} now={now + 18_000} />)
+        expect(driveStatus().textContent).toBe('Working 1:00 · Bash')
+        view.rerender(<ChatTab run={{ ...view.run, state: 'thinking', since: since - 42, activity: {} }} now={now} />)
+        expect(driveStatus().textContent).toBe('Working 0:42')
+      })
+
+      it('says how many workers are running while the super is idle', async () => {
+        await open({ state: 'idle', crew: { name: 'c', super: true, live_workers: 2 } })
+        expect(driveStatus().textContent).toBe('2 workers running — a report may come')
+      })
+
+      it('asks for a spoken answer to a turn question, and sends the owner out for a dialog', async () => {
+        await open({ state: 'blocked', question: { text: 'Which one?', via: 'pane', kind: 'turn' } })
+        expect(driveStatus().textContent).toBe('Answer by voice')
+        expect(driveTalk().hasAttribute('disabled')).toBe(false)
+        cleanup()
+
+        await open({ state: 'blocked', question: { text: 'Allow Bash?', via: 'pane', kind: 'dialog' } })
+        expect(driveStatus().textContent).toBe('Needs you — exit')
+        expect(driveStatus().getAttribute('data-state')).toBe('needs-you')
+      })
+
+      it('ends the session band on done and failed', async () => {
+        const view = await open({ state: 'done' })
+        expect(driveStatus().textContent).toBe('Session ended — exit')
+        view.rerender(<ChatTab run={{ ...view.run, state: 'failed' }} now={now} />)
+        expect(driveStatus().textContent).toBe('Session ended — exit')
+      })
+
+      it('goes offline only once the stream has been down past the debounce, and comes back at once', async () => {
+        const view = await open({ state: 'idle' })
+        vi.useFakeTimers()
+        try {
+          view.rerender(<ChatTab run={view.run} now={now} streamConnected={false} />)
+          await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+          expect(driveStatus().textContent).toBe('Your turn')
+          // A reopen blip: back before the debounce, never offline.
+          view.rerender(<ChatTab run={view.run} now={now} streamConnected />)
+          await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+          expect(driveStatus().textContent).toBe('Your turn')
+
+          view.rerender(<ChatTab run={view.run} now={now} streamConnected={false} />)
+          await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+          expect(driveStatus().textContent).toBe('Offline')
+          expect(cues.offline).toHaveBeenCalledTimes(1)
+
+          view.rerender(<ChatTab run={view.run} now={now} streamConnected />)
+          expect(driveStatus().textContent).toBe('Your turn')
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('sounds a cue as the agent starts working, and not for a run that was already working on entry', async () => {
+        const view = await open({ state: 'idle' })
+        expect(cues.working).not.toHaveBeenCalled()
+        view.rerender(<ChatTab run={{ ...view.run, state: 'running' }} now={now} />)
+        expect(cues.working).toHaveBeenCalledTimes(1)
+        view.rerender(<ChatTab run={{ ...view.run, state: 'thinking' }} now={now} />)
+        expect(cues.working).toHaveBeenCalledTimes(1)
+        cleanup()
+
+        cues.working.mockClear()
+        await open({ state: 'running' })
+        expect(cues.working).not.toHaveBeenCalled()
+      })
+
+      it('sounds the needs-you cue when a dialog opens, once', async () => {
+        const view = await open({ state: 'running' })
+        const blocked = { ...view.run, state: 'blocked' as const, question: { text: 'Allow Bash?', via: 'pane', kind: 'dialog' as const } }
+        view.rerender(<ChatTab run={blocked} now={now} />)
+        expect(cues.needsYou).toHaveBeenCalledTimes(1)
+        view.rerender(<ChatTab run={{ ...blocked }} now={now + 1000} />)
+        expect(cues.needsYou).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    describe('pause and resume', () => {
+      const speak = async (p: Partial<Run> = {}) => {
+        speech.enabled = true
+        speech.part.mockResolvedValue(clip())
+        const view = await renderReady({ ...superRun, state: 'idle', ...p }, { page: page('e1', turn) })
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Replay' }))
+        await waitFor(() => expect(driveStatus().textContent).toBe('Speaking'))
+        return view
+      }
+
+      it('pauses a clip mid-sentence, resumes the same clip, and Stop ends it', async () => {
+        await speak()
+        const audio = FakeAudio.all[0]
+        expect(cues.replyReady).toHaveBeenCalledTimes(1)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+        expect(driveStatus().textContent).toBe('Paused')
+        expect(driveStatus().getAttribute('data-state')).toBe('paused')
+        expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+
+        const plays = audio.playCalls
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+        expect(driveStatus().textContent).toBe('Speaking')
+        expect(audio.playCalls).toBe(plays + 1)
+        expect(FakeAudio.all).toHaveLength(1)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+        expect(driveStatus().textContent).toBe('Your turn')
+        expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy()
+      })
+
+      it('arms a pause pressed while the clip loads', async () => {
+        speech.enabled = true
+        let resolve: (v: ReturnType<typeof clip>) => void = () => {}
+        speech.part.mockReturnValue(new Promise((r) => { resolve = r }))
+        await renderReady({ ...superRun, state: 'idle' }, { page: page('e1', turn) })
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Replay' }))
+        await waitFor(() => expect(driveStatus().textContent).toBe('Reply ready'))
+
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+        expect(driveStatus().textContent).toBe('Paused')
+        // `play()` also ran once to unlock audio inside the Replay press.
+        const plays = FakeAudio.all[0].playCalls
+        await act(async () => resolve(clip()))
+        expect(driveStatus().textContent).toBe('Paused')
+        expect(FakeAudio.all[0].playCalls).toBe(plays)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+        await waitFor(() => expect(driveStatus().textContent).toBe('Speaking'))
+        expect(FakeAudio.all[0].playCalls).toBe(plays + 1)
+        // The same reply resuming is not a new "reply ready".
+        expect(cues.replyReady).toHaveBeenCalledTimes(1)
+      })
+
+      it('a Talk press pauses the clip instead of stopping it, and a cancelled recording leaves it paused', async () => {
+        stubRecorder()
+        const view = await speak()
+
+        fireEvent.pointerDown(driveTalk(), { pointerId: 1, clientX: 10, clientY: 10 })
+        await act(async () => {})
+        fireEvent.pointerCancel(driveTalk(), { pointerId: 1 })
+        await act(async () => {})
+        expect(driveStatus().textContent).toBe('Paused')
+        expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+        expect(posts(view.fetchMock)).toHaveLength(0)
+      })
+
+      it('shows a reply that lands while paused as "1 new", with a short cue, and speaks it after Resume', async () => {
+        const view = await speak()
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+
+        vi.useFakeTimers()
+        try {
+          act(() => { fake.instances[0].emit('updates', [textUpdate('a2', 5, 'newer reply')]) })
+          view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
+          await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+          expect(driveStatus().textContent).toBe('Paused · 1 new')
+          expect(cues.newReply).toHaveBeenCalledTimes(1)
+          // Nothing starts under the paused clip.
+          expect(speech.part).toHaveBeenCalledTimes(1)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it('does not sound cues over narration, except needs-you', async () => {
+        const view = await speak()
+        cues.working.mockClear()
+        view.rerender(<ChatTab run={{ ...view.run, state: 'running' }} now={now} />)
+        expect(cues.working).not.toHaveBeenCalled()
+        const blocked = { ...view.run, state: 'blocked' as const, question: { text: 'Allow?', via: 'pane', kind: 'dialog' as const } }
+        view.rerender(<ChatTab run={blocked} now={now} />)
+        expect(cues.needsYou).toHaveBeenCalledTimes(1)
+      })
+
+      it('a failed clip reads Could not speak with Replay and Dismiss, and Dismiss clears it', async () => {
+        speech.enabled = true
+        speech.part.mockResolvedValue({ ok: false as const, error: 'upstream down' })
+        await renderReady({ ...superRun, state: 'idle' }, { page: page('e1', turn) })
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Replay' }))
+        await waitFor(() => expect(driveStatus().textContent).toBe('Could not speak'))
+        expect(cues.error).toHaveBeenCalledTimes(1)
+        expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+        expect(driveStatus().textContent).toBe('Your turn')
+        expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+      })
+
+      it('turns a refused start into a "Tap to turn sound on" Replay', async () => {
+        speech.enabled = true
+        speech.part.mockResolvedValue(clip())
+        const play = vi.spyOn(FakeAudio.prototype, 'play').mockRejectedValue(new Error('NotAllowedError'))
+        try {
+          await renderReady({ ...superRun, state: 'idle' }, { page: page('e1', turn) })
+          fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+          fireEvent.click(screen.getByRole('button', { name: 'Replay' }))
+          await waitFor(() => expect(driveStatus().textContent).toBe('Could not speak'))
+          expect(screen.getByRole('button', { name: 'Tap to turn sound on' })).toBeTruthy()
+        } finally {
+          play.mockRestore()
+        }
+      })
     })
 
     it('re-pins the chat to the latest message when driving is left', async () => {
@@ -2819,8 +3042,7 @@ describe('narration', () => {
 
       // The note follows the capability answer instead of racing it: unknown is not "no".
       expect(await screen.findByText('Narration is unavailable on this server — replies are not spoken')).toBeTruthy()
-      expect((screen.getByRole('button', { name: 'Replay last reply' }) as HTMLButtonElement).disabled).toBe(true)
-      expect((screen.getByRole('button', { name: 'Stop speaking' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByRole('button', { name: 'Replay' }) as HTMLButtonElement).disabled).toBe(true)
       expect(driveTalk().hasAttribute('disabled')).toBe(false)
     })
 
@@ -2834,7 +3056,7 @@ describe('narration', () => {
         expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
         expect(screen.queryByText(/Narration is unavailable/)).toBeNull()
         // The buttons are genuine no-ops meanwhile, so they stay disabled.
-        expect((screen.getByRole('button', { name: 'Replay last reply' }) as HTMLButtonElement).disabled).toBe(true)
+        expect((screen.getByRole('button', { name: 'Replay' }) as HTMLButtonElement).disabled).toBe(true)
 
         await act(async () => { resolve(true); await speech.pending })
         expect(screen.queryByText(/Narration is unavailable/)).toBeNull()

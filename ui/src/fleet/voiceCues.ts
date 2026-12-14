@@ -1,12 +1,21 @@
-/** Two short, quiet tones for eyes-off use, synthesised with the Web Audio API
- *  (no audio files): one when a transcript is ready to read back, a different
- *  one when it was sent. Silent while narration audio is playing, and silenced
- *  entirely where the browser has no Web Audio. */
+/** Short, quiet tones for eyes-off use, synthesised with the Web Audio API
+ *  (no audio files): transcript ready, sent, and the driving view's activity
+ *  cues. The callers keep them silent while narration audio is playing, and
+ *  they are silenced entirely where the browser has no Web Audio. */
 
 type Tone = { hz: number; seconds: number }
 
 const READY: Tone = { hz: 880, seconds: 0.08 }
 const SENT: Tone = { hz: 523, seconds: 0.14 }
+const WORKING: Tone[] = [{ hz: 392, seconds: 0.08 }]
+const REPLY_READY: Tone[] = [{ hz: 659, seconds: 0.07 }, { hz: 988, seconds: 0.09 }]
+const NEW_REPLY: Tone[] = [{ hz: 740, seconds: 0.06 }]
+// Three beats, higher than anything else: the one cue that asks for the driver.
+const NEEDS_YOU: Tone[] = [{ hz: 988, seconds: 0.12 }, { hz: 740, seconds: 0.12 }, { hz: 988, seconds: 0.16 }]
+const OFFLINE: Tone[] = [{ hz: 440, seconds: 0.1 }, { hz: 330, seconds: 0.16 }]
+const ERROR: Tone[] = [{ hz: 220, seconds: 0.25 }]
+/** Gap between the tones of one cue. */
+const GAP = 0.03
 // Quiet enough to sit under speech, loud enough to hear across a room.
 const VOLUME = 0.05
 
@@ -41,27 +50,30 @@ export function primeVoiceCues(): void {
   } catch { /* a blocked cue is silent, never a failed press */ }
 }
 
-function play(tone: Tone): void {
+function play(...tones: Tone[]): void {
   try {
     const ctx = audioContext()
     if (!ctx) return
     ensureRunning(ctx)
-    const now = ctx.currentTime
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(tone.hz, now)
-    // A short fade in and out: an abrupt start clicks.
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(VOLUME, now + 0.01)
-    gain.gain.linearRampToValueAtTime(0, now + tone.seconds)
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start(now)
-    osc.stop(now + tone.seconds)
-    osc.onended = () => {
-      gain.disconnect()
-      osc.disconnect()
+    let now = ctx.currentTime
+    for (const tone of tones) {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(tone.hz, now)
+      // A short fade in and out: an abrupt start clicks.
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(VOLUME, now + 0.01)
+      gain.gain.linearRampToValueAtTime(0, now + tone.seconds)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(now)
+      osc.stop(now + tone.seconds)
+      osc.onended = () => {
+        gain.disconnect()
+        osc.disconnect()
+      }
+      now += tone.seconds + GAP
     }
   } catch {
     // A cue must never fail the send it announces.
@@ -76,6 +88,36 @@ export function cueReady(): void {
 /** The message went to the run. */
 export function cueSent(): void {
   play(SENT)
+}
+
+/** The run started working on the owner's message. */
+export function cueWorking(): void {
+  play(...WORKING)
+}
+
+/** A reply was picked for speaking and its clip is loading. */
+export function cueReplyReady(): void {
+  play(...REPLY_READY)
+}
+
+/** A reply arrived while narration is paused. */
+export function cueNewReply(): void {
+  play(...NEW_REPLY)
+}
+
+/** The run needs the owner, or a question wants a spoken answer. */
+export function cueNeedsYou(): void {
+  play(...NEEDS_YOU)
+}
+
+/** The run stream dropped. */
+export function cueOffline(): void {
+  play(...OFFLINE)
+}
+
+/** A send or a narration failed. */
+export function cueError(): void {
+  play(...ERROR)
 }
 
 export function resetVoiceCuesForTest(): void {

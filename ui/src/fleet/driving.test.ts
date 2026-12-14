@@ -1,11 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { answerBlocksTalk, DRIVING_VOICE_MODE, driveStatus, loadDriving, saveDriving } from './driving'
+import { answerBlocksTalk, clock, DRIVING_VOICE_MODE, driveRow, driveStatus, loadDriving, saveDriving, type DriveInput } from './driving'
 
 describe('DRIVING_VOICE_MODE', () => {
   it('names the mode the marker and the stored flag agree on', () => {
     expect(DRIVING_VOICE_MODE).toBe('driving')
   })
 })
+
+const base: DriveInput = {
+  online: true,
+  runState: 'idle',
+  stage: 'none',
+  count: 0,
+  needsYou: false,
+  saved: 0,
+  narration: 'idle',
+  waiting: 0,
+  liveWorkers: 0,
+}
+const status = (over: Partial<DriveInput>) => driveStatus({ ...base, ...over })
 
 describe('driveStatus', () => {
   it.each([
@@ -16,44 +29,93 @@ describe('driveStatus', () => {
     ['held', 'held', 'Ready to send'],
     ['sending', 'sending', 'Sending…'],
     ['failed', 'failed', 'Not sent'],
-    ['idle', 'idle', 'Idle'],
-    ['none', 'idle', 'Idle'],
-    ['handed-off', 'idle', 'Idle'],
-  ])('shows %s as %s / %s', (stage, state, label) => {
-    expect(driveStatus({ stage, count: 4, speaking: false })).toEqual({
-      state,
-      label,
-      canSendNow: stage === 'grace' || stage === 'held' || stage === 'failed',
-    })
+    ['none', 'your-turn', 'Your turn'],
+    ['handed-off', 'your-turn', 'Your turn'],
+  ])('shows stage %s as %s / %s', (stage, state, label) => {
+    expect(status({ stage, count: 4 })).toEqual({ state, label })
   })
 
-  it('counts the grace seconds down in its label', () => {
-    expect(driveStatus({ stage: 'grace', count: 1, speaking: false }).label).toBe('Sending in 1')
+  it('never reads a quiet run as a blank Idle', () => {
+    expect(status({ runState: 'idle' })).toEqual({ state: 'your-turn', label: 'Your turn' })
+    expect(status({ runState: 'review' })).toEqual({ state: 'your-turn', label: 'Your turn' })
   })
 
-  it('says Speaking over an otherwise quiet stage', () => {
-    expect(driveStatus({ stage: 'idle', count: 0, speaking: true })).toEqual({
-      state: 'speaking',
-      label: 'Speaking',
-      canSendNow: false,
-    })
-    expect(driveStatus({ stage: 'handed-off', count: 0, speaking: true }).state).toBe('speaking')
+  it.each([
+    ['loading', 'ready', 'Reply ready'],
+    ['playing', 'speaking', 'Speaking'],
+    ['paused', 'paused', 'Paused'],
+    ['error', 'error', 'Could not speak'],
+  ] as const)('shows narration %s as %s / %s', (narration, state, label) => {
+    expect(status({ narration })).toEqual({ state, label })
   })
 
-  it('says Loading while a clip is fetched, and Working while the run is mid-turn', () => {
-    expect(driveStatus({ stage: 'idle', count: 0, speaking: false, loading: true }).label).toBe('Loading')
-    expect(driveStatus({ stage: 'idle', count: 0, speaking: false, working: true }).label).toBe('Working')
-    expect(driveStatus({ stage: 'idle', count: 0, speaking: true, working: true }).state).toBe('speaking')
-    expect(driveStatus({ stage: 'recording', count: 0, speaking: false, loading: true }).state).toBe('listening')
+  it('says how many replies wait behind a paused one', () => {
+    expect(status({ narration: 'paused', waiting: 1 }).label).toBe('Paused · 1 new')
+    expect(status({ narration: 'paused', waiting: 3 }).label).toBe('Paused · 3 new')
   })
 
-  it('never lets narration talk over the recording or sending stages', () => {
-    expect(driveStatus({ stage: 'recording', count: 0, speaking: true }).state).toBe('listening')
-    expect(driveStatus({ stage: 'grace', count: 3, speaking: true }).label).toBe('Sending in 3')
+  it('shows the working timer and the tool, and drops what it does not know', () => {
+    expect(status({ runState: 'running', elapsed: 42, tool: 'Bash' })).toEqual({ state: 'working', label: 'Working 0:42 · Bash' })
+    expect(status({ runState: 'thinking', elapsed: 75 }).label).toBe('Working 1:15')
+    expect(status({ runState: 'compacting' }).label).toBe('Working')
+    expect(status({ runState: 'running', elapsed: 3725 }).label).toBe('Working 1:02:05')
   })
 
-  it('lets a failed send be retried by hand', () => {
-    expect(driveStatus({ stage: 'failed', count: 0, speaking: false }).canSendNow).toBe(true)
+  it('says workers are running only while the run itself is idle', () => {
+    expect(status({ liveWorkers: 1 })).toEqual({ state: 'workers', label: '1 worker running — a report may come' })
+    expect(status({ liveWorkers: 3 }).label).toBe('3 workers running — a report may come')
+    expect(status({ runState: 'running', liveWorkers: 3 }).state).toBe('working')
+    expect(status({ runState: 'review', liveWorkers: 3 }).state).toBe('your-turn')
+  })
+
+  it('asks for a spoken answer to a turn question only', () => {
+    expect(status({ runState: 'blocked', questionKind: 'turn' })).toEqual({ state: 'answer', label: 'Answer by voice' })
+    expect(status({ runState: 'blocked', questionKind: 'dialog' }).state).toBe('your-turn')
+  })
+
+  it('shows a saved dictation above narration and the agent, and below a Talk stage', () => {
+    expect(status({ saved: 1, narration: 'playing', runState: 'running' })).toEqual({ state: 'saved', label: 'Saved offline' })
+    expect(status({ saved: 1, stage: 'recording' }).state).toBe('listening')
+  })
+
+  it('lets the owner’s own Talk stage win over narration and the agent', () => {
+    expect(status({ stage: 'recording', narration: 'playing', runState: 'running' }).state).toBe('listening')
+    expect(status({ stage: 'grace', count: 3, narration: 'paused' }).label).toBe('Sending in 3')
+  })
+
+  it('follows the fixed precedence: offline, session ended, needs you, then the rest', () => {
+    const busy = { stage: 'recording', narration: 'playing', runState: 'running', saved: 1, liveWorkers: 2, needsYou: true } as const
+    expect(status({ ...busy })).toEqual({ state: 'needs-you', label: 'Needs you — exit' })
+    expect(status({ ...busy, runState: 'done' })).toEqual({ state: 'ended', label: 'Session ended — exit' })
+    expect(status({ ...busy, runState: 'failed' }).state).toBe('ended')
+    expect(status({ ...busy, runState: 'done', online: false })).toEqual({ state: 'offline', label: 'Offline' })
+  })
+})
+
+describe('driveRow', () => {
+  const row = (over: Partial<Parameters<typeof driveRow>[0]>) => driveRow({ stage: 'none', saved: 0, narration: 'idle', ...over })
+
+  it.each([
+    [{ stage: 'failed', saved: 1, narration: 'error' }, 'resend'],
+    [{ stage: 'grace', saved: 1, narration: 'playing' }, 'countdown'],
+    [{ stage: 'held' }, 'countdown'],
+    [{ stage: 'sending' }, 'countdown'],
+    [{ saved: 1, narration: 'error' }, 'saved'],
+    [{ narration: 'error' }, 'narration-error'],
+    [{ narration: 'loading' }, 'speaking'],
+    [{ narration: 'playing' }, 'speaking'],
+    [{ narration: 'paused' }, 'paused'],
+    [{}, 'idle'],
+    // Recording and transcribing leave the row to narration: Talk is the action.
+    [{ stage: 'recording', narration: 'paused' }, 'paused'],
+  ] as const)('%j → %s', (input, want) => {
+    expect(row(input)).toBe(want)
+  })
+})
+
+describe('clock', () => {
+  it.each([[0, '0:00'], [9, '0:09'], [59.9, '0:59'], [60, '1:00'], [3599, '59:59'], [3600, '1:00:00'], [-4, '0:00']])('%s s → %s', (seconds, want) => {
+    expect(clock(seconds)).toBe(want)
   })
 })
 

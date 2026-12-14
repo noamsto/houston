@@ -6,7 +6,7 @@ export const WORKING_STATES: ReadonlySet<string> = new Set(['thinking', 'running
 
 export type NarrationState = {
   id: string | null
-  phase: 'idle' | 'loading' | 'playing' | 'error'
+  phase: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
   error?: string
   truncated?: boolean
 }
@@ -27,6 +27,13 @@ interface Run {
   finish: () => void
   wake: (() => void) | null
   url: string | null
+  /** A pause is in force: `narrate` waits instead of starting the next clip. */
+  paused: boolean
+  /** The current part's audio has been started and has not ended. */
+  playing: boolean
+  truncated: boolean
+  /** Set while `narrate` waits at the pause gate. */
+  release: (() => void) | null
 }
 
 /** Plays one assistant message at a time from object URLs on a single shared audio element. */
@@ -43,7 +50,7 @@ export class NarrationPlayer {
 
   /** Call inside the user's gesture, before any await: iOS only honours play() there. */
   prime = (): void => {
-    if (this.state.phase === 'loading' || this.state.phase === 'playing') return
+    if (this.state.phase !== 'idle' && this.state.phase !== 'error') return
     const audio = this.element()
     audio.src = SILENT_CLIP
     audio.play().catch(() => {})
@@ -51,7 +58,7 @@ export class NarrationPlayer {
 
   play = (ref: MessageRef): Promise<void> => {
     this.stop()
-    const run: Run = { ctl: new AbortController(), finish: () => {}, wake: null, url: null }
+    const run: Run = { ctl: new AbortController(), finish: () => {}, wake: null, url: null, paused: false, playing: false, truncated: false, release: null }
     this.current = run
     this.set({ id: ref.id, phase: 'loading' })
     return new Promise<void>((resolve) => {
@@ -67,6 +74,29 @@ export class NarrationPlayer {
       return
     }
     this.end(run, IDLE)
+  }
+
+  /** Holds the clip where it is. While a clip still loads the pause is armed: it loads and waits at its start. */
+  pause = (): void => {
+    const run = this.current
+    if (!run || run.paused) return
+    run.paused = true
+    if (run.playing) this.audio?.pause()
+    this.set(this.shown(run, 'paused'))
+  }
+
+  resume = (): void => {
+    const run = this.current
+    if (!run?.paused) return
+    run.paused = false
+    if (run.release) {
+      run.release()
+      this.set(this.shown(run, 'loading'))
+      return
+    }
+    this.set(this.shown(run, run.playing ? 'playing' : 'loading'))
+    if (!run.playing) return
+    this.audio?.play().catch(() => this.end(run, { id: this.state.id, phase: 'error', error: 'tap play to allow audio' }))
   }
 
   getState = (): NarrationState => this.state
@@ -92,6 +122,11 @@ export class NarrationPlayer {
     return this.audio
   }
 
+  private shown(run: Run, phase: 'loading' | 'playing' | 'paused'): NarrationState {
+    const id = this.state.id
+    return run.truncated ? { id, phase, truncated: true } : { id, phase }
+  }
+
   private set(next: NarrationState): void {
     if (next === this.state || (next.phase === 'idle' && this.state.phase === 'idle')) return
     this.state = next
@@ -106,7 +141,17 @@ export class NarrationPlayer {
     this.revoke(run)
     this.set(next)
     run.wake?.()
+    run.release?.()
     run.finish()
+  }
+
+  private waitForResume(run: Run): Promise<void> {
+    return new Promise<void>((release) => {
+      run.release = () => {
+        run.release = null
+        release()
+      }
+    })
   }
 
   private revoke(run: Run): void {
@@ -141,6 +186,7 @@ export class NarrationPlayer {
       if (this.current !== run) return
       if (!got.ok) return this.end(run, { id: ref.id, phase: 'error', error: got.error })
       parts = got.parts
+      if (got.truncated) run.truncated = true
       next = part + 1 < parts ? fetchPart(part + 1) : null
 
       const previous = run.url
@@ -148,16 +194,29 @@ export class NarrationPlayer {
       const audio = this.element()
       audio.src = run.url
       if (previous) URL.revokeObjectURL(previous)
-      this.set(got.truncated ? { id: ref.id, phase: 'playing', truncated: true } : { id: ref.id, phase: 'playing' })
+      // A pause that lands while a clip loads, or between two parts, keeps the phase `paused`
+      // and holds the next clip at its start until Resume.
+      if (run.paused) await this.waitForResume(run)
+      if (this.current !== run) return
+      this.set(this.shown(run, 'playing'))
 
       const done = this.ended(run, audio)
-      try {
-        await audio.play()
-      } catch {
-        if (this.current !== run) return
-        return this.end(run, { id: ref.id, phase: 'error', error: 'tap play to allow audio' })
+      run.playing = true
+      for (;;) {
+        try {
+          await audio.play()
+          break
+        } catch {
+          if (this.current !== run) return
+          // pause() during the start rejects play() with an AbortError: start again on Resume.
+          if (!run.paused) return this.end(run, { id: ref.id, phase: 'error', error: 'tap play to allow audio' })
+          await this.waitForResume(run)
+          if (this.current !== run) return
+          this.set(this.shown(run, 'playing'))
+        }
       }
       const finished = await done
+      run.playing = false
       if (this.current !== run) return
       if (!finished) return this.end(run, { id: ref.id, phase: 'error', error: 'audio failed' })
       part++

@@ -1,3 +1,5 @@
+import { WORKING_STATES } from './narration'
+
 /** The voice mode Driving sends with: the marker's `[voice:driving]`. The
  *  storage key below is its own literal and the value it stores is `'true'` /
  *  `'false'`, so neither follows this constant. */
@@ -32,34 +34,99 @@ export function answerBlocksTalk(input: { state: string; questionKind: string | 
   return input.questionKind !== 'turn'
 }
 
-export type DriveState = 'idle' | 'listening' | 'transcribing' | 'sending' | 'held' | 'speaking' | 'loading' | 'working' | 'failed'
+export type DriveState =
+  | 'offline' | 'ended' | 'needs-you'
+  | 'listening' | 'transcribing' | 'sending' | 'held' | 'failed'
+  | 'saved' | 'error' | 'ready' | 'speaking' | 'paused'
+  | 'answer' | 'working' | 'workers' | 'your-turn'
 
 export interface DriveStatus {
   state: DriveState
   label: string
-  canSendNow: boolean
 }
 
 const STAGE_STATUS: Record<string, DriveStatus> = {
-  recording: { state: 'listening', label: 'Listening', canSendNow: false },
-  transcribing: { state: 'transcribing', label: 'Transcribing…', canSendNow: false },
-  checking: { state: 'transcribing', label: 'Transcribing…', canSendNow: false },
-  held: { state: 'held', label: 'Ready to send', canSendNow: true },
-  sending: { state: 'sending', label: 'Sending…', canSendNow: false },
-  failed: { state: 'failed', label: 'Not sent', canSendNow: true },
+  recording: { state: 'listening', label: 'Listening' },
+  transcribing: { state: 'transcribing', label: 'Transcribing…' },
+  checking: { state: 'transcribing', label: 'Transcribing…' },
+  held: { state: 'held', label: 'Ready to send' },
+  sending: { state: 'sending', label: 'Sending…' },
+  failed: { state: 'failed', label: 'Not sent' },
 }
 
-/** One row per `useVoiceTalk` stage; narration and the run's own state only fill
- *  the otherwise idle ones, so a reply never covers the recording or send the
- *  owner is watching. `loading` is a clip being fetched, which Stop can cancel. */
-export function driveStatus(input: { stage: string; count: number; speaking: boolean; loading?: boolean; working?: boolean }): DriveStatus {
-  if (input.stage === 'grace') {
-    return { state: 'sending', label: `Sending in ${input.count}`, canSendNow: true }
+export interface DriveInput {
+  /** The runs stream, already debounced: a reopen is not an outage. */
+  online: boolean
+  runState: string
+  /** The `useVoiceTalk` stage. */
+  stage: string
+  count: number
+  /** A dialog, picker or crew question that Talk must not type into. */
+  needsYou: boolean
+  /** Dictations saved offline and not yet sent. */
+  saved: number
+  narration: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
+  /** Replies queued behind the current one. */
+  waiting: number
+  questionKind?: string
+  tool?: string
+  /** Seconds the run has been in its current state; undefined when unknown. */
+  elapsed?: number
+  liveWorkers: number
+}
+
+/** `m:ss`, or `h:mm:ss` from the hour. */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const ss = String(s % 60).padStart(2, '0')
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}:${ss}`
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${ss}`
+}
+
+/** The one-glance state for the status band, by fixed precedence: the owner's own
+ *  action (a Talk stage) wins over narration, narration over what the agent is
+ *  doing, and an outage or a finished session over everything else. */
+export function driveStatus(input: DriveInput): DriveStatus {
+  if (!input.online) return { state: 'offline', label: 'Offline' }
+  if (input.runState === 'done' || input.runState === 'failed') return { state: 'ended', label: 'Session ended — exit' }
+  if (input.needsYou) return { state: 'needs-you', label: 'Needs you — exit' }
+  if (input.stage === 'grace') return { state: 'sending', label: `Sending in ${input.count}` }
+  const stage = STAGE_STATUS[input.stage]
+  if (stage) return { ...stage }
+  if (input.saved > 0) return { state: 'saved', label: 'Saved offline' }
+  switch (input.narration) {
+    case 'error': return { state: 'error', label: 'Could not speak' }
+    case 'playing': return { state: 'speaking', label: 'Speaking' }
+    case 'loading': return { state: 'ready', label: 'Reply ready' }
+    case 'paused': return { state: 'paused', label: input.waiting > 0 ? `Paused · ${input.waiting} new` : 'Paused' }
   }
-  const known = STAGE_STATUS[input.stage]
-  if (known) return { ...known }
-  if (input.speaking) return { state: 'speaking', label: 'Speaking', canSendNow: false }
-  if (input.loading) return { state: 'loading', label: 'Loading', canSendNow: false }
-  if (input.working) return { state: 'working', label: 'Working', canSendNow: false }
-  return { state: 'idle', label: 'Idle', canSendNow: false }
+  if (input.runState === 'blocked' && input.questionKind === 'turn') return { state: 'answer', label: 'Answer by voice' }
+  if (WORKING_STATES.has(input.runState)) {
+    const parts = ['Working']
+    if (input.elapsed !== undefined) parts[0] += ` ${clock(input.elapsed)}`
+    if (input.tool) parts.push(input.tool)
+    return { state: 'working', label: parts.join(' · ') }
+  }
+  if (input.runState === 'idle' && input.liveWorkers > 0) {
+    return { state: 'workers', label: `${input.liveWorkers} worker${input.liveWorkers === 1 ? '' : 's'} running — a report may come` }
+  }
+  return { state: 'your-turn', label: 'Your turn' }
+}
+
+export type DriveRow = 'resend' | 'countdown' | 'saved' | 'narration-error' | 'speaking' | 'paused' | 'idle'
+
+/** Which pair of 72 px buttons the action row shows, by priority. The countdown
+ *  panel and the saved clip take the row over instead of stacking above Talk. */
+export function driveRow(input: { stage: string; saved: number; narration: DriveInput['narration'] }): DriveRow {
+  if (input.stage === 'failed') return 'resend'
+  if (input.stage === 'grace' || input.stage === 'held' || input.stage === 'sending') return 'countdown'
+  if (input.saved > 0) return 'saved'
+  switch (input.narration) {
+    case 'error': return 'narration-error'
+    case 'loading':
+    case 'playing': return 'speaking'
+    case 'paused': return 'paused'
+    default: return 'idle'
+  }
 }

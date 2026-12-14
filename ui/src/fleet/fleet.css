@@ -1384,38 +1384,49 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   background: var(--bg); color: var(--text); font-family: var(--font-ui);
 }
 .drive[open] { display: flex; }
-/* .drive-talk is the lower half; keep the header row and the large text from squeezing it. */
+/* The dock is fixed; only the reply zone gives way. */
 .drive > * { min-width: 0; }
-.drive-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
-.drive-title { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-dim); }
-.drive-exit { min-height: 64px; padding: 0 22px; font-size: 20px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text); }
+.drive-top { display: flex; flex: none; align-items: center; gap: 12px; }
+.drive-title { margin: 0; flex: 1; font-size: 18px; font-weight: 600; color: var(--text-dim); }
+.drive-exit { flex: none; min-height: 64px; padding: 0 22px; font-size: 20px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text); }
 .drive-reply {
   flex: 1 1 auto; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
   font-size: clamp(22px, 6.5vw, 30px); line-height: 1.35; color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .drive-waiting { margin: 0; color: var(--text-faint); font-size: 20px; }
-.drive-status { margin: 0; flex: none; font-size: 20px; font-weight: 600; color: var(--text); }
-.drive-status[data-state="listening"] { color: var(--accent); }
-.drive-status[data-state="speaking"], .drive-status[data-state="loading"], .drive-status[data-state="working"] { color: var(--state-running); }
-.drive-status[data-state="failed"] { color: var(--state-blocked); }
-.drive-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+/* The status band: colour, glyph and one or two words, a fixed 56 px. */
+.drive-status {
+  margin: 0; flex: 1 1 auto; min-width: 0; height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px;
+  padding: 0 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised);
+  font-size: 20px; font-weight: 600; line-height: 1.1; color: var(--text); overflow: hidden;
+}
+.drive-status-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drive-status::before { content: attr(data-glyph); flex: none; font-size: 22px; }
+.drive-status[data-state="listening"], .drive-status[data-state="answer"] { color: var(--accent); border-color: var(--accent); }
+.drive-status[data-state="speaking"], .drive-status[data-state="ready"], .drive-status[data-state="working"] {
+  color: var(--state-running); border-color: var(--state-running); background: color-mix(in srgb, var(--state-running) 14%, var(--bg-raised));
+}
+.drive-status[data-state="failed"], .drive-status[data-state="error"], .drive-status[data-state="needs-you"], .drive-status[data-state="saved"] {
+  color: var(--state-blocked); border-color: var(--state-blocked); background: color-mix(in srgb, var(--state-blocked) 14%, var(--bg-raised));
+}
+.drive-status[data-state="offline"], .drive-status[data-state="ended"] { color: var(--text-dim); background: var(--bg); border-style: dashed; }
+.drive-status[data-state="working"] { animation: drive-pulse 2.4s ease-in-out infinite; }
+.drive-status[data-state="speaking"] { box-shadow: 0 0 14px color-mix(in srgb, var(--state-running) 45%, transparent); }
+@keyframes drive-pulse { 50% { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { .drive-status[data-state="working"] { animation: none; } }
+/* The action row: at most two 72 px buttons, always the same height, so the dock never reflows. */
+.drive-row { display: flex; flex: none; gap: 10px; min-height: 72px; }
 .drive-btn {
-  min-height: 64px; flex: 1 1 40%; padding: 0 14px; font-size: 19px; font-weight: 600;
+  min-height: 72px; flex: 1 1 0; min-width: 0; padding: 0 14px; font-size: 21px; font-weight: 600;
   border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text);
 }
 .drive-btn:disabled { color: var(--text-faint); }
-/* The countdown's three buttons share one row: two rows would shrink the
-   reply pane the owner is reading at a glance. */
-.drive-panel .drive-btn { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
-.drive-panel {
-  display: flex; flex-direction: column; gap: 8px; padding: 12px;
-  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg-raised); font-size: 18px;
-}
-.drive-transcript { margin: 0; font-size: 20px; color: var(--text-strong); overflow-wrap: anywhere; }
-.drive-error { margin: 0; color: var(--state-blocked); font-size: 17px; }
-.drive-note { margin: 0; font-size: 16px; color: var(--text-dim); }
+.drive-transcript { display: block; margin: 0; padding: 0; border: 0; background: none; font: inherit; text-align: start; color: var(--text-strong); overflow-wrap: anywhere; }
+button.drive-transcript { width: 100%; }
+.drive-error { margin: 8px 0 0; color: var(--state-blocked); font-size: 17px; }
+.drive-note { margin: 0 0 8px; font-size: 16px; line-height: 1.3; color: var(--text-dim); }
 .drive-talk {
-  flex: 0 0 auto; height: min(264px, 32dvh); min-height: 160px;
+  flex: 0 0 auto; height: min(236px, 28dvh); min-height: 140px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   border-radius: 18px; border: 2px solid var(--line-strong); background: var(--bg-raised); color: var(--text-strong);
   font-size: 22px; font-weight: 700; touch-action: none; user-select: none; -webkit-user-select: none;

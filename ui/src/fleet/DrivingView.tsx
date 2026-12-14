@@ -1,12 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { SavedClipNote } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
 import type { Run } from '../api/runs'
 import type { useNarration } from '../hooks/useNarration'
 import { useWakeLock } from '../hooks/useWakeLock'
 import type { AssistantItem } from './chatModel'
-import { DRIVING_VOICE_MODE, driveStatus } from './driving'
-import { WORKING_STATES } from './narration'
+import { DRIVING_VOICE_MODE, driveRow, driveStatus, type DriveState } from './driving'
+import { useDriveCues, useOnline } from './useDriveActivity'
 import { useVoiceTalk } from './useVoiceTalk'
 
 interface DrivingViewProps {
@@ -23,6 +22,16 @@ interface DrivingViewProps {
   onSend: (text: string) => Promise<string | null>
   onHold: (hold: boolean) => void
   onExit: () => void
+  /** The runs stream's `connected` flag, raw: the view debounces it. */
+  connected: boolean
+  /** Wall clock in ms, for the working timer. */
+  now: number
+}
+
+/** One glyph per state, so the band reads without its words. */
+const GLYPH: Record<DriveState, string> = {
+  offline: '⊘', ended: '■', 'needs-you': '!', listening: '●', transcribing: '…', sending: '↑', held: '❚❚', failed: '✕',
+  saved: '⇩', error: '✕', ready: '♪', speaking: '▶', paused: '❚❚', answer: '?', working: '◐', workers: '⋯', 'your-turn': '✓',
 }
 
 /** The overlay is a modal `<dialog>`: the top layer paints it above every
@@ -42,10 +51,11 @@ function DriveDialog({ onExit, children }: { onExit: () => void; children: React
   )
 }
 
-/** Full-screen, eyes-off Chat view for one run: the last reply large, a status
- *  line, 64 px controls and one big hold-to-talk button. It renders the same
+/** Full-screen, eyes-off Chat view for one run in three fixed zones that never
+ *  reflow: a status band, the reply (the only scrolling zone) and a dock of one
+ *  action row over one big hold-to-talk button. It renders the same
  *  `useVoiceTalk` machine the composer uses, over its own controls. */
-export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit }: DrivingViewProps) {
+export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected, now }: DrivingViewProps) {
   // The phone is propped up in a car: it must not sleep while the mode is on.
   useWakeLock(voiceOn)
   const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode: talkBlocked, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE })
@@ -56,12 +66,16 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   const exitRef = useRef<HTMLButtonElement>(null)
   useEffect(() => { exitRef.current?.focus() }, [])
   const saved = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot).pending
+  const online = useOnline(connected)
+  const phase = narration.state.phase
+  const questionKind = run.question?.kind
+  useDriveCues({ online, runState: run.state, stage: talk?.mechanics.stage ?? 'none', needsYou: talkBlocked, narration: phase, waiting: narration.waiting, questionKind })
 
   // `useVoiceTalk` returns null when it is disabled; TS cannot narrow on `voiceOn`.
   if (!talk) {
     return (
       <DriveDialog onExit={onExit}>
-        <div className="drive-header">
+        <div className="drive-top">
           <h1 className="drive-title">Driving</h1>
           <button type="button" className="drive-exit" ref={exitRef} onClick={onExit}>Exit</button>
         </div>
@@ -71,69 +85,85 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   }
 
   const mechanics = talk.mechanics
-  const status = driveStatus({ stage: mechanics.stage, count: mechanics.count, speaking: narration.state.phase === 'playing', loading: narration.state.phase === 'loading', working: WORKING_STATES.has(run.state) })
-  const sending = mechanics.stage === 'sending'
-  const panel = mechanics.stage === 'grace' || mechanics.stage === 'held' || sending || mechanics.stage === 'failed'
+  const stage = mechanics.stage
+  const workingFor = run.since ? now / 1000 - run.since : undefined
+  const status = driveStatus({
+    online,
+    runState: run.state,
+    stage,
+    count: mechanics.count,
+    needsYou: talkBlocked,
+    saved: saved.length,
+    narration: phase,
+    waiting: narration.waiting,
+    questionKind,
+    tool: run.activity.tool,
+    elapsed: workingFor,
+    liveWorkers: run.crew?.live_workers ?? 0,
+  })
+  const row = driveRow({ stage, saved: saved.length, narration: phase })
+  const sending = stage === 'sending'
+  const showTranscript = stage === 'grace' || stage === 'held' || sending || stage === 'failed'
   const talkLabel = mechanics.recording ? 'Listening — release to send' : mechanics.busy ? 'Transcribing…' : 'Hold to talk'
+  const clip = saved[0]
+  const clipName = clip?.label || 'another run'
+  const soundOff = narration.state.error === 'tap play to allow audio'
 
   // Leaving unmounts the voice machine, whose cleanup drops the transcript and its
   // timer: a transcript still waiting to go out is handed to the draft instead, so
   // exiting the mode costs the owner nothing. `sending` has already left.
   const exit = () => {
-    if (mechanics.stage === 'grace' || mechanics.stage === 'held' || mechanics.stage === 'failed') mechanics.act.editInDraft()
+    if (stage === 'grace' || stage === 'held' || stage === 'failed') mechanics.act.editInDraft()
     onExit()
   }
 
+  const button = (label: string, onClick: () => void, opts?: { disabled?: boolean; title?: string }) => (
+    <button type="button" className="drive-btn" onClick={onClick} disabled={opts?.disabled} title={opts?.title}>{label}</button>
+  )
+
   return (
     <DriveDialog onExit={exit}>
-      <div className="drive-header">
-        <h1 className="drive-title">Driving</h1>
+      <div className="drive-top">
+        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} data-glyph={GLYPH[status.state]}><span className="drive-status-label">{status.label}</span></p>
         <button type="button" className="drive-exit" ref={exitRef} onClick={exit}>Exit</button>
       </div>
 
       <div className="drive-reply" dir="auto" aria-live="off">
-        {latest ? latest.text : <p className="drive-waiting">Waiting for a reply…</p>}
+        {/* Only once the capability is known: a narration-capable server would otherwise
+            wear the "unavailable" note for the one round trip it takes to answer. */}
+        {narrationKnown && !narrationEnabled && <p className="drive-note" role="status">Narration is unavailable on this server — replies are not spoken</p>}
+        {clip && <p className="drive-note">Saved dictation for {clipName} — will send when back online</p>}
+        {mechanics.handedOff && <p className="drive-note" role="status">The terminal already has typed text — exit to review</p>}
+        {talkBlocked && <p className="drive-note" role="status">A question is waiting — exit driving to answer</p>}
+        {!mechanics.supported && <p className="drive-note" role="status">{mechanics.unavailable}</p>}
+        {showTranscript ? (
+          <>
+            {stage === 'grace'
+              ? <button type="button" className="drive-transcript" dir="auto" onClick={mechanics.act.holdNow}>{mechanics.text}</button>
+              : <p className="drive-transcript" dir="auto">{mechanics.text}</p>}
+            {stage === 'grace' && <p className="drive-note">Tap the text to hold it</p>}
+            {mechanics.error && <p className="drive-error" role="alert">{mechanics.error}</p>}
+          </>
+        ) : latest ? latest.text : <p className="drive-waiting">Waiting for a reply…</p>}
       </div>
 
-      <p className="drive-status" role="status" aria-live="polite" data-state={status.state}>{status.label}</p>
-
-      <div className="drive-actions">
-        {/* Without a Gemini key `narration.play` returns at once and `stop` has nothing
-            to stop, so both buttons would do nothing at all — the owner gets no signal
-            that replies will not be spoken. */}
-        <button type="button" className="drive-btn" onClick={narration.stop} disabled={!narrationEnabled || (narration.state.phase !== 'playing' && narration.state.phase !== 'loading')}>Stop speaking</button>
-        <button type="button" className="drive-btn" onClick={() => { if (latest) narration.play(latest) }} disabled={!narrationEnabled || !latest}>Replay last reply</button>
+      <div className="drive-row" role="group" aria-label={row === 'saved' ? `Saved dictation for ${clipName}` : 'Actions'}>
+        {row === 'resend' && <>{button('Send again', mechanics.act.sendNow)}{button('Cancel', mechanics.act.cancel)}</>}
+        {row === 'countdown' && <>{button('Send now', mechanics.act.sendNow, { disabled: sending })}{button('Cancel', mechanics.act.cancel, { disabled: sending })}</>}
+        {row === 'saved' && clip && <>
+          {button('Retry', () => void dictation.retryPending(clip.id), { title: `Retry the saved dictation for ${clipName}` })}
+          {button('Discard', () => void dictation.discardPending(clip.id), { title: `Discard the saved dictation for ${clipName}` })}
+        </>}
+        {row === 'narration-error' && <>
+          {button(soundOff ? 'Tap to turn sound on' : 'Replay', () => { if (latest) narration.play(latest) }, { disabled: !latest })}
+          {button('Dismiss', narration.stop)}
+        </>}
+        {row === 'speaking' && <>{button('Pause', narration.pause)}{button('Stop', narration.stop)}</>}
+        {row === 'paused' && <>{button('Resume', narration.resume)}{button('Stop', narration.stop)}</>}
+        {/* Without a Gemini key `narration.play` returns at once, so the button would do nothing
+            at all — the owner gets no signal that replies will not be spoken. */}
+        {row === 'idle' && button('Replay', () => { if (latest) narration.play(latest) }, { disabled: !narrationEnabled || !latest })}
       </div>
-
-      {/* Only once the capability is known: a narration-capable server would otherwise
-          wear the "unavailable" note for the one round trip it takes to answer. */}
-      {narrationKnown && !narrationEnabled && <p className="drive-note" role="status">Narration is unavailable on this server — replies are not spoken</p>}
-
-      {saved.map((clip) => (
-        <SavedClipNote
-          key={clip.id}
-          large
-          label={clip.label}
-          onRetry={() => void dictation.retryPending(clip.id)}
-          onDiscard={() => void dictation.discardPending(clip.id)}
-        />
-      ))}
-
-      {panel && (
-        <div className="drive-panel">
-          <p className="drive-transcript" dir="auto">{mechanics.text}</p>
-          {mechanics.error && <p className="drive-error" role="alert">{mechanics.error}</p>}
-          <div className="drive-actions">
-            <button type="button" className="drive-btn" onClick={mechanics.act.sendNow} disabled={sending}>Send now</button>
-            {mechanics.stage === 'grace' && <button type="button" className="drive-btn" onClick={mechanics.act.holdNow}>Hold</button>}
-            <button type="button" className="drive-btn" onClick={mechanics.act.cancel} disabled={sending}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {mechanics.handedOff && <p className="drive-note" role="status">The terminal already has typed text — exit to review</p>}
-      {talkBlocked && <p className="drive-note" role="status">A question is waiting — exit driving to answer</p>}
-      {!mechanics.supported && <p className="drive-note" role="status">{mechanics.unavailable}</p>}
 
       <button
         type="button"
