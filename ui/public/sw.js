@@ -44,9 +44,9 @@ self.addEventListener('notificationclick', function (event) {
         // for the microphone again, since a home-screen app keeps that grant per load.
         var client = clients[0];
         if (!client) return self.clients.openWindow(url);
-        return client.focus().then(function (focused) {
-          (focused || client).postMessage({ type: 'houston-navigate', url: url });
-        });
+        // Post before focusing: a focus() that rejects must not drop the navigation.
+        client.postMessage({ type: 'houston-navigate', url: url });
+        return client.focus().catch(function () {});
       })
   );
 });
