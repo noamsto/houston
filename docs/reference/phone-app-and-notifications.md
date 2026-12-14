@@ -106,8 +106,9 @@ started from `ui/src/main.tsx` (`startPresence()`), alongside service-worker reg
 | (a) | `"<super name> replied"` when the run carries `crew.super`, else the run's short title | the run's activity text, clipped to 120 runes; empty → a fixed sentence | `houston-run:<id>:reply` | `/#/fleet/<id>/chat` |
 | (b) | `"<run title> needs you"` | the question/attention text, clipped to 120 runes; a block with no question text → `"waiting on you"` | `houston-run:<id>:needs` | `/#/fleet/<id>/chat` |
 
-Tapping a notification focuses an existing client already on that path, else opens the window
-(`sw.js`'s `notificationclick`). The body is the run's own activity/question text, unredacted: a
+Tapping a notification focuses any open app window and posts it `{type: 'houston-navigate', url}`;
+`ui/src/fleet/swNavigate.ts` routes it in place (`openRun`, no reload). Only with no window open
+does `sw.js`'s `notificationclick` call `openWindow`. The body is the run's own activity/question text, unredacted: a
 secret that appears in that text is sent to the push service, so the payload is a teaser for the
 content, not a sanitized copy of it.
 
@@ -217,6 +218,22 @@ names, so a URL's bytes never change); every other file gets no `Cache-Control` 
 service worker has no `fetch` handler, so a navigation always reaches the network and a deploy is
 picked up on the next open — there is deliberately no offline cache, since stale fleet state is
 worse than none.
+
+## Microphone grant on iOS
+
+A home-screen web app on iOS keeps a microphone grant only for the life of one page load, so any
+fresh load prompts again. That is why a notification tap routes in place instead of calling
+`openWindow`. Nothing else in the code reloads a page: there is no `location` assignment,
+`client.navigate` or `controllerchange` handler, and `sw.js`'s `skipWaiting`/`clients.claim` swap the
+worker under open pages without reloading them, so a deploy takes effect on the next cold load.
+
+**Limit, not fixable from the page:** a cold start (after iOS killed the app, or the owner closed
+and reopened it) prompts once. WebKit does not persist camera/microphone grants for Home Screen
+web apps (WebKit bug [215884](https://bugs.webkit.org/show_bug.cgi?id=215884): reports of the
+permission not persisting after "Add to Home Screen", and of re-prompts in standalone mode when the
+hash changes, which houston's hash routes do). No `navigator.permissions` signal was found that
+changes this, and this was not verified on a device. Dictation still opens and stops its own stream
+per clip; holding one stream open would keep the orange microphone indicator on, so it is not done.
 
 ## Verification status
 

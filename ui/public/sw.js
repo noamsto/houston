@@ -40,13 +40,13 @@ self.addEventListener('notificationclick', function (event) {
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then(function (clients) {
-        for (var i = 0; i < clients.length; i++) {
-          var client = clients[i];
-          if (client.url && client.url.length >= url.length && client.url.slice(-url.length) === url) {
-            return client.focus();
-          }
-        }
-        return self.clients.openWindow(url);
+        // Any open window is routed in place: a fresh page load would make iOS ask
+        // for the microphone again, since a home-screen app keeps that grant per load.
+        var client = clients[0];
+        if (!client) return self.clients.openWindow(url);
+        return client.focus().then(function (focused) {
+          (focused || client).postMessage({ type: 'houston-navigate', url: url });
+        });
       })
   );
 });
