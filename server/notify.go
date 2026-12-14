@@ -99,14 +99,11 @@ type notifier struct {
 	// run id, cleared on fire, on the edge into settled that never worked, and
 	// after stampTTL.
 	stamps map[string]time.Time
-	// armPending marks the startup window: server.go starts the notifier before
-	// the run sources feed the registry, so even a non-empty prime races them. It
-	// always opens, and it disarms exactly one thing — a run's first observation,
-	// which is recorded as baseline instead of pushed, and a stamp it carries is
-	// not spent. A run the window already knows is observed normally, so its
-	// blocked edge fires inside the window. Every tick resyncs a fresh snapshot
-	// unconditionally (Dirty alone would miss a source that has not reported yet),
-	// and the window closes only at the bound, armTicksMax.
+	// armPending marks the startup window: server.go starts the notifier before the
+	// run sources feed the registry, so even a non-empty prime races them. It
+	// disarms exactly one thing — a run's first observation, recorded as baseline
+	// instead of pushed — while a run it already knows fires its edges normally.
+	// It closes at the bound, armTicksMax.
 	armPending bool
 	// armTicks counts the ticks spent inside the window, for armTicksMax.
 	armTicks int
@@ -130,12 +127,9 @@ func newNotifier(src runsSource, sender push.Sender, presence presenceSource, su
 // run follows the registry until ctx is cancelled. It subscribes first and
 // primes from the snapshot second, the order handleRunsStream uses: a delta
 // landing between the two is then a buffered observation instead of a lost one,
-// and the baseline it records never fires. The startup window then always opens
-// whatever the prime held — a non-empty prime races the sources as well, since
-// they start feeding this registry after the notifier — and while it is open the
-// ticker resyncs the snapshot on every tick, a run's first observation is
-// baseline rather than an edge, and a run the window already knows fires
-// normally. It closes only once armTicksMax ticks have passed.
+// and the baseline it records never fires. The startup window then opens
+// whatever the prime held, since the sources feed this registry after the
+// notifier.
 func (n *notifier) run(ctx context.Context) {
 	if n == nil || n.src == nil {
 		return
@@ -192,15 +186,10 @@ func (n *notifier) run(ctx context.Context) {
 
 // onTick is the ticker's work: it replays the snapshot, then closes the startup
 // window once its bound is reached. While the window is open the resync is
-// unconditional — the prime may have recorded no baseline at all, and Dirty
-// alone would miss it: a slow source may not have fed the registry yet, leaving
-// Dirty false on a snapshot full of runs that were blocked before houston
-// started. The order matters: the resync runs while the window is still armed,
-// so those runs land as baseline instead of as a blocked edge. The close is
-// bound-only: no observation the notifier can make proves every source has
-// reported, and a baseline-shaped close would leave an empty fleet armed
-// forever. It is a method rather than a case body so a test can drive one tick
-// without the timer.
+// unconditional, because Dirty alone would miss a source that has not fed the
+// registry yet. The resync runs while the window is still armed, so the runs it
+// replays land as baseline instead of as blocked edges. It is a method rather
+// than a case body so a test can drive one tick without the timer.
 func (n *notifier) onTick(ch chan runs.Run) {
 	if n == nil || n.src == nil {
 		return

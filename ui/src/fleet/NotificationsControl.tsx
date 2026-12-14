@@ -13,22 +13,15 @@ import { fetchVapidKey, isEvents, subscribe, unsubscribe, type PushEvents, type 
 
 type Events = PushEvents
 
-// The flags last applied to this endpoint, per device. The server echoes them on
-// every POST, but the echo only answers the request that carried them: after a
-// reload localStorage is the only thing that can tell the control whether the
-// owner switched a trigger off — and the only copy that survives a prune: when a
-// push service rejects an endpoint (404/410) the sender deletes the row, so the
-// mount-time heal is what re-creates it.
+// The pair last applied to this endpoint on this device, mirroring what the
+// store holds. It outlives a prune — when a push service rejects an endpoint
+// (404/410) the sender deletes the row, and only this copy still knows which
+// triggers the owner wanted — so the mount heal re-creates the row from it.
 //
-// The pair the control renders and POSTs is therefore always one something else
-// confirmed: the echo (the store's own answer, the only confirmation of what it
-// holds) or this remembered copy. There is no default pair to fall back to —
-// `Events.UnmarshalJSON` fills an omitted field with `true`, so a posted guess
-// would silently become a stored trigger, and a checkbox would serialise that
-// guess back on the first tap. Omitting `events` is the only way to say "keep
-// what you have": a new endpoint then takes the store's own both-on default and
-// a known one keeps the flags it holds. When neither is available the pair is
-// unknown, and the control says so rather than inventing one.
+// From then on the store's echo is the confirmation: a rendered or posted pair
+// is one the echo or this copy supplied, never a default, since a guess would be
+// stored (an omitted `events` field fills with `true`) and a checkbox would
+// serialise it back on the first tap.
 function eventsKey(endpoint: string): string {
   return `houston-push-events:${endpoint}`
 }
@@ -138,17 +131,14 @@ export function NotificationsControl() {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // On mount, if this browser already holds a subscription, re-POST it. The
+  // On mount, if this browser already holds a subscription, re-POST it: the
   // server prunes an endpoint a push service rejected (404/410), and only the
   // browser can tell it the endpoint is live again. The POST carries the flags
-  // this device remembers; when nothing usable is remembered it omits `events`,
-  // which is the only way to say "keep what you hold" — a default pair would
-  // re-arm a trigger the owner switched off. The echo is the store's own answer
-  // and the only confirmation of the pair, so it wins over the device copy and is
-  // remembered in turn; with no echo the remembered pair is all there is. When
-  // neither exists the pair stays unknown and no checkbox is shown. The
-  // component's own state is deliberately not a dependency: enabling here must
-  // not re-POST twice.
+  // this device remembers, or omits `events` when it remembers none, which is
+  // how it says "keep what you hold". The echoed pair is what the store holds,
+  // so it wins and is remembered in turn; with neither an echo nor a remembered
+  // pair the pair stays unknown and no checkbox is shown. The component's own
+  // state is deliberately not a dependency: enabling here must not re-POST twice.
   useEffect(() => {
     if (!supportsPush() || window.isSecureContext === false) return
     if (Notification.permission !== 'granted') return
@@ -196,11 +186,10 @@ export function NotificationsControl() {
       })
       const saved = subscriptionJSON(created)
       if (!saved) throw new Error('the browser returned no endpoint or keys')
-      // The browser hands back the subscription it already holds when the
-      // options match, so this endpoint may be one the store already knows
-      // (reachable when a heal failed): POST the pair remembered for it, or
-      // nothing at all — never a default, or the store would re-arm a trigger
-      // the owner switched off. The echo is the store's answer and wins.
+      // The browser hands back the subscription it already holds when the options
+      // match, so this endpoint may be one the store already knows: POST the pair
+      // remembered for it, or nothing at all — never a default, which would
+      // re-arm a trigger the owner switched off.
       const remembered = loadRememberedEvents(saved.endpoint)
       const echo = await subscribe(
         remembered
@@ -226,10 +215,10 @@ export function NotificationsControl() {
     if (!active || !events) return
     const before = events
     const updated = { ...events, [name]: next }
-    // The heal trusts the device copy, so a toggle the device cannot remember is
-    // not sent: storage would disagree with the server and the next open would
-    // re-arm the trigger the owner just switched off. Both boxes stay as they
-    // were and nothing is POSTed.
+    // The heal trusts the device copy, so a toggle this device cannot remember
+    // is not sent: storage would disagree with the server and the next open
+    // would re-arm the trigger the owner just switched off. Both boxes stay as
+    // they were and nothing is POSTed.
     if (!saveEvents(active.endpoint, updated)) {
       setError('this device could not remember the change; nothing was sent')
       return
