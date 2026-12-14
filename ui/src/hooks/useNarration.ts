@@ -96,8 +96,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   )
 
   useEffect(() => {
-    // A reply is queued while the owner holds (recording, countdown, sending) and played once the
-    // hold ends: it is never lost to the hold, only to the owner's own Stop or Skip.
+    // Queued even during a hold; the pump plays it once the hold ends.
     if (!listening || epoch === null || WORKING_STATES.has(runState ?? '')) return
     const timer = setTimeout(() => {
       let seen = narrated.current.get(epoch)
