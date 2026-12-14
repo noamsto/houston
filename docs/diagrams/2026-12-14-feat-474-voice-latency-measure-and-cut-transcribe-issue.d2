@@ -1,0 +1,13 @@
+direction: down
+
+mic: "dictation.ts\nMediaRecorder\n(default bitrate)" 
+recv: "server/transcribe.go\nrecv: med 0.5s, max 11.9s"
+gem: "speech/gemini.go\nTranscribeTimed\nupstream: med 7.7s, max 38.6s\n(thinking_level = model default)"
+mic -> recv: "1.7MB clip upload"
+recv -> gem
+
+reply: "reply text ready"
+split: "speech/narrator.go\npartsFor: part 0 <= 200 runes"
+tts: "gemini SpeakTimed\npart 0: ~2.9s (2s fixed + 1.4s/MB)"
+play: "narration.ts\nplay when clip complete"
+reply -> split -> tts -> play

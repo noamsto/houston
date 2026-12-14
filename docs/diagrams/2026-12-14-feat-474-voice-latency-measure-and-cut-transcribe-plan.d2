@@ -1,0 +1,13 @@
+direction: down
+
+mic: "dictation.ts\nMediaRecorder\nCHANGED: 24 kbps cap" {style.stroke: "#2a9d8f"}
+recv: "server/transcribe.go\nrecv: ~5x fewer bytes"
+gem: "speech/gemini.go\nCHANGED: thinking_level=low\n(flag -gemini-transcribe-thinking)" {style.stroke: "#2a9d8f"}
+mic -> recv
+recv -> gem
+
+reply: "reply text ready"
+split: "speech/narrator.go\nCHANGED: partRamp 100, 300, rest" {style.stroke: "#2a9d8f"}
+tts: "gemini SpeakTimed\npart 0 shorter: ~2.2s"
+play: "narration.ts\nunchanged: prefetch next part"
+reply -> split -> tts -> play
