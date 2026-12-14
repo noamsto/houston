@@ -298,6 +298,7 @@ function ChatItemRow({ item, runId, canAnswer, answerable, live, reducedMotion, 
 }
 
 const BUBBLE_FLAGS: Partial<Record<Bubble['state'], string>> = {
+  pending: 'Sending\u2026',
   queued: "Queued \u2014 sends when the agent's turn ends",
   unconfirmed: 'not confirmed',
   undelivered: 'Not delivered \u2014 the session ended first',
@@ -312,7 +313,7 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
   const { state } = bubble
   const flag = state === 'failed' ? `Not sent: ${bubble.reason ?? 'unknown error'}` : BUBBLE_FLAGS[state]
   const flagged = flag !== undefined
-  const dismissable = state === 'failed' || state === 'undelivered'
+  const dismissable = state === 'failed' || state === 'undelivered' || state === 'unconfirmed'
   const resend = dismissable && canResend
   const label = previewText(stripVoiceMarker(bubble.text)).preview
   return (

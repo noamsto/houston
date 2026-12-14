@@ -451,7 +451,7 @@ describe('ChatTab', () => {
     fireEvent.change(textarea, { target: { value: 'ping the server' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    expect(document.querySelector('.chat-optimistic')?.textContent).toBe('ping the server')
+    expect(document.querySelector('.chat-optimistic')?.textContent).toBe('ping the serverSending…')
     await waitFor(() => expect(textarea.value).toBe(''))
     const [url, init] = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')).at(-1) as [string, RequestInit?]
     expect(url).toBe('/api/runs/r1/input')
@@ -476,10 +476,13 @@ describe('ChatTab', () => {
       fireEvent.change(textarea, { target: { value: 'queued message' } })
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await act(async () => {})
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('queued message')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('queued messageSending…')
 
       act(() => { vi.advanceTimersByTime(35_000) })
       expect(document.querySelector('.chat-optimistic-flag')?.textContent).toBe('not confirmed')
+      // An unconfirmed bubble is never stuck: it can be resent or dismissed.
+      expect(screen.getByRole('button', { name: /^Resend/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /^Dismiss/ })).toBeTruthy()
 
       act(() => { vi.advanceTimersByTime(25_000) })
       act(() => {
@@ -488,6 +491,21 @@ describe('ChatTab', () => {
 
       expect(document.querySelector('.chat-optimistic')).toBeNull()
       expect(screen.getByText('queued message')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Dismiss clears an unconfirmed bubble', async () => {
+    await renderReady({}, { page: page('e1', []) })
+    vi.useFakeTimers()
+    try {
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: '/odd command' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await act(async () => {})
+      act(() => { vi.advanceTimersByTime(35_000) })
+      fireEvent.click(screen.getByRole('button', { name: /^Dismiss/ }))
+      expect(document.querySelector('.chat-optimistic')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -2405,7 +2423,7 @@ describe('narration', () => {
       expect(posts()).toHaveLength(0)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull request')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull requestSending…')
       expect(posts()).toHaveLength(1)
       expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: '[voice] merge the pull request' })
       expect(speech.part).not.toHaveBeenCalled()
