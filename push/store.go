@@ -74,10 +74,10 @@ const (
 //
 // One mutex owns every read-modify-write — subscribe, unsubscribe, the
 // sender's prune on 404/410 — so a whole-file atomic rename can never drop a
-// concurrent update. List, PublicKey and the sender's signingKeys take the same
-// mutex, so a reader never sees a slice that a writer is rewriting. The VAPID
-// pair itself is minted once in Open and never written again; it is read under
-// that one mutex too, so there is only one story about the store's state.
+// concurrent update. List, Events, PublicKey and the sender's signingKeys take
+// the same mutex, so a reader never sees a slice that a writer is rewriting. The
+// VAPID pair itself is minted once in Open and never written again; it is read
+// under that one mutex too, so there is only one story about the store's state.
 type Store struct {
 	dir   string
 	path  string
@@ -257,6 +257,22 @@ func (s *Store) Delete(endpoint string) error {
 		return err
 	}
 	return nil
+}
+
+// Events returns the trigger flags the store holds for endpoint, and whether it
+// holds that endpoint at all. It is the read side of the subscribe echo: the
+// route answers with the pair the store ended up holding, not the one the
+// client sent, so a heal that omitted events (or named only one of the two)
+// cannot make the UI render a default the store does not have.
+func (s *Store) Events(endpoint string) (Events, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.subs {
+		if s.subs[i].Endpoint == endpoint {
+			return s.subs[i].Events, true
+		}
+	}
+	return Events{}, false
 }
 
 // List returns a copy of the stored subscriptions, in subscription order. The

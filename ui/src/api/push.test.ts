@@ -66,15 +66,34 @@ describe('fetchVapidKey', () => {
 })
 
 describe('subscribe', () => {
-  it('POSTs the subscription as JSON and tolerates 204', async () => {
+  it('POSTs the subscription as JSON and resolves null when the body is missing (204)', async () => {
     const fetchMock = stubFetch(emptyResponse(204))
 
-    await expect(subscribe(sub)).resolves.toBeUndefined()
+    await expect(subscribe(sub)).resolves.toBeNull()
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe('/api/push/subscribe')
     expect(init?.method).toBe('POST')
     expect(init?.headers).toEqual({ 'Content-Type': 'application/json' })
     expect(JSON.parse(init?.body as string)).toEqual(sub)
+  })
+
+  it('resolves the echoed events the store holds', async () => {
+    stubFetch(jsonResponse(200, { events: { reply: false, needsYou: true } }))
+
+    await expect(subscribe(sub)).resolves.toEqual({ reply: false, needsYou: true })
+  })
+
+  it('resolves null for a 200 whose events are not two booleans', async () => {
+    stubFetch(jsonResponse(200, { events: { reply: 'yes', needsYou: false } }))
+
+    await expect(subscribe(sub)).resolves.toBeNull()
+  })
+
+  it('resolves null for a body that is not JSON', async () => {
+    stubFetch({ ok: true, status: 200, json: () => Promise.reject(new SyntaxError('bad json')) } as Response)
+
+    // The subscription succeeded; only the echo is unusable.
+    await expect(subscribe(sub)).resolves.toBeNull()
   })
 
   it('posts the events toggles when present', async () => {

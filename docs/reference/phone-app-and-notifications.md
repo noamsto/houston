@@ -36,7 +36,7 @@ badge and no push to give. It is a state machine:
 | not a secure context | an explanation that push needs https or loopback | nothing else is offered |
 | installed? no | "Add to Home Screen, then enable notifications" | — |
 | installed, permission `default` | an "Enable notifications" button | `Notification.requestPermission()` runs **inside the tap handler**, then `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` and a `POST /api/push/subscribe` |
-| granted | "Notifications on", the two event checkboxes, an "off" action | the checkboxes are initialized from `localStorage` (`houston-push-events:<endpoint>`, written on every toggle); a toggle re-POSTs the same endpoint with its `events` flags and persists them; "off" sends `DELETE` and returns to the hint |
+| granted | "Notifications on", the two event checkboxes, an "off" action | the checkboxes are initialized from the `events` the subscribe route echoed (`localStorage`, `houston-push-events:<endpoint>`, mirrors them; written on every toggle); a toggle re-POSTs the same endpoint with its `events` flags and persists the echoed pair; "off" sends `DELETE` and returns to the hint |
 | denied | "Notifications are off in Settings" (iOS: Settings → Notifications → houston) | iOS does not re-prompt, so only the OS settings can undo it |
 
 - **The tap is not optional on iOS.** A permission request outside a user gesture is refused, and
@@ -46,8 +46,11 @@ badge and no push to give. It is a state machine:
   remembers in `localStorage`** for that endpoint: that local copy is authoritative on a heal and is
   the only one that survives a prune (below), so a heal must carry it. When nothing is remembered
   the POST omits `events`, and a known endpoint keeps the flags the server already stored, so
-  opening the app never re-arms a trigger the owner switched off. The route is idempotent on
-  `endpoint`, so this heals an entry the server pruned without duplicating it.
+  opening the app never re-arms a trigger the owner switched off. The heal then renders and
+  remembers the pair the `200` echoes back — the server's stored flags — rather than the flags it
+  sent, so the control never shows a default the store does not hold (and a device that lost its
+  `localStorage` learns the stored pair). The route is idempotent on `endpoint`, so this heals an
+  entry the server pruned without duplicating it.
 - **A failed subscribe is visible.** If `pushManager.subscribe` resolves but the `POST` fails, the
   control shows the error rather than "Notifications on" — a subscription the server never stored
   would be silence.
@@ -60,15 +63,18 @@ Two edge-triggered triggers, both evaluated by the notifier goroutine in `server
 against the run registry (subscribed before the first snapshot, so the first observation of a run
 is an armed baseline and a restart cannot replay an episode that was already in progress):
 
-**An empty baseline at startup arms for one tick.** `server.go` starts the notifier before the run
-sources feed the registry, so the priming snapshot can be empty. The first ticker tick's dirty
-resync records the baseline — it runs while the window is open — and the window ends after it, so a
-run blocked before startup is recorded, not pushed. An observation inside the window records only,
-an edge inside it is not pushed, and a stamp inside it is not spent (the settle edge that would
-spend it is not evaluated, so the run keeps the stamp for the next edge, subject to the 15-minute
-clamp). A run first seen inside the window therefore does not fire (b) at startup, which is the
-point — a restart must not replay the blocked episodes already in progress. An edge after the
-window fires normally.
+**An empty baseline at startup arms a window.** `server.go` starts the notifier before the run
+sources feed the registry, so the priming snapshot can be empty. While the window is open every
+ticker tick replays a fresh snapshot with the edges disarmed — that snapshot is the baseline the
+empty prime could not record, and it is replayed whether or not the registry flagged a dropped
+update, since a slow source may not have fed it by the first tick. An observation inside the window
+records only, an edge inside it is not pushed, and a stamp inside it is not spent (the settle edge
+that would spend it is not evaluated, so the run keeps the stamp for the next edge, subject to the
+15-minute clamp). A run blocked before startup is therefore recorded, never pushed, which is the
+point — a restart must not replay the blocked episodes already in progress. The window ends on the
+first tick that leaves a non-empty baseline, or after five ticks (ten seconds at the default tick)
+if the fleet is genuinely empty, so a blocked episode that starts later still fires. An edge after
+the window fires normally.
 
 - **(a) A run you messaged finished its turn.** The handlers that carry the owner's own input
   stamp the run: `POST /api/runs/{id}/input` for a `type` of `text` or `image` (never `key` — an
@@ -148,7 +154,7 @@ does not depend on the crew layer), and are never forwarded to a peer.
 | Route | Body | Result |
 |---|---|---|
 | `GET /api/push/vapid` | — | `{"publicKey": "<base64url>"}` |
-| `POST /api/push/subscribe` | `{"endpoint", "keys": {"p256dh", "auth"}, "events"?}` | `204`; a known endpoint is updated in place (keys and `events`), never duplicated; an invalid one is `400` with the reason |
+| `POST /api/push/subscribe` | `{"endpoint", "keys": {"p256dh", "auth"}, "events"?}` | `200` with `{"events": {"reply", "needsYou"}}` echoed — the flags the store holds for that endpoint; a known endpoint is updated in place (keys and `events`), never duplicated; an invalid one is `400` with the reason |
 | `DELETE /api/push/subscribe` | `{"endpoint"}` | `204`, idempotent |
 | `POST /api/presence` | `{"visible": bool, "id": "<opaque page id>"}` | `204` |
 
@@ -168,7 +174,8 @@ the cap check — so an atomic rename cannot lose a concurrent update. Subscribe
 `endpoint`. A **missing** `events` object means both triggers on for a new endpoint, and on a known
 endpoint it keeps the flags already stored — the nothing-remembered fallback of the mount-time heal.
 A **present** `events` object fills the defaults for every field it omits and the fields it carries
-win.
+win. Whatever the store ended up holding for that endpoint is what the subscribe response echoes
+(`{"events": {"reply", "needsYou"}}`), so the client reads the stored pair instead of guessing it.
 
 **A lost VAPID key file is not a clean restart.** A corrupt or empty `vapid.json` fails startup (above),
 but a *missing* one is regenerated, and when subscriptions are already on disk one `slog.Warn` fires to

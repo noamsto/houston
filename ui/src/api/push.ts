@@ -1,10 +1,29 @@
 // The browser half of the Web Push routes (`GET /api/push/vapid`, `POST` and
 // `DELETE /api/push/subscribe`). Same-origin fetch only: the token is the
 // same-origin cookie, exactly like `crewAction.ts`, so there is no auth header.
+export interface PushEvents {
+  reply: boolean
+  needsYou: boolean
+}
+
 export interface PushSubscriptionJSON {
   endpoint: string
   keys: { p256dh: string; auth: string }
-  events?: { reply: boolean; needsYou: boolean }
+  events?: PushEvents
+}
+
+export function isEvents(value: unknown): value is PushEvents {
+  if (!value || typeof value !== 'object') return false
+  const flags = value as { reply?: unknown; needsYou?: unknown }
+  return typeof flags.reply === 'boolean' && typeof flags.needsYou === 'boolean'
+}
+
+// The pair the store now holds, from the route's `{"events":{…}}` body; null
+// when the route answered without one.
+function echoedEvents(body: unknown): PushEvents | null {
+  if (!body || typeof body !== 'object') return null
+  const events = (body as { events?: unknown }).events
+  return isEvents(events) ? { reply: events.reply, needsYou: events.needsYou } : null
 }
 
 function reasonOrStatus(text: string, status: number, what: string): Error {
@@ -25,20 +44,32 @@ export async function fetchVapidKey(): Promise<string> {
   return publicKey
 }
 
-export async function subscribe(sub: PushSubscriptionJSON): Promise<void> {
+// The POST succeeds when the server accepted the subscription; the resolved pair
+// is what the store actually holds for it (the add may have applied the posted
+// flags, or kept those of a row it already knew). A missing, 204 or unreadable
+// body is not a failure: it resolves null and the caller falls back to what it
+// posted.
+export async function subscribe(sub: PushSubscriptionJSON): Promise<PushEvents | null> {
   const res = await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(sub),
   })
-  if (res.ok) return
-  let text = ''
-  try {
-    text = await res.text()
-  } catch {
-    // A body read failure on an error response still carries the status.
+  if (!res.ok) {
+    let text = ''
+    try {
+      text = await res.text()
+    } catch {
+      // A body read failure on an error response still carries the status.
+    }
+    throw reasonOrStatus(text, res.status, 'subscribe')
   }
-  throw reasonOrStatus(text, res.status, 'subscribe')
+  try {
+    return echoedEvents(await res.json())
+  } catch {
+    // As above: a 204 or a body that is not JSON leaves the posted pair.
+    return null
+  }
 }
 
 export async function unsubscribe(endpoint: string): Promise<void> {

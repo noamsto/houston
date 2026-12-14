@@ -875,6 +875,9 @@ func TestNotifyStartupArming(t *testing.T) {
 			t.Fatalf("pushes inside the arming window: %v", got)
 		}
 
+		// The registry composes the same run, so the window's resync records it
+		// as the baseline and closes on it.
+		f.src.setSnapshot(blocked)
 		f.tick() // the first tick ends the window
 		// Still blocked after it: the run is baseline now, so a repeat is not an
 		// edge. A second run gates the assertion, since the repeat leaves the
@@ -900,6 +903,9 @@ func TestNotifyStartupArming(t *testing.T) {
 			t.Fatalf("pushes inside the arming window: %v", got)
 		}
 
+		// The snapshot follows the channel: Snapshot() is the registry's
+		// composition, so it lists the run still working.
+		f.src.setSnapshot(localRun(idA, runs.StateRunning))
 		f.tick()
 		f.src.ch <- blocked // working → blocked, after the window
 		waitUntil(t, "the needs push", func() bool {
@@ -978,6 +984,69 @@ func TestNotifyStartupArming(t *testing.T) {
 		}
 		if len(pushesFor(got, idB)) != 1 {
 			t.Fatalf("the push was not for %s: %v", idB, got)
+		}
+	})
+
+	t.Run("a run only in the snapshot fires nothing on the first tick", func(t *testing.T) {
+		// The run sources may not have fed the registry by the first tick, so
+		// nothing reports a drop and Dirty stays false. The window must still take
+		// that tick's snapshot as the baseline: clearing on an empty one would
+		// prune nothing but start the next observation from prev == "", which
+		// fires needs-you for an episode that was already in progress.
+		f := newNotifyFixture(t) // empty snapshot: the startup case
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+		f.tick() // no setDirty(): nothing reported a dropped update
+
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes on the first tick: %v", got)
+		}
+		f.n.mu.Lock()
+		state := f.n.lastState[idA]
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if state != runs.StateBlocked {
+			t.Errorf("lastState[%s] = %q, want %q", idA, state, runs.StateBlocked)
+		}
+		if arming {
+			t.Error("the first tick left the arming window open without a baseline")
+		}
+	})
+
+	t.Run("an empty fleet ends the window at the bound", func(t *testing.T) {
+		// A genuinely empty fleet must not stay armed forever: that would suppress
+		// a later, genuinely new blocked run rather than an already-running one.
+		f := newNotifyFixture(t) // empty snapshot, and no channel traffic
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		for range armTicksMax {
+			f.tick()
+		}
+		f.n.mu.Lock()
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if arming {
+			t.Fatalf("the window was still open after %d ticks on an empty fleet", armTicksMax)
+		}
+
+		// Closed: the same run entering blocked now is an edge, not baseline.
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+		f.src.setDirty()
+		f.tick()
+		got := f.send.pushes()
+		if len(got) != 1 {
+			t.Fatalf("pushes after the bound = %d, want 1: %v", len(got), got)
+		}
+		if len(pushesFor(got, idA)) != 1 {
+			t.Fatalf("the push was not for %s: %v", idA, got)
+		}
+		if got[0].event != push.EventNeedsYou {
+			t.Errorf("event = %q, want %q", got[0].event, push.EventNeedsYou)
 		}
 	})
 }

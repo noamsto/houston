@@ -3,7 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { NotificationsControl } from './NotificationsControl'
 import { fetchVapidKey, subscribe, unsubscribe } from '../api/push'
 
-vi.mock('../api/push', () => ({ fetchVapidKey: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }))
+// The control's localStorage parsing reuses `isEvents`, so the real module is
+// kept for the helpers and only the three network functions are mocked.
+vi.mock('../api/push', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/push')>()
+  return { ...actual, fetchVapidKey: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+})
 
 const vapid = vi.mocked(fetchVapidKey)
 const post = vi.mocked(subscribe)
@@ -79,7 +84,9 @@ const toggle = (name: string) => fireEvent.click(screen.getByLabelText(name))
 beforeEach(() => {
   localStorage.clear()
   vapid.mockReset().mockResolvedValue('AQID') // base64url of [1, 2, 3]
-  post.mockReset().mockResolvedValue(undefined)
+  // The POST resolves the pair the store holds; the default fakes a server that
+  // echoes nothing (a 204), which leaves the caller's own copy in charge.
+  post.mockReset().mockResolvedValue(null)
   del.mockReset().mockResolvedValue(undefined)
 })
 
@@ -295,6 +302,9 @@ describe('NotificationsControl', () => {
     const browser = fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: false, needsYou: true }))
+    // The server echoes the pair it holds, which after this POST is what it was
+    // sent: the remembered pair.
+    post.mockResolvedValue({ reply: false, needsYou: true })
     render(<NotificationsControl />)
     expect(await screen.findByText('Notifications are on')).toBeTruthy()
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
@@ -304,7 +314,77 @@ describe('NotificationsControl', () => {
     // without `events` the store would apply both triggers on and the re-added
     // row would disagree with the boxes above.
     expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('shows and remembers the server\u2019s echoed pair when the device remembers nothing', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    // No remembered pair at all: a device that lost or never had its
+    // localStorage. The heal omits `events`, so the store keeps what it holds
+    // and the echo is the only way the device learns it.
+    post.mockResolvedValue({ reply: false, needsYou: false })
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    // Remembered as the server holds them, so the next toggle does not re-arm a
+    // trigger from a stale both-on default.
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: false }),
+    )
+  })
+
+  it('POSTs the pair remembered for an endpoint the store already knows when enabling', async () => {
+    const browser = fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    // The browser still holds the subscription and its remembered pair, but the
+    // heal failed, so the control offers the enable button.
+    localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: true, needsYou: false }))
+    post.mockRejectedValueOnce(new Error('subscribe failed: HTTP 500'))
+    post.mockResolvedValue({ reply: true, needsYou: false })
+    render(<NotificationsControl />)
+    expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
+    await screen.findByRole('button', { name: 'Enable notifications' })
+
+    press('Enable notifications')
+    await screen.findByText('Notifications are on')
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1)
+    // Not the defaults: pushManager.subscribe() returns the existing
+    // subscription, so this is the same endpoint and the store may already hold
+    // its remembered pair.
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: true, needsYou: false } }),
+    )
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('refuses a toggle with an error, and POSTs nothing, when the device cannot remember it', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // A full or blocked localStorage.
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded')
+    })
+    try {
+      toggle('Reply finished')
+      expect((await screen.findByRole('alert')).textContent).toMatch(/could not remember/)
+      // The box did not move and nothing was sent, so the store still agrees
+      // with the device.
+      expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+      expect(localStorage.getItem(EVENTS_KEY)).toBeNull()
+      expect(post).toHaveBeenCalledTimes(1)
+    } finally {
+      setItem.mockRestore()
+    }
   })
 
   it('falls back to the defaults for an unusable remembered value', async () => {
