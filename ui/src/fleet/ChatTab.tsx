@@ -750,8 +750,9 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   const header = (
     <>
-      <RunStatusStrip run={run} now={now} />
-      {superRun && (
+      {/* A showing prompt is what the owner must act on: the strip and the Driving row go so the thread keeps room. */}
+      {!promptShown && <RunStatusStrip run={run} now={now} />}
+      {superRun && !promptShown && (
         <button
           type="button"
           className="chat-driving-toggle"

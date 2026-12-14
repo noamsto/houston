@@ -1841,6 +1841,13 @@ describe('ChatTab permission bar', () => {
     expect(document.querySelectorAll('.permission-bar-question')).toHaveLength(1)
   })
 
+  it('drops the status strip and the Driving row while the bar shows, to keep the thread room', async () => {
+    await renderReady({ state: 'blocked', crew: { super: true } as Run['crew'] }, withPrompt())
+    await screen.findByText(barText)
+    expect(screen.queryByRole('button', { name: 'Driving' })).toBeNull()
+    expect(document.querySelector('.run-status')).toBeNull()
+  })
+
   it('shows no toggle for a short detail', async () => {
     await renderReady({ state: 'blocked' }, withPrompt())
     await screen.findByText(/rm -rf build/)
