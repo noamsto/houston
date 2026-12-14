@@ -5,6 +5,7 @@ import { mergeUpdates } from '../fleet/chatModel'
 import { watchLiveness } from './streamLiveness'
 
 export type ChatStatus = 'loading' | 'ready' | 'unavailable' | 'error'
+export type EarlierState = 'idle' | 'loading' | 'error'
 
 export interface UseRunChatResult {
   status: ChatStatus
@@ -12,6 +13,8 @@ export interface UseRunChatResult {
   updates: ChatUpdate[]
   liveIds: Set<string>
   more: boolean
+  /** The "Show earlier" request: in flight, or failed (a retry is another loadEarlier). */
+  earlier: EarlierState
   loadEarlier: () => Promise<void>
   retry: () => void
 }
@@ -36,6 +39,7 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
   const [updates, setUpdates] = useState<ChatUpdate[]>([])
   const [liveIds, setLiveIds] = useState<Set<string>>(new Set())
   const [more, setMore] = useState(false)
+  const [earlier, setEarlier] = useState<EarlierState>('idle')
   const [retryToken, setRetryToken] = useState(0)
 
   const epochRef = useRef<string | null>(null)
@@ -70,6 +74,7 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
       generationRef.current++
       earlierRef.current?.abort()
       earlierRef.current = null
+      setEarlier('idle')
     }
 
     const liveness = watchLiveness(() => {
@@ -188,6 +193,7 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
     const generation = generationRef.current
     const controller = new AbortController()
     earlierRef.current = controller
+    setEarlier('loading')
     try {
       const page = await fetchChatPage(runId, { before: oldest, limit: 50, signal: controller.signal })
       if (generation !== generationRef.current) return
@@ -202,13 +208,15 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
         setUpdates((prev) => mergeUpdates(prev, page.updates))
         setMore(page.more)
       }
+      setEarlier('idle')
     } catch (e) {
       if (generation !== generationRef.current) return
       if (e instanceof ChatUnavailable) setStatus('unavailable')
+      else setEarlier('error')
     } finally {
       if (earlierRef.current === controller) earlierRef.current = null
     }
   }, [runId, enabled, more])
 
-  return { status, epoch, updates, liveIds, more, loadEarlier, retry }
+  return { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry }
 }

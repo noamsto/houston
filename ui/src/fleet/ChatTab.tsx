@@ -562,7 +562,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
 }
 
 export function ChatTab({ run, now }: { run: Run; now: number }) {
-  const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
+  const { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
   const { media } = useRunMedia(run)
   // Entries anchored to a row render under it; the rest belong after the last
@@ -820,9 +820,12 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
           <div className="chat-timeline-wrap">
             <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
               {more && (
-                <button type="button" className="chat-earlier" onClick={handleShowEarlier}>
-                  Show earlier
-                </button>
+                <>
+                  <button type="button" className="chat-earlier" disabled={earlier === 'loading'} aria-busy={earlier === 'loading'} onClick={handleShowEarlier}>
+                    {earlier === 'loading' ? 'Loading…' : earlier === 'error' ? 'Retry' : 'Show earlier'}
+                  </button>
+                  {earlier === 'error' && <div className="chat-earlier-error" role="alert">Couldn’t load earlier messages</div>}
+                </>
               )}
 
               {items.map((item) => {

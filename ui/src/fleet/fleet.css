@@ -467,6 +467,8 @@
   flex: none; min-height: var(--tap); border: 1px solid var(--line); border-radius: 8px;
   background: var(--bg-raised); color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer;
 }
+.chat-earlier:disabled { opacity: 0.6; cursor: default; }
+.chat-earlier-error { flex: none; color: var(--state-failed, var(--text-dim)); font-size: 12px; text-align: center; }
 .chat-hint {
   flex: 1; min-width: 0; font-family: var(--font-mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

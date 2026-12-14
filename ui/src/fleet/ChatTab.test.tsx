@@ -444,6 +444,28 @@ describe('ChatTab', () => {
     expect(calledWithBefore).toBe(true)
   })
 
+  it('Show earlier says Loading while the request runs, then names a failure and offers Retry', async () => {
+    const { fetchMock } = await renderReady({}, {
+      page: page('e1', [userChunk('u5', 5, 'five'), userChunk('u6', 6, 'six')], true),
+    })
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>
+    let release!: (r: Response) => void
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes('before=') ? new Promise<Response>((res) => { release = res }) : base(url, init))
+
+    fireEvent.click(screen.getByRole('button', { name: /show earlier/i }))
+    const loading = await screen.findByRole('button', { name: 'Loading…' })
+    expect((loading as HTMLButtonElement).disabled).toBe(true)
+    expect(loading.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => { release({ status: 500, ok: false, text: async () => 'boom' } as Response) })
+    expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t load earlier messages')
+
+    fetchMock.mockImplementation(base)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
   it('composer Send posts input and shows an optimistic bubble that reconciles on the matching chunk', async () => {
     const { fetchMock } = await renderReady({}, { page: page('e1', []) })
 
