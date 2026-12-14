@@ -123,18 +123,20 @@ export const ANSWER_BELOW_TEXT = 'Asking you a question — answer it below.'
 /** `answeredHere`: this view already offers the answer, so the pane reply
  *  shortcut would be a second, competing affordance. `answerBelow`: the answer
  *  is a wizard under this banner, so an ask note naming the terminal is replaced. */
-export function RunQuestion({ run, onTerminal = false, answeredHere = false, answerBelow = false }: {
+export function RunQuestion({ run, onTerminal = false, answeredHere = false, answerBelow = false, hideText = false }: {
   run: Run
   onTerminal?: boolean
   answeredHere?: boolean
   answerBelow?: boolean
+  /** The permission bar already prints the question; the banner text would repeat it. */
+  hideText?: boolean
 }) {
   if (!run.question) return null
   const blocked = run.state === 'blocked'
   const { via } = run.question
   return (
     <>
-      <div className="run-detail-question" dir="auto">{answerBelow && run.question.kind === 'ask' ? ANSWER_BELOW_TEXT : run.question.text}</div>
+      {!hideText && <div className="run-detail-question" dir="auto">{answerBelow && run.question.kind === 'ask' ? ANSWER_BELOW_TEXT : run.question.text}</div>}
       {blocked && via === 'crew' && run.caps.reply && <ReplyComposer runId={run.id} />}
       {blocked && via === 'pane' && run.caps.terminal && !onTerminal && !answeredHere && (
         <button

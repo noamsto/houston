@@ -444,6 +444,28 @@ describe('ChatTab', () => {
     expect(calledWithBefore).toBe(true)
   })
 
+  it('Show earlier says Loading while the request runs, then names a failure and offers Retry', async () => {
+    const { fetchMock } = await renderReady({}, {
+      page: page('e1', [userChunk('u5', 5, 'five'), userChunk('u6', 6, 'six')], true),
+    })
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>
+    let release!: (r: Response) => void
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes('before=') ? new Promise<Response>((res) => { release = res }) : base(url, init))
+
+    fireEvent.click(screen.getByRole('button', { name: /show earlier/i }))
+    const loading = await screen.findByRole('button', { name: 'Loading…' })
+    expect((loading as HTMLButtonElement).disabled).toBe(true)
+    expect(loading.getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => { release({ status: 500, ok: false, text: async () => 'boom' } as Response) })
+    expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t load earlier messages')
+
+    fetchMock.mockImplementation(base)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
   it('composer Send posts input and shows an optimistic bubble that reconciles on the matching chunk', async () => {
     const { fetchMock } = await renderReady({}, { page: page('e1', []) })
 
@@ -451,7 +473,7 @@ describe('ChatTab', () => {
     fireEvent.change(textarea, { target: { value: 'ping the server' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    expect(document.querySelector('.chat-optimistic')?.textContent).toBe('ping the server')
+    expect(document.querySelector('.chat-optimistic')?.textContent).toBe('ping the serverSending…')
     await waitFor(() => expect(textarea.value).toBe(''))
     const [url, init] = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')).at(-1) as [string, RequestInit?]
     expect(url).toBe('/api/runs/r1/input')
@@ -476,10 +498,13 @@ describe('ChatTab', () => {
       fireEvent.change(textarea, { target: { value: 'queued message' } })
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
       await act(async () => {})
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('queued message')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('queued messageSending…')
 
       act(() => { vi.advanceTimersByTime(35_000) })
       expect(document.querySelector('.chat-optimistic-flag')?.textContent).toBe('not confirmed')
+      // An unconfirmed bubble is never stuck: it can be resent or dismissed.
+      expect(screen.getByRole('button', { name: /^Resend/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /^Dismiss/ })).toBeTruthy()
 
       act(() => { vi.advanceTimersByTime(25_000) })
       act(() => {
@@ -490,6 +515,57 @@ describe('ChatTab', () => {
       expect(screen.getByText('queued message')).toBeTruthy()
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('Dismiss clears an unconfirmed bubble', async () => {
+    await renderReady({}, { page: page('e1', []) })
+    vi.useFakeTimers()
+    try {
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: '/odd command' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await act(async () => {})
+      act(() => { vi.advanceTimersByTime(35_000) })
+      fireEvent.click(screen.getByRole('button', { name: /^Dismiss/ }))
+      expect(document.querySelector('.chat-optimistic')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('re-pins when the working row appears, so it is not left below the fold', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+    try {
+      const view = await renderReady({ state: 'idle' }, { page: page('e1', [textUpdate('a1', 1, 'hello')]) })
+      const timeline = view.container.querySelector('.chat-timeline') as HTMLElement
+      timeline.scrollTop = 900
+      height.mockReturnValue(1023)
+      view.rerender(<ChatTab run={{ ...view.run, state: 'thinking' }} now={now} />)
+      expect(screen.getByText(/working…/)).toBeTruthy()
+      expect(timeline.scrollTop).toBe(1023)
+    } finally {
+      height.mockRestore()
+    }
+  })
+
+  it('sending while scrolled up moves the view to the new message and hides the Latest pill', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    try {
+      const { container } = await renderReady({}, { page: page('e1', [textUpdate('a1', 1, 'hello')]) })
+      const timeline = container.querySelector('.chat-timeline') as HTMLElement
+      timeline.scrollTop = 100
+      fireEvent.scroll(timeline)
+      expect(screen.getByRole('button', { name: /Latest/ })).toBeTruthy()
+
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'check' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(document.querySelector('.chat-optimistic')).toBeTruthy())
+      expect(timeline.scrollTop).toBe(1000)
+      expect(screen.queryByRole('button', { name: /Latest/ })).toBeNull()
+    } finally {
+      height.mockRestore()
+      client.mockRestore()
     }
   })
 
@@ -508,6 +584,26 @@ describe('ChatTab', () => {
     expect(textarea.value).toBe('ping the server')
     const bubble = document.querySelector('.chat-optimistic.failed') as HTMLElement
     expect(bubble.querySelector('.chat-optimistic-flag')?.textContent).toBe('Not sent: HTTP 500')
+  })
+
+  it('a successful retry from the composer removes the stale Not sent bubble of the same text', async () => {
+    const { fetchMock } = await renderReady({}, { page: page('e1', []) })
+    let fail = true
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes('/input')) return Promise.resolve(fail ? ({ status: 500, ok: false, json: async () => ({}), text: async () => 'boom' } as Response) : okResponse())
+      return Promise.resolve(jsonResponse(page('e1', [])))
+    })
+    const textarea = screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'ping one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeTruthy())
+
+    fail = false
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeNull())
+    const bubbles = document.querySelectorAll('.chat-optimistic')
+    expect(bubbles).toHaveLength(1)
+    expect(bubbles[0].classList.contains('pending')).toBe(true)
   })
 
   it('a failed bubble offers Resend (fresh pending bubble, old one gone) and Dismiss', async () => {
@@ -1834,6 +1930,20 @@ describe('ChatTab permission bar', () => {
     expect(screen.getByText(/rm -rf build/)).toBeTruthy()
   })
 
+  it('does not print the question twice: the bar carries it and the banner text goes', async () => {
+    await renderReady({ state: 'blocked', question: { text: barText, via: 'pane', kind: 'dialog' } }, withPrompt())
+    await screen.findByText(barText)
+    expect(document.querySelector('.run-detail-question')).toBeNull()
+    expect(document.querySelectorAll('.permission-bar-question')).toHaveLength(1)
+  })
+
+  it('drops the status strip and the Driving row while the bar shows, to keep the thread room', async () => {
+    await renderReady({ state: 'blocked', crew: { super: true } as Run['crew'] }, withPrompt())
+    await screen.findByText(barText)
+    expect(screen.queryByRole('button', { name: 'Driving' })).toBeNull()
+    expect(document.querySelector('.run-status')).toBeNull()
+  })
+
   it('shows no toggle for a short detail', async () => {
     await renderReady({ state: 'blocked' }, withPrompt())
     await screen.findByText(/rm -rf build/)
@@ -2009,11 +2119,11 @@ describe('ChatTab permission bar', () => {
     const blocked = { state: 'blocked' as const, question: { text: 'Allow it?', via: 'pane' as const } }
     const replyBtn = () => screen.queryByRole('button', { name: 'Reply in Terminal' })
 
-    it('is hidden while the bar shows, the question text stays', async () => {
+    it('is hidden while the bar shows, and the banner does not repeat the question', async () => {
       await renderReady(blocked, withPrompt())
       await screen.findByText(barText)
       expect(replyBtn()).toBeNull()
-      expect(screen.getByText('Allow it?')).toBeTruthy()
+      expect(screen.queryByText('Allow it?')).toBeNull()
     })
 
     it('is present when there is no prompt', async () => {
@@ -2371,7 +2481,7 @@ describe('narration', () => {
       expect(posts()).toHaveLength(0)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull request')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull requestSending…')
       expect(posts()).toHaveLength(1)
       expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: '[voice] merge the pull request' })
       expect(speech.part).not.toHaveBeenCalled()

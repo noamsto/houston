@@ -16,7 +16,7 @@ import { useNarration } from '../hooks/useNarration'
 import { useRunChat } from '../hooks/useRunChat'
 import { useSpeechEnabled } from '../hooks/useSpeechEnabled'
 import { useStickyScroll } from '../hooks/useStickyScroll'
-import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } from './chatModel'
+import { buildItems, deriveBubbles, newestTs, normalizeText, provisionalTool, toolRowLabel } from './chatModel'
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
@@ -298,6 +298,7 @@ function ChatItemRow({ item, runId, canAnswer, answerable, live, reducedMotion, 
 }
 
 const BUBBLE_FLAGS: Partial<Record<Bubble['state'], string>> = {
+  pending: 'Sending\u2026',
   queued: "Queued \u2014 sends when the agent's turn ends",
   unconfirmed: 'not confirmed',
   undelivered: 'Not delivered \u2014 the session ended first',
@@ -312,7 +313,7 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
   const { state } = bubble
   const flag = state === 'failed' ? `Not sent: ${bubble.reason ?? 'unknown error'}` : BUBBLE_FLAGS[state]
   const flagged = flag !== undefined
-  const dismissable = state === 'failed' || state === 'undelivered'
+  const dismissable = state === 'failed' || state === 'undelivered' || state === 'unconfirmed'
   const resend = dismissable && canResend
   const label = previewText(stripVoiceMarker(bubble.text)).preview
   return (
@@ -561,7 +562,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
 }
 
 export function ChatTab({ run, now }: { run: Run; now: number }) {
-  const { status, epoch, updates, liveIds, more, loadEarlier, retry } = useRunChat(run.id, true)
+  const { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
   const { media } = useRunMedia(run)
   // Entries anchored to a row render under it; the rest belong after the last
@@ -662,8 +663,10 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
   }
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
+  // The "working…" row renders on this and adds height under the pin.
+  const working = run.state === 'running' || run.state === 'thinking'
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
-    [items, provisional, reconciled.bubbles, strips, revealVersion],
+    [items, provisional, reconciled.bubbles, strips, revealVersion, working],
     items[0]?.seq,
   )
 
@@ -684,9 +687,16 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   const handleSend = async (text: string, opts?: SendOpts) => {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    // The owner's own message is always shown, even when they had scrolled up.
+    scrollToLatest()
     setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates), epoch: epoch ?? '' }])
     const err = await sendText({ kind: 'run', id: run.id }, text, opts)
     if (err) setPending((p) => p.map((x) => (x.localId === localId ? { ...x, status: 'failed', reason: err } : x)))
+    else {
+      // A retry from the composer: the same text already failed, and the live bubble supersedes it.
+      const key = normalizeText(text)
+      setPending((p) => p.filter((x) => !(x.status === 'failed' && normalizeText(x.text) === key)))
+    }
     return err
   }
 
@@ -750,8 +760,9 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   const header = (
     <>
-      <RunStatusStrip run={run} now={now} />
-      {superRun && (
+      {/* A showing prompt is what the owner must act on: the strip and the Driving row go so the thread keeps room. */}
+      {!promptShown && <RunStatusStrip run={run} now={now} />}
+      {superRun && !promptShown && (
         <button
           type="button"
           className="chat-driving-toggle"
@@ -769,7 +780,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
         </button>
       )}
       {!(status === 'ready' && run.question?.kind === 'turn') && (
-        <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} />
+        <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} hideText={promptShown} />
       )}
       <PermissionBar run={run} onPrompt={setPromptShown} />
     </>
@@ -811,9 +822,12 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
           <div className="chat-timeline-wrap">
             <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
               {more && (
-                <button type="button" className="chat-earlier" onClick={handleShowEarlier}>
-                  Show earlier
-                </button>
+                <>
+                  <button type="button" className="chat-earlier" disabled={earlier === 'loading'} aria-busy={earlier === 'loading'} onClick={handleShowEarlier}>
+                    {earlier === 'loading' ? 'Loading…' : earlier === 'error' ? 'Retry' : 'Show earlier'}
+                  </button>
+                  {earlier === 'error' && <div className="chat-earlier-error" role="alert">Couldn’t load earlier messages</div>}
+                </>
               )}
 
               {items.map((item) => {
@@ -860,7 +874,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
                 </div>
               )}
 
-              {(run.state === 'running' || run.state === 'thinking') && (
+              {working && (
                 <div className="chat-working">
                   <span className="chat-working-dot" aria-hidden="true">●</span>
                   working…

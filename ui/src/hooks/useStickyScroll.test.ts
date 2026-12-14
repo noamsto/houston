@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { useStickyScroll } from './useStickyScroll'
 
@@ -96,5 +96,44 @@ describe('useStickyScroll', () => {
 
     rerender({ deps: [2] })
     expect(el.scrollTop).toBe(100)
+  })
+
+  describe('own height changes', () => {
+    let callbacks: (() => void)[]
+    class FakeResizeObserver {
+      constructor(cb: () => void) {
+        callbacks.push(cb)
+      }
+      observe() {}
+      disconnect() {}
+    }
+    beforeEach(() => {
+      callbacks = []
+      vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('re-pins to the bottom after the container shrinks while stuck', () => {
+      const { result, rerender } = renderHook(() => useStickyScroll<HTMLDivElement>([], null))
+      const el = attach(result)
+      rerender()
+      el.scrollTop = 800
+      Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 100 })
+      act(() => callbacks.forEach((cb) => cb()))
+      expect(el.scrollTop).toBe(1000)
+      expect(result.current.stuck).toBe(true)
+    })
+
+    it('leaves an unstuck container alone and shows the pill state', () => {
+      const { result, rerender } = renderHook(() => useStickyScroll<HTMLDivElement>([], null))
+      const el = attach(result)
+      rerender()
+      el.scrollTop = 100
+      act(() => result.current.onScroll())
+      expect(result.current.stuck).toBe(false)
+      act(() => callbacks.forEach((cb) => cb()))
+      expect(el.scrollTop).toBe(100)
+      expect(result.current.stuck).toBe(false)
+    })
   })
 })

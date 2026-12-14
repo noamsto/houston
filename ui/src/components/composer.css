@@ -11,7 +11,7 @@
   overflow-y: auto !important; touch-action: pan-y; overscroll-behavior: contain;
 }
 .composer-field:disabled { opacity: 0.6; }
-.composer-actions { display: flex; align-items: center; gap: 8px; }
+.composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-spacer { flex: 1; }
 .composer-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center;

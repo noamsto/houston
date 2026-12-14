@@ -59,7 +59,7 @@ export function RecordingElsewhere({ label, onStop, style }: { label: string; on
 const stopStyle: React.CSSProperties = {
   marginInlineStart: 8,
   padding: '2px 10px',
-  minHeight: 28,
+  minHeight: COMPOSER_TAP_PX,
   borderRadius: 8,
   border: '1px solid var(--border)',
   background: 'var(--bg-surface)',
