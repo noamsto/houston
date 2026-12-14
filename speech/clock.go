@@ -9,12 +9,13 @@ import (
 
 // clockRe finds a clock time: 1-2 hour digits, exactly 2 minute digits, an
 // optional seconds field that is dropped, and an optional marker (Z, UTC, AM,
-// PM). The guards keep it off a longer number ("123:45"), a ratio ("3:1"), a
-// file:line reference ("a.go:12") and a token whose letters belong to its digits
-// ("v10:50"); the leading one captures the character before the time, which the
-// rewrite puts back. Only Latin letters are excluded, so a Hebrew prefix still
-// attaches ("ב14:45" speaks as "ברבע לשלוש").
-var clockRe = regexp.MustCompile(`(?i)(^|[^\p{Latin}\p{N}:])(\d{1,2}):(\d{2})(?::\d{2})?(?:\s?(Z|UTC|AM|PM))?\b`)
+// PM, also dotted: a.m., p.m.). The guards keep it off a longer number
+// ("123:45"), a ratio ("3:1"), a file:line reference ("a.go:12") and a token
+// whose letters belong to its digits ("v10:50"); the leading one captures the
+// character before the time, which the rewrite puts back. Only Latin letters
+// are excluded, so a Hebrew prefix still attaches ("ב14:45" speaks as
+// "ברבע לשלוש").
+var clockRe = regexp.MustCompile(`(?i)(^|[^\p{Latin}\p{N}:])(\d{1,2}):(\d{2})(?::\d{2})?(?:\s?(Z|UTC|[AP]\.?M\.?))?\b`)
 
 var (
 	hebrewUnits  = [...]string{"", "אחת", "שתיים", "שלוש", "ארבע", "חמש", "שש", "שבע", "שמונה", "תשע", "עשר"}
@@ -54,7 +55,7 @@ func clockSentence(s string, hebrew bool) string {
 	last := 0
 	for _, m := range matches {
 		hours, minutes, ok := clockFields(s, m)
-		if !ok || followsColon(s, m[1]) {
+		if !ok || followsNumber(s, m[1]) {
 			continue
 		}
 		b.WriteString(s[last:m[0]])
@@ -80,10 +81,11 @@ func clockFields(s string, m []int) (hours, minutes int, ok bool) {
 	return hours, minutes, true
 }
 
-// followsColon reports whether a match stops right before a ':'. A clock time is
-// never followed by a colon, so such a match is dropped.
-func followsColon(s string, end int) bool {
-	return end < len(s) && s[end] == ':'
+// followsNumber reports whether a match runs on into a longer number: a ':'
+// or '.' followed by a digit ("00:11:22:33", "10:30:00.5"). A prose colon
+// ("10:30: standup") or a full stop keeps the match.
+func followsNumber(s string, end int) bool {
+	return end+1 < len(s) && (s[end] == ':' || s[end] == '.') && s[end+1] >= '0' && s[end+1] <= '9'
 }
 
 // marker is the match's marker in upper case, or "" when it has none.
@@ -91,7 +93,7 @@ func marker(s string, m []int) string {
 	if m[8] < 0 {
 		return ""
 	}
-	return strings.ToUpper(s[m[8]:m[9]])
+	return strings.ToUpper(strings.ReplaceAll(s[m[8]:m[9]], ".", ""))
 }
 
 // clockWords spells one time in 12-hour words. A Z/UTC marker is spoken as
