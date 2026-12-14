@@ -429,6 +429,12 @@ func newThinkingBackend(t *testing.T, url, thinking string) transcribeBackend {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if backend == nil {
+		t.Fatal("voiceBackends returned no transcribe backend")
+	}
+	if narrator == nil {
+		t.Fatal("voiceBackends returned no narrator")
+	}
 	t.Cleanup(narrator.Close)
 	return backend
 }
