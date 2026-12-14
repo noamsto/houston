@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { MediaItem } from '../api/media'
 import { MediaLightbox } from './MediaLightbox'
 
@@ -83,6 +83,48 @@ afterEach(() => {
 })
 
 describe('MediaLightbox', () => {
+  it('re-measures when the shell shows the tab bar again', async () => {
+    const shell = document.createElement('div')
+    shell.className = 'shell keyboard-open'
+    const bar = document.createElement('nav')
+    bar.className = 'shell-tabs'
+    shell.appendChild(bar)
+    document.body.appendChild(shell)
+    bar.getBoundingClientRect = () =>
+      ({ top: shell.classList.contains('keyboard-open') ? 0 : window.innerHeight - 56 }) as DOMRect
+    try {
+      open(two)
+      const box = document.querySelector('.media-lightbox') as HTMLElement
+      expect(box.style.bottom).toBe('')
+      shell.classList.remove('keyboard-open')
+      await waitFor(() => expect(box.style.bottom).toBe('56px'))
+    } finally {
+      shell.remove()
+    }
+  })
+
+  it('stops above the phone tab bar and closes when a tab is tapped', () => {
+    const bar = document.createElement('nav')
+    bar.className = 'shell-tabs'
+    const tab = document.createElement('button')
+    bar.appendChild(tab)
+    document.body.appendChild(bar)
+    bar.getBoundingClientRect = () => ({ top: window.innerHeight - 56 }) as DOMRect
+    const switched = vi.fn()
+    tab.addEventListener('click', switched)
+    try {
+      open(two)
+      const box = document.querySelector('.media-lightbox') as HTMLElement
+      expect(box.style.bottom).toBe('56px')
+
+      fireEvent.click(tab)
+      expect(switched).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('.media-lightbox')).toBeNull()
+    } finally {
+      bar.remove()
+    }
+  })
+
   it('opens on the item at index, showing its name and a close button', () => {
     const opener = open(two, 1)
 

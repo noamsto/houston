@@ -256,6 +256,7 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
   // The latch is the item's id, not a boolean: one reaped upload must not take
   // the share button off every later image in the same viewer.
   const [failedId, setFailedId] = useState<string | null>(null)
+  const [bottomInset, setBottomInset] = useState(0)
   const item = items[index]
 
   const navigate = useCallback(
@@ -280,6 +281,36 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
       if (openerRef.current instanceof HTMLElement) openerRef.current.focus()
     }
   }, [])
+
+  // The phone shell's tab bar stays reachable under the viewer: the viewer
+  // stops where the bar starts, and a tap on a tab also closes the viewer (the
+  // tab may be the one already shown, which would not unmount it).
+  useEffect(() => {
+    function measure(): void {
+      const bar = document.querySelector('.shell-tabs')
+      const top = bar?.getBoundingClientRect().top ?? 0
+      setBottomInset(bar && top > 0 ? Math.max(0, window.innerHeight - top) : 0)
+    }
+    function onTabTap(e: Event): void {
+      if (e.target instanceof Element && e.target.closest('.shell-tabs')) onClose()
+    }
+    measure()
+    // The bar can reappear without a window resize (the keyboard closing hides
+    // it through a class on the shell), so watch that class and the visual
+    // viewport as well.
+    const shell = document.querySelector('.shell')
+    const watcher = new MutationObserver(measure)
+    if (shell) watcher.observe(shell, { attributes: true, attributeFilter: ['class'] })
+    window.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('resize', measure)
+    document.addEventListener('click', onTabTap, true)
+    return () => {
+      watcher.disconnect()
+      window.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('resize', measure)
+      document.removeEventListener('click', onTabTap, true)
+    }
+  }, [onClose])
 
   // On the window rather than the dialog: the stage is not focusable, and the
   // keys must work wherever focus happens to be inside the viewer.
@@ -327,7 +358,13 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
   }
 
   return (
-    <div className="media-lightbox" role="dialog" aria-modal="true" aria-label={item.name}>
+    <div
+      className="media-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={item.name}
+      style={bottomInset > 0 ? { bottom: bottomInset, height: 'auto', maxHeight: 'none', paddingBottom: 0 } : undefined}
+    >
       <div className="media-lightbox-bar">
         <button
           ref={closeRef}
