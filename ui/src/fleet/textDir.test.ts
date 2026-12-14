@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { textDir } from './textDir'
+import { stripVoiceMarker, textDir } from './textDir'
 
 describe('textDir', () => {
   it.each([
@@ -14,5 +14,16 @@ describe('textDir', () => {
     ['\u060C hello', 'ltr'],
   ])('%s -> %s', (text, dir) => {
     expect(textDir(text)).toBe(dir)
+  })
+})
+
+describe('stripVoiceMarker', () => {
+  it.each([
+    ['[voice:driving f] שלום', 'שלום'],
+    ['[voice] merge it', 'merge it'],
+    ['plain text', 'plain text'],
+    ['say [voice] later', 'say [voice] later'],
+  ])('%s -> %s', (text, out) => {
+    expect(stripVoiceMarker(text)).toBe(out)
   })
 })
