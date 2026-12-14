@@ -52,7 +52,8 @@ export function useDriveCues(input: Pick<DriveInput, 'online' | 'runState' | 'st
       fire(cueNeedsYou, true)
       vibrate([90, 70, 90])
     }
-    if (before.narration !== 'loading' && narration === 'loading') {
+    // A Resume of an armed pause passes through `loading` again: the same reply, not a new pick.
+    if (before.narration !== 'loading' && before.narration !== 'paused' && narration === 'loading') {
       fire(cueReplyReady)
       vibrate(40)
     }

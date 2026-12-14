@@ -2757,6 +2757,8 @@ describe('narration', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
         await waitFor(() => expect(driveStatus().textContent).toBe('Speaking'))
         expect(FakeAudio.all[0].playCalls).toBe(plays + 1)
+        // The same reply resuming is not a new "reply ready".
+        expect(cues.replyReady).toHaveBeenCalledTimes(1)
       })
 
       it('a Talk press pauses the clip instead of stopping it, and a cancelled recording leaves it paused', async () => {

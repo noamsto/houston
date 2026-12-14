@@ -124,7 +124,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   return (
     <DriveDialog onExit={exit}>
       <div className="drive-top">
-        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} data-glyph={GLYPH[status.state]}>{status.label}</p>
+        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} data-glyph={GLYPH[status.state]}><span className="drive-status-label">{status.label}</span></p>
         <button type="button" className="drive-exit" ref={exitRef} onClick={exit}>Exit</button>
       </div>
 
