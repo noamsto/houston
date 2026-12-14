@@ -104,7 +104,8 @@ export function PendingNotice({ message, onDismiss }: { message: string; onDismi
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" className="composer-btn composer-btn--send" style={tapSize} title="Send" aria-label="Send" disabled={disabled} onClick={onClick}>
-      Send
+      <span className="composer-send-label">Send</span>
+      <span className="composer-send-icon" aria-hidden="true">↑</span>
     </button>
   )
 }

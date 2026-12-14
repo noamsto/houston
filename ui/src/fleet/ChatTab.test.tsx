@@ -2534,6 +2534,24 @@ describe('narration', () => {
       vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: transcript })
     }
 
+    it('keeps the Driving toggle in the status row and Send in the composer button row on a phone', async () => {
+      const width = window.innerWidth
+      window.innerWidth = 390
+      try {
+        await renderReady(superRun, { page: page('e1', turn) })
+        const toggle = screen.getByRole('button', { name: 'Driving' })
+        expect(toggle.closest('.chat-head')?.querySelector('.run-status')).not.toBeNull()
+        const send = screen.getByRole('button', { name: 'Send' })
+        const actions = send.closest('.composer-actions')
+        expect(actions?.querySelector('[aria-label="Attach image"]')).not.toBeNull()
+        expect(send.parentElement).toBe(actions)
+        fireEvent.click(toggle)
+        expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+      } finally {
+        window.innerWidth = width
+      }
+    })
+
     it('opens the driving layout from the header toggle and keeps the owner’s Listen setting', async () => {
       speech.enabled = true
       await renderReady(superRun, { page: page('e1', turn) })
