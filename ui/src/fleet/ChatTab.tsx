@@ -685,6 +685,8 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
 
   const handleSend = async (text: string, opts?: SendOpts) => {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    // The owner's own message is always shown, even when they had scrolled up.
+    scrollToLatest()
     setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates), epoch: epoch ?? '' }])
     const err = await sendText({ kind: 'run', id: run.id }, text, opts)
     if (err) setPending((p) => p.map((x) => (x.localId === localId ? { ...x, status: 'failed', reason: err } : x)))

@@ -511,6 +511,27 @@ describe('ChatTab', () => {
     }
   })
 
+  it('sending while scrolled up moves the view to the new message and hides the Latest pill', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    try {
+      const { container } = await renderReady({}, { page: page('e1', [textUpdate('a1', 1, 'hello')]) })
+      const timeline = container.querySelector('.chat-timeline') as HTMLElement
+      timeline.scrollTop = 100
+      fireEvent.scroll(timeline)
+      expect(screen.getByRole('button', { name: /Latest/ })).toBeTruthy()
+
+      fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'check' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(document.querySelector('.chat-optimistic')).toBeTruthy())
+      expect(timeline.scrollTop).toBe(1000)
+      expect(screen.queryByRole('button', { name: /Latest/ })).toBeNull()
+    } finally {
+      height.mockRestore()
+      client.mockRestore()
+    }
+  })
+
   it('a failed Send keeps the text and shows the error in the composer and on a failed bubble', async () => {
     const { fetchMock } = await renderReady({}, { page: page('e1', []) })
     fetchMock.mockImplementation((url: string) => {
