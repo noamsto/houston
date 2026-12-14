@@ -106,8 +106,9 @@ started from `ui/src/main.tsx` (`startPresence()`), alongside service-worker reg
 | (a) | `"<super name> replied"` when the run carries `crew.super`, else the run's short title | the run's activity text, clipped to 120 runes; empty → a fixed sentence | `houston-run:<id>:reply` | `/#/fleet/<id>/chat` |
 | (b) | `"<run title> needs you"` | the question/attention text, clipped to 120 runes; a block with no question text → `"waiting on you"` | `houston-run:<id>:needs` | `/#/fleet/<id>/chat` |
 
-Tapping a notification focuses an existing client already on that path, else opens the window
-(`sw.js`'s `notificationclick`). The body is the run's own activity/question text, unredacted: a
+Tapping a notification focuses any open app window and posts it `{type: 'houston-navigate', url}`;
+`ui/src/fleet/swNavigate.ts` routes it in place (`openRun`, no reload). Only with no window open
+does `sw.js`'s `notificationclick` call `openWindow`. The body is the run's own activity/question text, unredacted: a
 secret that appears in that text is sent to the push service, so the payload is a teaser for the
 content, not a sanitized copy of it.
 
@@ -217,6 +218,51 @@ names, so a URL's bytes never change); every other file gets no `Cache-Control` 
 service worker has no `fetch` handler, so a navigation always reaches the network and a deploy is
 picked up on the next open — there is deliberately no offline cache, since stale fleet state is
 worse than none.
+
+## Microphone grant on iOS
+
+A home-screen web app on iOS keeps a microphone grant only for the life of one page load, so any
+fresh load prompts again. That is why a notification tap routes in place instead of calling
+`openWindow`. Nothing else in the code reloads a page: there is no `location` assignment,
+`client.navigate` or `controllerchange` handler, and `sw.js`'s `skipWaiting`/`clients.claim` swap the
+worker under open pages without reloading them, so a deploy takes effect on the next cold load.
+
+**Limit, not fixable from the page:** a cold start (after iOS killed the app, or the owner closed
+and reopened it) prompts once. WebKit bug [327237](https://bugs.webkit.org/show_bug.cgi?id=327237)
+(open, filed Oct 2026) reports that Home Screen web apps ask again on every launch with no
+persistent option; the persistent "Allow" Safari offers per site does not carry over to the
+installed app. No `navigator.permissions` signal was found that changes this, and none of it was
+verified on a device.
+
+**Does the hash route re-prompt?** Probably not on current iOS, but unverified.
+[215884](https://bugs.webkit.org/show_bug.cgi?id=215884) ("getUserMedia recurring permissions
+prompts in standalone when hash changes", filed 2020) reported that any hash change in standalone
+mode reset the permission. A WebKit engineer asked reporters to retest on iOS 14.5; a reporter
+confirmed the prompt no longer returned on every page (June 2021) but still returned after a
+relaunch, and the same engineer said in Feb 2026 that the hash-only navigation "was" the cause,
+before the bug was closed as `CONFIGURATION CHANGED` (Oct 2026). The bug names real hash
+navigations (an `<a href="#">` click). A comment from Oct 2026 asserts that "hash change or
+pushStates" prompt again, but nobody confirmed or refuted it. Houston's `navigateHash` never
+performs a real hash navigation: it calls `pushState`/`replaceState` and then dispatches a synthetic
+`hashchange` itself. Rewriting the router to avoid any URL change on
+a notification tap would touch every route hook (they all read `location.hash`), so it is not done;
+the notification tap uses the same `openRun`/`navigateHash` path as an in-app tap.
+
+**The larger trigger is idle time, not navigation.** The same thread (comment 15, Jan 2021)
+describes the rule as: while capture is ongoing the prompt does not return for 24 hours; with no
+capture ongoing it returns after about a minute of inactivity, "the same behavior as Safari". A
+2023 comment is consistent with that in standalone mode ("more than 1 minute apart"). Houston stops
+each dictation stream when the clip ends, so a second dictation more than a minute later may
+prompt again, with or without a notification tap. That thread is about WKWebView and Safari; it
+does not describe Home Screen apps directly.
+
+**Option, not shipped: one live `MediaStream` per page.** Keeping a microphone stream open (tracks
+enabled, or `track.enabled = false` while idle) would count as ongoing capture and avoid the idle
+re-prompt. The cost is iOS's orange microphone indicator for as long as the stream is held (a muted
+track may still keep it lit; unverified), a battery cost, and a stream that must be re-acquired
+after the app is backgrounded. That is a privacy-visible change, so it needs the owner's choice and
+is not built. Recommendation: keep the current per-clip streams, and check on the iPhone whether
+the prompt follows idle time or the notification tap before deciding.
 
 ## Verification status
 

@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { startPresence } from './fleet/presence'
+import { listenForNotificationTaps } from './fleet/swNavigate'
 
 // Notifications only work from an installed page served over https (or
 // loopback), and a registration failure is never fatal: the app runs without a
@@ -27,4 +28,5 @@ createRoot(document.getElementById('root')!).render(
 )
 
 registerServiceWorker()
+listenForNotificationTaps()
 startPresence()
