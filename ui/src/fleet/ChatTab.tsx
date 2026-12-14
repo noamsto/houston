@@ -112,7 +112,7 @@ const IDLE_NARRATION: NarrationState = { id: null, phase: 'idle' }
 
 function SpeakRow({ speak }: { speak: Speak }) {
   const { state } = speak
-  const active = state.phase === 'loading' || state.phase === 'playing'
+  const active = state.phase === 'loading' || state.phase === 'playing' || state.phase === 'paused'
   return (
     <div className="chat-speak">
       <button
@@ -561,7 +561,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   )
 }
 
-export function ChatTab({ run, now }: { run: Run; now: number }) {
+export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: number; streamConnected?: boolean }) {
   const { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry } = useRunChat(run.id, true)
   const items = useMemo(() => buildItems(updates), [updates])
   const { media } = useRunMedia(run)
@@ -816,7 +816,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
       {drivingOn ? (
         // `drivingOn` swaps the composer for the overlay, which `talkBlocked` covers from
         // the run's data (the wizard the mode unmounts cannot report itself any more).
-        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} />
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} now={now} />
       ) : (
         <>
           <div className="chat-timeline-wrap">

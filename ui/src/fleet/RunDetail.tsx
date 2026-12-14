@@ -180,7 +180,7 @@ function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tab
         ) : effectiveTab === 'media' ? (
           <MediaTab run={run} />
         ) : effectiveTab === 'chat' ? (
-          chatOffered ? <ChatTab key={run.id} run={run} now={now} /> : <RunStatusCard key={run.id} run={run} now={now} />
+          chatOffered ? <ChatTab key={run.id} run={run} now={now} streamConnected={streamConnected} /> : <RunStatusCard key={run.id} run={run} now={now} />
         ) : (
           <>
             {!chatOffered && <RunStatusCard run={run} now={now} onTerminal />}

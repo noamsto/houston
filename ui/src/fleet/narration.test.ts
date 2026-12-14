@@ -272,6 +272,191 @@ describe('NarrationPlayer.play', () => {
   })
 })
 
+describe('NarrationPlayer pause and resume', () => {
+  it('holds a playing clip where it is, and Resume continues the same clip', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    let done = false
+    const run = p.play(ref('m1')).then(() => { done = true })
+    await tick()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing' })
+    const pauses = audio().pauseCalls
+
+    p.pause()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'paused' })
+    expect(audio().pauseCalls).toBe(pauses + 1)
+    // Nothing is released: the play promise stays open and the clip is kept.
+    await tick()
+    expect(done).toBe(false)
+    expect(revoked).toEqual([])
+    expect(audio().src).toBe('blob:1')
+
+    p.resume()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing' })
+    expect(audio().playCalls).toBe(2)
+    expect(audio().src).toBe('blob:1')
+    expect(created).toEqual(['blob:1'])
+
+    audio().fire('ended')
+    await run
+    expect(done).toBe(true)
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('arms a pause that lands while the clip loads: it loads, waits at its start, and plays on Resume', async () => {
+    const part = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part.promise)
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    p.pause()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'paused' })
+
+    part.resolve(ok())
+    await tick()
+    expect(audio().src).toBe('blob:1')
+    expect(audio().playCalls).toBe(0)
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'paused' })
+
+    p.resume()
+    await tick()
+    expect(audio().playCalls).toBe(1)
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing' })
+    audio().fire('ended')
+    await run
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('Resume before the armed clip has loaded goes back to loading and then plays', async () => {
+    const part = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part.promise)
+    const p = new NarrationPlayer('r1')
+    void p.play(ref('m1'))
+    p.pause()
+    p.resume()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'loading' })
+    part.resolve(ok())
+    await tick()
+    expect(audio().playCalls).toBe(1)
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing' })
+  })
+
+  it('keeps a pause that lands between two parts of a long reply, and holds the next part', async () => {
+    fetchPart.mockResolvedValueOnce(ok(2)).mockResolvedValueOnce(ok(2))
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+    expect(audio().playCalls).toBe(1)
+
+    audio().fire('ended')
+    p.pause()
+    await tick()
+    expect(audio().srcs).toEqual(['blob:1', 'blob:2'])
+    expect(audio().playCalls).toBe(1)
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'paused' })
+
+    p.resume()
+    await tick()
+    expect(audio().playCalls).toBe(2)
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing' })
+    audio().fire('ended')
+    await run
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('does not turn the AbortError of a pause during the start into an error', async () => {
+    const start = deferred<void>()
+    FakeAudio.defaultPlay = () => start.promise
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    void p.play(ref('m1'))
+    await tick()
+    p.pause()
+    start.resolve()
+    FakeAudio.defaultPlay = () => Promise.resolve()
+    await tick()
+    expect(p.getState().phase).toBe('paused')
+    p.resume()
+    expect(p.getState().phase).toBe('playing')
+  })
+
+  it('stops a paused clip: idle, revoked, and the pending promise resolves', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+    p.pause()
+    p.stop()
+    await run
+    expect(p.getState()).toEqual({ id: null, phase: 'idle' })
+    expect(revoked).toContain('blob:1')
+  })
+
+  it('keeps the paused clip when a later prime() runs, so a Listen toggle cannot swap in the silent one', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    void p.play(ref('m1'))
+    await tick()
+    p.pause()
+    const plays = audio().playCalls
+    p.prime()
+    expect(audio().src).toBe('blob:1')
+    expect(audio().playCalls).toBe(plays)
+  })
+
+  it('starts a replay from the beginning and clears the pause', async () => {
+    fetchPart.mockResolvedValueOnce(ok()).mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const first = p.play(ref('m1'))
+    await tick()
+    p.pause()
+
+    void p.play(ref('m1'))
+    await first
+    await tick()
+    expect(audio().srcs).toEqual(['blob:1', 'blob:2'])
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing' })
+  })
+
+  it('keeps the shortened-narration flag through a pause', async () => {
+    fetchPart.mockResolvedValueOnce(ok(1, true))
+    const p = new NarrationPlayer('r1')
+    void p.play(ref('m1'))
+    await tick()
+    p.pause()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'paused', truncated: true })
+    p.resume()
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'playing', truncated: true })
+  })
+
+  it('reports a Resume the browser refuses as a sound-off error', async () => {
+    fetchPart.mockResolvedValueOnce(ok())
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    await tick()
+    p.pause()
+    audio().playImpl = () => Promise.reject(new Error('NotAllowedError'))
+    p.resume()
+    await run
+    expect(p.getState()).toEqual({ id: 'm1', phase: 'error', error: 'tap play to allow audio' })
+  })
+
+  it('ignores Pause with nothing to pause, and Resume when not paused', async () => {
+    const p = new NarrationPlayer('r1')
+    p.pause()
+    p.resume()
+    expect(p.getState()).toEqual({ id: null, phase: 'idle' })
+
+    fetchPart.mockResolvedValueOnce(ok())
+    void p.play(ref('m1'))
+    await tick()
+    p.resume()
+    expect(audio().playCalls).toBe(1)
+    p.pause()
+    p.pause()
+    expect(audio().pauseCalls).toBe(1)
+  })
+})
+
 describe('NarrationPlayer state and lifecycle', () => {
   it('returns the same state object until it changes', async () => {
     fetchPart.mockResolvedValueOnce(ok())

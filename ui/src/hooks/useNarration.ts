@@ -25,6 +25,13 @@ interface Narration {
   listening: boolean
   toggleListen: () => void
   interrupt: () => void
+  /** Holds the clip where it is; `resume` continues it. Before the audio starts it is armed. */
+  pause: () => void
+  resume: () => void
+  /** Drops the current clip and moves on to the replies waiting behind it. */
+  skip: () => void
+  /** Replies queued behind the current one. */
+  waiting: number
   /** Unlocks audio inside the caller's gesture; the browser only lets a tap start playback. */
   prime: () => void
 }
@@ -49,6 +56,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   // Bumped whenever queued work must not continue; a finished play() checks it before starting the next.
   const generation = useRef(0)
   const pumping = useRef(false)
+  const [waiting, setWaiting] = useState(0)
 
   useEffect(() => {
     holdRef.current = hold
@@ -59,6 +67,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     generation.current++
     pumping.current = false
     queue.current = []
+    setWaiting(0)
   }, [])
 
   useEffect(() => () => player.dispose(), [player])
@@ -77,6 +86,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       pumping.current = true
       const gen = generation.current
       for (let next = queue.current.shift(); next; next = holdRef.current ? undefined : queue.current.shift()) {
+        setWaiting(queue.current.length)
         await player.play({ id: next.id, epoch: ep, seq: next.seq })
         if (gen !== generation.current) return
       }
@@ -94,6 +104,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
         seen.add(item.id)
         queue.current.push(item)
       }
+      setWaiting(queue.current.length)
       void pump(epoch)
     }, SETTLE_MS)
     return () => clearTimeout(timer)
@@ -115,6 +126,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     generation.current++
     pumping.current = false
     queue.current = [item, ...queue.current.filter((q) => q.id !== item.id)]
+    setWaiting(queue.current.length)
     let seen = narrated.current.get(epoch)
     if (!seen) narrated.current.set(epoch, (seen = new Set()))
     seen.add(item.id)
@@ -124,6 +136,16 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   const stop = () => {
     clearQueue()
     player.stop()
+  }
+
+  const skip = () => {
+    if (epoch === null) return
+    // A fresh generation retires the pump parked on the dropped clip, so the new one
+    // starts the next waiting reply at once instead of racing the `hold` gate.
+    generation.current++
+    pumping.current = false
+    player.stop()
+    void pump(epoch)
   }
 
   // `stop` is re-created every render, so listing it would re-run this effect on every
@@ -151,5 +173,5 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     setListeningState(true)
   }
 
-  return { state, play, stop, listening, toggleListen, interrupt: stop, prime: () => player.prime() }
+  return { state, play, stop, listening, toggleListen, interrupt: stop, pause: () => player.pause(), resume: () => player.resume(), skip, waiting, prime: () => player.prime() }
 }

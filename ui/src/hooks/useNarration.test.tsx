@@ -11,6 +11,8 @@ interface MockPlayer {
   prime: ReturnType<typeof vi.fn>
   play: ReturnType<typeof vi.fn>
   stop: ReturnType<typeof vi.fn>
+  pause: ReturnType<typeof vi.fn>
+  resume: ReturnType<typeof vi.fn>
   dispose: ReturnType<typeof vi.fn>
 }
 
@@ -27,6 +29,8 @@ vi.mock('../fleet/narration', async (importActual) => {
       const open = this.plays.splice(0)
       for (const p of open) p.resolve()
     })
+    pause = vi.fn()
+    resume = vi.fn()
     dispose = vi.fn()
     play = vi.fn((ref: MessageRef) => new Promise<void>((resolve) => {
       for (const p of this.plays.splice(0)) p.resolve()
@@ -215,6 +219,89 @@ describe('useNarration controls', () => {
     })
     expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
     expect(m.result.current.listening).toBe(true)
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+  })
+})
+
+describe('useNarration pause, resume and skip', () => {
+  it('hands pause and resume to the player without touching the queue', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+
+    const stops = player().stop.mock.calls.length
+    act(() => m.result.current.pause())
+    expect(player().pause).toHaveBeenCalledTimes(1)
+    expect(player().stop.mock.calls.length).toBe(stops)
+    // The paused clip's play promise is still pending, so the queue is held in order.
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+    expect(m.result.current.waiting).toBe(1)
+
+    act(() => m.result.current.resume())
+    expect(player().resume).toHaveBeenCalledTimes(1)
+    await finishPlay(player())
+    expect(ids(player())).toEqual(['a', 'b'])
+    expect(m.result.current.waiting).toBe(0)
+  })
+
+  it('counts a reply that arrives while a clip is held as waiting', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(700)
+    expect(m.result.current.waiting).toBe(0)
+
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(m.result.current.waiting).toBe(1)
+  })
+
+  it('skip drops the current clip and speaks the next waiting reply, even with a hold still set', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    m.update({ hold: true })
+
+    const stops = player().stop.mock.calls.length
+    await act(async () => {
+      m.result.current.skip()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(player().stop.mock.calls.length).toBe(stops + 1)
+    expect(ids(player())).toEqual(['a', 'b'])
+    expect(m.result.current.waiting).toBe(0)
+  })
+
+  it('skip with nothing waiting just ends the clip and leaves the hold gate shut', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1)], liveIds: new Set(['a']) })
+    await advance(700)
+
+    await act(async () => {
+      m.result.current.skip()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(ids(player())).toEqual(['a'])
+
+    // A reply that comes later is still gated by hold and the working state.
+    m.update({ hold: true, items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(2000)
+    expect(ids(player())).toEqual(['a'])
+  })
+
+  it('stop still empties the queue, which skip must not', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(m.result.current.waiting).toBe(1)
+    act(() => m.result.current.stop())
+    expect(m.result.current.waiting).toBe(0)
     await advance(2000)
     expect(ids(player())).toEqual(['a'])
   })

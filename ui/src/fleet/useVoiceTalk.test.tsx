@@ -31,8 +31,8 @@ vi.mock('../api/terminal', () => ({ readPendingInput: vi.fn() }))
 vi.mock('../components/useComposerDraft', () => ({ appendDraft: vi.fn() }))
 const gender = vi.hoisted(() => ({ value: null as 'f' | 'm' | null }))
 vi.mock('../hooks/useVoiceGender', () => ({ useVoiceGender: () => gender.value }))
-const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), prime: vi.fn() }))
-vi.mock('./voiceCues', () => ({ cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime }))
+const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), error: vi.fn(), prime: vi.fn() }))
+vi.mock('./voiceCues', () => ({ cueReady: cues.ready, cueSent: cues.sent, cueError: cues.error, primeVoiceCues: cues.prime }))
 
 beforeEach(() => {
   voice.supported = true
@@ -44,6 +44,7 @@ beforeEach(() => {
   gender.value = null
   cues.ready.mockClear()
   cues.sent.mockClear()
+  cues.error.mockClear()
   cues.prime.mockReset()
   vi.mocked(readPendingInput).mockResolvedValue({ ok: true, text: '' })
   vi.mocked(appendDraft).mockClear()
@@ -68,6 +69,10 @@ function narration(p: Partial<ReturnType<typeof useNarration>> = {}): ReturnType
     listening: false,
     toggleListen: vi.fn(),
     interrupt: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    skip: vi.fn(),
+    waiting: 0,
     prime: vi.fn(),
     ...p,
   }
@@ -233,6 +238,44 @@ describe('useVoiceTalk', () => {
       expect(order).toEqual(['prime', 'interrupt', 'toggle'])
       expect(onHold).toHaveBeenCalledWith(true)
       expect(onHold).not.toHaveBeenCalledWith(false)
+    })
+
+    it('pauses narration on a driving press, so Resume can bring the clip back, and never stops it', () => {
+      const n = narration({ listening: true, state: { id: 'a1', phase: 'playing' } })
+      renderBar({ narration: n, mode: 'driving' })
+      fireEvent.pointerDown(talk(), { pointerId: 1, clientX: 10, clientY: 10 })
+      expect(n.pause).toHaveBeenCalledTimes(1)
+      expect(n.interrupt).not.toHaveBeenCalled()
+      expect(n.stop).not.toHaveBeenCalled()
+    })
+
+    it('drops a paused reply once the message that answers it has been sent, and keeps it when the send fails', async () => {
+      const n = narration({ listening: true, state: { id: 'a1', phase: 'paused' } })
+      const onSend = vi.fn().mockResolvedValueOnce('HTTP 500').mockResolvedValue(null)
+      renderBar({ narration: n, onSend, mode: 'driving' })
+      await say()
+      await tick(3000)
+      expect(screen.getByText('HTTP 500')).toBeTruthy()
+      expect(n.skip).not.toHaveBeenCalled()
+      expect(cues.error).toHaveBeenCalledTimes(1)
+
+      act(() => probe.mechanics?.act.sendNow())
+      await settle()
+      expect(n.skip).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves a clip that is not paused alone when a message is sent, and sounds no error cue outside driving', async () => {
+      const n = narration({ listening: true })
+      renderBar({ narration: n, onSend: vi.fn().mockResolvedValue('boom') })
+      await say()
+      await tick(3000)
+      expect(cues.error).not.toHaveBeenCalled()
+      cleanup()
+      const m = narration({ listening: true })
+      renderBar({ narration: m, onSend: () => Promise.resolve(null), mode: 'driving' })
+      await say()
+      await tick(3000)
+      expect(m.skip).not.toHaveBeenCalled()
     })
 
     it('primes the cue context inside the pointer gesture, before it toggles the recorder', () => {
