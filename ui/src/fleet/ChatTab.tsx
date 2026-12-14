@@ -760,24 +760,31 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
 
   const header = (
     <>
-      {/* A showing prompt is what the owner must act on: the strip and the Driving row go so the thread keeps room. */}
-      {!promptShown && <RunStatusStrip run={run} now={now} />}
-      {superRun && !promptShown && (
-        <button
-          type="button"
-          className="chat-driving-toggle"
-          aria-pressed={drivingOn}
-          ref={drivingToggle}
-          // `hold` is set while a press, a recording, a countdown or a send is in flight:
-          // the capture itself lives in the dictation store (`components/dictation.ts`),
-          // keyed by the chat key, so it survives the layout switch and its transcript
-          // falls to the composer draft; the countdown is dropped with the unmount.
-          title={hold ? 'Driving mode: finish the recording first' : `Driving mode: ${drivingOn ? 'on' : 'off'}`}
-          disabled={hold}
-          onClick={() => setDrivingMode(!drivingOn)}
-        >
-          Driving
-        </button>
+      {/* A showing prompt is what the owner must act on: the strip and the Driving toggle go so the thread keeps room.
+          On a phone the toggle shares the strip's row (see `.chat-head` in fleet.css). */}
+      {!promptShown && (
+        <div className="chat-head">
+          <RunStatusStrip run={run} now={now} />
+          {superRun && (
+            <button
+              type="button"
+              className="chat-driving-toggle"
+              aria-pressed={drivingOn}
+              aria-label="Driving"
+              ref={drivingToggle}
+              // `hold` is set while a press, a recording, a countdown or a send is in flight:
+              // the capture itself lives in the dictation store (`components/dictation.ts`),
+              // keyed by the chat key, so it survives the layout switch and its transcript
+              // falls to the composer draft; the countdown is dropped with the unmount.
+              title={hold ? 'Driving mode: finish the recording first' : `Driving mode: ${drivingOn ? 'on' : 'off'}`}
+              disabled={hold}
+              onClick={() => setDrivingMode(!drivingOn)}
+            >
+              <span className="chat-driving-label">Driving</span>
+              <span className="chat-driving-icon" aria-hidden="true">🚗</span>
+            </button>
+          )}
+        </div>
       )}
       {!(status === 'ready' && run.question?.kind === 'turn') && (
         <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} hideText={promptShown} />

@@ -1702,3 +1702,26 @@ button.drive-transcript { width: 100%; }
   outline-offset: 2px;
 }
 
+
+/* Chat header: on desktop the strip and the Driving toggle stack as before. */
+.chat-head { display: contents; }
+.chat-driving-icon { display: none; }
+/* Phone: one header row, then one thin status line holding the state, tool, context,
+   background tasks and the Driving toggle. Turn, age, the crew line and the context bar drop
+   here; the header already shows the agent and age. */
+@media (max-width: 640px) {
+  .run-detail-header { gap: 8px; padding: calc(4px + env(safe-area-inset-top)) 14px 4px; }
+  .run-detail-body:has(> .chat) { padding-bottom: 8px; }
+  .chat { gap: 4px; padding-top: 4px; }
+  .chat-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .chat-head .run-status { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: 8px; }
+  .chat-head .run-status:has(.run-status-bg) { flex-wrap: wrap; }
+  .chat-head .run-status > .run-status-line:first-child { flex: 1 1 0; min-width: 0; }
+  .chat-head .run-status-meta, .chat-head .run-status-crew, .chat-head .run-status-ctx-bar, .chat-head .run-status-spend { display: none; }
+  .chat-head .run-status-ctx { flex: none; }
+  .chat-head .run-status-bg-wrap { flex: 0 1 auto; min-width: 0; max-width: 45%; margin-top: 0; }
+  .chat-head .run-status-bg-wrap:has(.run-status-bg) { flex-basis: 100%; max-width: none; }
+  .chat-driving-toggle { flex: none; min-width: var(--tap); padding: 0; align-self: center; }
+  .chat-driving-label { display: none; }
+  .chat-driving-icon { display: inline; font-size: 20px; line-height: 1; }
+}
