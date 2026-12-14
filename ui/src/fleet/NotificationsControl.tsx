@@ -13,18 +13,22 @@ import { fetchVapidKey, isEvents, subscribe, unsubscribe, type PushEvents, type 
 
 type Events = PushEvents
 
-const DEFAULT_EVENTS: Events = { reply: true, needsYou: true }
-
 // The flags last applied to this endpoint, per device. The server echoes them on
 // every POST, but the echo only answers the request that carried them: after a
 // reload localStorage is the only thing that can tell the control whether the
 // owner switched a trigger off — and the only copy that survives a prune: when a
 // push service rejects an endpoint (404/410) the sender deletes the row, so the
-// mount-time heal is what re-creates it and `Add` would otherwise fall back to
-// both triggers on. The remembered flags are therefore authoritative on a heal;
-// only when nothing usable is remembered does the heal omit `events`, which
-// leaves an endpoint the server still knows with the flags it holds, and the
-// echoed pair then tells the device what those flags are.
+// mount-time heal is what re-creates it.
+//
+// The pair the control renders and POSTs is therefore always one something else
+// confirmed: the echo (the store's own answer, the only confirmation of what it
+// holds) or this remembered copy. There is no default pair to fall back to —
+// `Events.UnmarshalJSON` fills an omitted field with `true`, so a posted guess
+// would silently become a stored trigger, and a checkbox would serialise that
+// guess back on the first tap. Omitting `events` is the only way to say "keep
+// what you have": a new endpoint then takes the store's own both-on default and
+// a known one keeps the flags it holds. When neither is available the pair is
+// unknown, and the control says so rather than inventing one.
 function eventsKey(endpoint: string): string {
   return `houston-push-events:${endpoint}`
 }
@@ -128,22 +132,23 @@ export function NotificationsControl() {
     supportsPush() ? Notification.permission : 'default',
   )
   const [active, setActive] = useState<ActiveSubscription | null>(null)
-  const [events, setEvents] = useState<Events>(DEFAULT_EVENTS)
+  // null means the pair is unknown: neither the store nor this device has told
+  // the control which triggers are on.
+  const [events, setEvents] = useState<Events | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   // On mount, if this browser already holds a subscription, re-POST it. The
   // server prunes an endpoint a push service rejected (404/410), and only the
   // browser can tell it the endpoint is live again. The POST carries the flags
-  // this device remembers: if the row was pruned, this POST re-creates it and
-  // the store would otherwise apply both triggers on, disagreeing with the
-  // boxes below; when nothing is remembered it omits `events`, so an endpoint the
-  // server still knows keeps the flags it holds and opening the app never
-  // re-arms a trigger the owner switched off. The echoed pair is what the store
-  // holds, so it wins over the device copy (a device that lost its localStorage
-  // learns the stored flags instead of showing both on and re-arming one later)
-  // and is remembered. The component's own state is deliberately not a
-  // dependency: enabling here must not re-POST twice.
+  // this device remembers; when nothing usable is remembered it omits `events`,
+  // which is the only way to say "keep what you hold" — a default pair would
+  // re-arm a trigger the owner switched off. The echo is the store's own answer
+  // and the only confirmation of the pair, so it wins over the device copy and is
+  // remembered in turn; with no echo the remembered pair is all there is. When
+  // neither exists the pair stays unknown and no checkbox is shown. The
+  // component's own state is deliberately not a dependency: enabling here must
+  // not re-POST twice.
   useEffect(() => {
     if (!supportsPush() || window.isSecureContext === false) return
     if (Notification.permission !== 'granted') return
@@ -162,9 +167,9 @@ export function NotificationsControl() {
         )
         if (cancelled) return
         setActive({ endpoint: saved.endpoint, keys: saved.keys })
-        const applied = echo ?? remembered ?? DEFAULT_EVENTS
+        const applied = echo ?? remembered
         setEvents(applied)
-        if (echo) saveEvents(saved.endpoint, echo)
+        if (applied && echo) saveEvents(saved.endpoint, echo)
       } catch (err) {
         if (!cancelled) setError(errorText(err))
       }
@@ -193,16 +198,21 @@ export function NotificationsControl() {
       if (!saved) throw new Error('the browser returned no endpoint or keys')
       // The browser hands back the subscription it already holds when the
       // options match, so this endpoint may be one the store already knows
-      // (reachable when a heal failed): POST the pair remembered for it, not the
-      // defaults, or the store would re-arm a trigger the owner switched off.
-      const posted = loadRememberedEvents(saved.endpoint) ?? DEFAULT_EVENTS
-      const echo = await subscribe({ endpoint: saved.endpoint, keys: saved.keys, events: posted })
-      const applied = echo ?? posted
+      // (reachable when a heal failed): POST the pair remembered for it, or
+      // nothing at all — never a default, or the store would re-arm a trigger
+      // the owner switched off. The echo is the store's answer and wins.
+      const remembered = loadRememberedEvents(saved.endpoint)
+      const echo = await subscribe(
+        remembered
+          ? { endpoint: saved.endpoint, keys: saved.keys, events: remembered }
+          : { endpoint: saved.endpoint, keys: saved.keys },
+      )
+      const applied = echo ?? remembered
       // Rendered and remembered as the server holds them, so the next open
-      // agrees with the store.
-      saveEvents(saved.endpoint, applied)
+      // agrees with the store; with no echo the remembered pair is all there is.
       setActive({ endpoint: saved.endpoint, keys: saved.keys })
       setEvents(applied)
+      if (applied && echo) saveEvents(saved.endpoint, echo)
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -211,7 +221,9 @@ export function NotificationsControl() {
   }
 
   function toggleEvent(name: keyof Events, next: boolean) {
-    if (!active) return
+    // An unknown pair has no box to toggle: a checkbox over a guess would
+    // serialise that guess to the store.
+    if (!active || !events) return
     const before = events
     const updated = { ...events, [name]: next }
     // The heal trusts the device copy, so a toggle the device cannot remember is
@@ -249,10 +261,10 @@ export function NotificationsControl() {
       const existing = await currentSubscription()
       if (existing) await existing.unsubscribe()
       // The server row is gone, so the remembered flags go with it; the next
-      // enable starts from the defaults.
+      // enable starts from what the store answers, not from a guess.
       const forgotten = forgetEvents(active.endpoint)
       setActive(null)
-      setEvents(DEFAULT_EVENTS)
+      setEvents(null)
       if (!forgotten) setError('this device could not remember that notifications are off')
     } catch (err) {
       setError(errorText(err))
@@ -270,7 +282,22 @@ export function NotificationsControl() {
     body = <p className="fleet-notify-hint">Add to Home Screen, then enable notifications</p>
   } else if (permission === 'denied') {
     body = <p className="fleet-notify-hint">Notifications are off in Settings (Settings → Notifications → houston).</p>
-  } else if (active) {
+  } else if (active && events === null) {
+    // On, but the store never told this device which triggers it holds. Showing
+    // both boxes ticked would be a guess that the first tap serialises, so the
+    // control says what it knows and only offers to turn notifications off.
+    body = (
+      <div className="fleet-notify-on">
+        <span className="fleet-notify-state">Notifications are on</span>
+        <p className="fleet-notify-hint">
+          Couldn't read your notification triggers from houston; reopen the app to reload them.
+        </p>
+        <button type="button" className="fleet-notify-off" disabled={pending} onClick={() => void disable()}>
+          Turn off
+        </button>
+      </div>
+    )
+  } else if (active && events) {
     body = (
       <div className="fleet-notify-on">
         <span className="fleet-notify-state">Notifications are on</span>

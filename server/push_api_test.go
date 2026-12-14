@@ -273,6 +273,50 @@ func TestPushAPIHealAfterPruneKeepsEvents(t *testing.T) {
 	}
 }
 
+// TestPushAPINilEventsAfterPruneRearmsBothTriggers pins the store's documented
+// new-endpoint rule at the route: once a prune has removed the row, a heal that
+// omits events is no longer a known endpoint, so the store re-creates it with
+// both triggers on and the echo says so. The UI must therefore never omit the
+// pair by guessing — only when the device genuinely remembers none — because
+// omission is not "keep what was there": after a prune it is "turn everything
+// back on".
+func TestPushAPINilEventsAfterPruneRearmsBothTriggers(t *testing.T) {
+	f := newPushAPIFixture(t)
+
+	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, map[string]any{
+		"events": map[string]bool{"reply": false, "needsYou": true},
+	}))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want {reply:false needsYou:true}", got)
+	}
+
+	// The prune: the sender removes a subscription its push service reported gone.
+	rec = f.do(t, "DELETE", "/api/push/subscribe", pushDeleteBody(t, pushAppleURL))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+	if got := f.s.pushes.List(); len(got) != 0 {
+		t.Fatalf("store holds %d subscriptions after the prune, want 0", len(got))
+	}
+
+	// A nil-events POST is now a new endpoint to the store: both triggers on, and
+	// the echo reports exactly that rather than the pair the row used to hold.
+	rec = f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, nil))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want both triggers on after a nil-events re-create", got)
+	}
+	subs := f.s.pushes.List()
+	if len(subs) != 1 {
+		t.Fatalf("store holds %d subscriptions after the re-create, want exactly 1", len(subs))
+	}
+	if subs[0].Endpoint != pushAppleURL {
+		t.Fatalf("the re-created subscription is endpoint %q, want the one the client POSTed", subs[0].Endpoint)
+	}
+	if subs[0].Events != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("events = %+v, want both triggers on", subs[0].Events)
+	}
+}
+
 func TestPushAPIRefusesEndpointsOutsidePushServices(t *testing.T) {
 	f := newPushAPIFixture(t)
 

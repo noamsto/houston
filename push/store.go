@@ -74,8 +74,8 @@ const (
 //
 // One mutex owns every read-modify-write — subscribe, unsubscribe, the
 // sender's prune on 404/410 — so a whole-file atomic rename can never drop a
-// concurrent update. List, Events, PublicKey and the sender's signingKeys take
-// the same mutex, so a reader never sees a slice that a writer is rewriting. The
+// concurrent update. List, PublicKey and the sender's signingKeys take the same
+// mutex, so a reader never sees a slice that a writer is rewriting. The
 // VAPID pair itself is minted once in Open and never written again; it is read
 // under that one mutex too, so there is only one story about the store's state.
 type Store struct {
@@ -181,9 +181,16 @@ func (s *Store) loadJSON(body []byte) error {
 // re-POST neither adds an entry nor ages the device. A new endpoint past
 // maxSubscriptions is refused with an ErrInvalidSubscription naming the cap; it
 // is never stored and never evicts a device.
-func (s *Store) Add(sub Subscription, events *Events) error {
+//
+// It returns the trigger pair the store holds for that endpoint after the
+// write: the pair it replaced or kept for a known endpoint, the pair it stored
+// for a new one. That pair is the subscribe route's echo, so the response the
+// UI renders can never disagree with the store — a second read would be a
+// window in which a concurrent sender prune or another subscribe could make the
+// answer report a row that no longer exists. Every error returns Events{}.
+func (s *Store) Add(sub Subscription, events *Events) (Events, error) {
 	if err := Validate(sub); err != nil {
-		return err
+		return Events{}, err
 	}
 	wanted := defaultEvents()
 	if events != nil {
@@ -206,13 +213,15 @@ func (s *Store) Add(sub Subscription, events *Events) error {
 			// Keep memory and disk agreeing: a failed write must not leave an
 			// update that only List() can see.
 			s.subs[i] = prev
-			return err
+			return Events{}, err
 		}
-		return nil
+		// Read back under the same lock that wrote: this is the pair the store
+		// now holds, replaced or kept.
+		return s.subs[i].Events, nil
 	}
 
 	if len(s.subs) >= maxSubscriptions {
-		return fmt.Errorf("%w: %d subscriptions are stored, the cap is %d; not adding another", ErrInvalidSubscription, len(s.subs), maxSubscriptions)
+		return Events{}, fmt.Errorf("%w: %d subscriptions are stored, the cap is %d; not adding another", ErrInvalidSubscription, len(s.subs), maxSubscriptions)
 	}
 
 	s.subs = append(s.subs, StoredSubscription{
@@ -223,9 +232,9 @@ func (s *Store) Add(sub Subscription, events *Events) error {
 	})
 	if err := s.writeLocked(); err != nil {
 		s.subs = s.subs[:len(s.subs)-1]
-		return err
+		return Events{}, err
 	}
-	return nil
+	return s.subs[len(s.subs)-1].Events, nil
 }
 
 // Delete removes a subscription. It is the only removal — the route's
@@ -257,22 +266,6 @@ func (s *Store) Delete(endpoint string) error {
 		return err
 	}
 	return nil
-}
-
-// Events returns the trigger flags the store holds for endpoint, and whether it
-// holds that endpoint at all. It is the read side of the subscribe echo: the
-// route answers with the pair the store ended up holding, not the one the
-// client sent, so a heal that omitted events (or named only one of the two)
-// cannot make the UI render a default the store does not have.
-func (s *Store) Events(endpoint string) (Events, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.subs {
-		if s.subs[i].Endpoint == endpoint {
-			return s.subs[i].Events, true
-		}
-	}
-	return Events{}, false
 }
 
 // List returns a copy of the stored subscriptions, in subscription order. The

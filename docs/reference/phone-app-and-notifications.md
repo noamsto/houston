@@ -36,21 +36,23 @@ badge and no push to give. It is a state machine:
 | not a secure context | an explanation that push needs https or loopback | nothing else is offered |
 | installed? no | "Add to Home Screen, then enable notifications" | — |
 | installed, permission `default` | an "Enable notifications" button | `Notification.requestPermission()` runs **inside the tap handler**, then `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` and a `POST /api/push/subscribe` |
-| granted | "Notifications on", the two event checkboxes, an "off" action | the checkboxes are initialized from the `events` the subscribe route echoed (`localStorage`, `houston-push-events:<endpoint>`, mirrors them; written on every toggle); a toggle re-POSTs the same endpoint with its `events` flags and persists the echoed pair; "off" sends `DELETE` and returns to the hint |
+| granted | "Notifications on", the two event checkboxes, an "off" action | the checkboxes show the `events` pair the subscribe route echoed (the store's answer; `localStorage`, `houston-push-events:<endpoint>`, mirrors it and is written on every toggle); a toggle re-POSTs the same endpoint with its full `events` pair and persists the echoed pair; "off" sends `DELETE` and returns to the hint. When neither the echo nor the device copy gives a pair, the control shows "Notifications are on", a hint and "off" — never a ticked box it cannot verify |
 | denied | "Notifications are off in Settings" (iOS: Settings → Notifications → houston) | iOS does not re-prompt, so only the OS settings can undo it |
 
 - **The tap is not optional on iOS.** A permission request outside a user gesture is refused, and
   `userVisibleOnly: true` is required or `pushManager.subscribe` rejects.
 - **Every app open re-POSTs an existing subscription.** When permission is already `granted` and
-  `pushManager.getSubscription()` returns one, the control re-POSTs it **with the `events` flags it
-  remembers in `localStorage`** for that endpoint: that local copy is authoritative on a heal and is
-  the only one that survives a prune (below), so a heal must carry it. When nothing is remembered
-  the POST omits `events`, and a known endpoint keeps the flags the server already stored, so
-  opening the app never re-arms a trigger the owner switched off. The heal then renders and
-  remembers the pair the `200` echoes back — the server's stored flags — rather than the flags it
-  sent, so the control never shows a default the store does not hold (and a device that lost its
-  `localStorage` learns the stored pair). The route is idempotent on `endpoint`, so this heals an
-  entry the server pruned without duplicating it.
+  `pushManager.getSubscription()` returns one, the control re-POSTs it **with the `events` pair it
+  remembers in `localStorage`** for that endpoint: that local copy is the only one that survives a
+  prune (below), so a heal must carry it. When nothing usable is remembered the POST **omits
+  `events`**, which is the only way to say "keep what you hold": a known endpoint keeps the flags
+  the server already stored and a new one takes the store's both-on default, so opening the app
+  never re-arms a trigger the owner switched off. The heal then renders and remembers the pair the
+  `200` echoes back — the server's stored flags — rather than the flags it sent, so a device that
+  lost its `localStorage` learns the stored pair. With neither an echo nor a remembered pair the
+  pair is unknown, and the control renders no checkboxes rather than a guess (a ticked box over a
+  guess would serialise it back to the store on the first tap). The route is idempotent on
+  `endpoint`, so this heals an entry the server pruned without duplicating it.
 - **A failed subscribe is visible.** If `pushManager.subscribe` resolves but the `POST` fails, the
   control shows the error rather than "Notifications on" — a subscription the server never stored
   would be silence.
@@ -63,18 +65,19 @@ Two edge-triggered triggers, both evaluated by the notifier goroutine in `server
 against the run registry (subscribed before the first snapshot, so the first observation of a run
 is an armed baseline and a restart cannot replay an episode that was already in progress):
 
-**An empty baseline at startup arms a window.** `server.go` starts the notifier before the run
-sources feed the registry, so the priming snapshot can be empty. While the window is open every
-ticker tick replays a fresh snapshot with the edges disarmed — that snapshot is the baseline the
-empty prime could not record, and it is replayed whether or not the registry flagged a dropped
-update, since a slow source may not have fed it by the first tick. An observation inside the window
-records only, an edge inside it is not pushed, and a stamp inside it is not spent (the settle edge
-that would spend it is not evaluated, so the run keeps the stamp for the next edge, subject to the
-15-minute clamp). A run blocked before startup is therefore recorded, never pushed, which is the
-point — a restart must not replay the blocked episodes already in progress. The window ends on the
-first tick that leaves a non-empty baseline, or after five ticks (ten seconds at the default tick)
-if the fleet is genuinely empty, so a blocked episode that starts later still fires. An edge after
-the window fires normally.
+**The startup window always opens.** `server.go` starts the notifier before the run sources feed
+the registry, so even a non-empty priming snapshot races them (the hook, tmux and crew sources
+report after it). The window lasts `armTicksMax` = 15 ticks (30 s at the default tick), longer than
+the crew source's worst case first scan (5 s per repo dir plus 10 s per bus) — a budget, not a
+proof: no observation the notifier can make shows that every source has reported, so there is no
+earlier, honest close. Inside it exactly one thing is disarmed: a run's **first** observation is
+baseline, never an edge, so a run blocked before houston started is recorded instead of pushed,
+and a stamp it carries is not spent. A run the window already knows is observed normally, so its
+blocked edge fires inside the window too. Every tick replays a fresh snapshot while the window is
+open (Dirty alone would miss a source that has not reported yet), and that replay prunes nothing:
+a run can be broadcast before it is listed in the composed snapshot, and pruning would delete the
+baseline just recorded. After the bound an edge fires normally, and a run first seen blocked fires
+as today — the absent→blocked edge is (b)'s, for a worker that asks before its first scan.
 
 - **(a) A run you messaged finished its turn.** The handlers that carry the owner's own input
   stamp the run: `POST /api/runs/{id}/input` for a `type` of `text` or `image` (never `key` — an
@@ -86,15 +89,16 @@ the window fires normally.
   cannot fire on a later unasked turn. A `blocked` settle does not fire (a): (b) owns it. Raw terminal
   keystrokes over the pane WebSocket and crew actions are not stamped, so they never fire (a).
 - **(b) A run needs you.** The edge into `blocked` from anything else, including from the run
-  being absent — but only once the arming window has ended (a run first seen inside that window
-  records a baseline and does not fire). Two blocked episodes fire twice; a re-broadcast of the
+  being absent — a run the window already knows fires it inside the startup window, while a run
+  first seen inside the window records a baseline and does not. Two blocked episodes fire twice; a re-broadcast of the
   same still-blocked run fires once. Needs-you ⟺ `blocked` (`fleet-runs.md` "Needs-you"), so every permission dialog is an
   episode: three workers each raising one means three pushes. The `tag` collapses them in the
   notification centre, not in delivery — the needs-you toggle is the answer for volume.
 
 Both are toggleable per subscription (`events: {reply, needsYou}`, both default on) through the
-two checkboxes in the control, which starts from the flags remembered in `localStorage`
-(`houston-push-events:<endpoint>`) and persists each POST as it goes. A local run only
+two checkboxes in the control, which shows the pair the store echoes (falling back to the copy
+remembered in `localStorage`, `houston-push-events:<endpoint>`, and nothing at all when neither
+exists) and persists each POST as it goes. A local run only
 (`Run.Host == ""`): a peer run is mirrored state whose push belongs to the host that owns it, and
 `/input`, `/answer` and `/reply` on a peer id are forwarded, so nothing stamps here and nothing
 pushes for it.
@@ -175,7 +179,9 @@ the cap check — so an atomic rename cannot lose a concurrent update. Subscribe
 endpoint it keeps the flags already stored — the nothing-remembered fallback of the mount-time heal.
 A **present** `events` object fills the defaults for every field it omits and the fields it carries
 win. Whatever the store ended up holding for that endpoint is what the subscribe response echoes
-(`{"events": {"reply", "needsYou"}}`), so the client reads the stored pair instead of guessing it.
+(`{"events": {"reply", "needsYou"}}`) — and it is `Add`'s return value, read in the same critical
+section that wrote the row, so a concurrent prune or subscribe cannot make the echo describe a row
+that no longer exists. The client therefore reads the stored pair instead of guessing it.
 
 **A lost VAPID key file is not a clean restart.** A corrupt or empty `vapid.json` fails startup (above),
 but a *missing* one is regenerated, and when subscriptions are already on disk one `slog.Warn` fires to

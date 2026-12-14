@@ -18,7 +18,9 @@ const del = vi.mocked(unsubscribe)
 // the component, which never validates either (the server does).
 const ENDPOINT = 'https://web.push.apple.com/QGxhbXBsZQ'
 const KEYS = { p256dh: 'p256dh-key', auth: 'auth-key' }
-const DEFAULT_EVENTS = { reply: true, needsYou: true }
+// The pair the fixture server echoes, i.e. what the store holds. The control has
+// no default pair of its own, so this is only ever the store's answer.
+const STORED_EVENTS = { reply: true, needsYou: true }
 // The per-endpoint key the control remembers the applied flags under.
 const EVENTS_KEY = `houston-push-events:${ENDPOINT}`
 
@@ -85,8 +87,8 @@ beforeEach(() => {
   localStorage.clear()
   vapid.mockReset().mockResolvedValue('AQID') // base64url of [1, 2, 3]
   // The POST resolves the pair the store holds; the default fakes a server that
-  // echoes nothing (a 204), which leaves the caller's own copy in charge.
-  post.mockReset().mockResolvedValue(null)
+  // echoes the pair, which is the only confirmation the control may render.
+  post.mockReset().mockResolvedValue({ reply: true, needsYou: true })
   del.mockReset().mockResolvedValue(undefined)
 })
 
@@ -146,7 +148,7 @@ describe('NotificationsControl', () => {
   })
 
   // (4) default -> enable
-  it('asks permission inside the tap handler, then subscribes and POSTs the defaults', async () => {
+  it('asks permission inside the tap handler and POSTs no events when nothing is remembered', async () => {
     const browser = fakeBrowser()
     setInstalled(true)
     render(<NotificationsControl />)
@@ -162,10 +164,53 @@ describe('NotificationsControl', () => {
     expect(init.userVisibleOnly).toBe(true)
     expect(init.applicationServerKey).toBeInstanceOf(Uint8Array)
     expect(Array.from(init.applicationServerKey as Uint8Array)).toEqual([1, 2, 3])
-    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: DEFAULT_EVENTS })
-    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(DEFAULT_EVENTS)
+    // Nothing is remembered for this endpoint, so the POST omits `events`: the
+    // store's own default applies, and the echoed pair is what the boxes show.
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect(post.mock.calls[0][0]).not.toHaveProperty('events')
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: true, needsYou: true })
     expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('enable omits events when nothing is remembered and renders the echoed pair', async () => {
+    const browser = fakeBrowser()
+    setInstalled(true)
+    // A store that holds one trigger off: the echo is the only thing that can
+    // tell the control, and it must win over anything the device might assume.
+    post.mockResolvedValue({ reply: false, needsYou: true })
+    render(<NotificationsControl />)
+    press('Enable notifications')
+    await screen.findByText('Notifications are on')
+
+    expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1)
+    // No `events` in the body at all: a new endpoint takes the store's default,
+    // and a known endpoint keeps what it holds.
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect(post.mock.calls[0][0]).not.toHaveProperty('events')
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+    // Remembered as the store holds it, so the next toggle starts from the pair
+    // the server confirmed instead of a both-on guess.
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
+  })
+
+  it('renders no toggles when the store\u2019s pair is unknown', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    // The route answered without a pair and nothing is remembered: the control
+    // knows notifications are on but not which triggers are, and a checkbox
+    // would serialise a guess back to the store on the first tap.
+    post.mockResolvedValue(null)
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(screen.queryByLabelText('Reply finished')).toBeNull()
+    expect(screen.queryByLabelText('Needs me')).toBeNull()
+    expect(screen.getByText(/Couldn.t read your notification triggers/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeTruthy()
+    // Nothing was confirmed, so nothing is remembered for the next open.
+    expect(localStorage.getItem(EVENTS_KEY)).toBeNull()
   })
 
   it('a denied prompt shows the Settings hint and subscribes nothing', async () => {
@@ -223,6 +268,9 @@ describe('NotificationsControl', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
 
     post.mockClear()
+    // The store echoes the pair it was sent, so the boxes keep following the
+    // echo rather than the optimistic copy.
+    post.mockImplementation(async (sub) => sub.events ?? null)
     toggle('Reply finished')
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } }),
@@ -252,7 +300,7 @@ describe('NotificationsControl', () => {
     toggle('Reply finished')
     expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
     await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true))
-    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(DEFAULT_EVENTS)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(STORED_EVENTS)
     expect(screen.getByText('Notifications are on')).toBeTruthy()
   })
 
@@ -371,6 +419,7 @@ describe('NotificationsControl', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
 
     // A full or blocked localStorage.
+    const storedBefore = localStorage.getItem(EVENTS_KEY)
     const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('quota exceeded')
     })
@@ -378,44 +427,51 @@ describe('NotificationsControl', () => {
       toggle('Reply finished')
       expect((await screen.findByRole('alert')).textContent).toMatch(/could not remember/)
       // The box did not move and nothing was sent, so the store still agrees
-      // with the device.
+      // with the device: the pair the heal remembered is untouched.
       expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
-      expect(localStorage.getItem(EVENTS_KEY)).toBeNull()
+      expect(localStorage.getItem(EVENTS_KEY)).toBe(storedBefore)
       expect(post).toHaveBeenCalledTimes(1)
     } finally {
       setItem.mockRestore()
     }
   })
 
-  it('falls back to the defaults for an unusable remembered value', async () => {
+  it('treats an unusable remembered value as unknown, and the echo decides', async () => {
     fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     localStorage.setItem(EVENTS_KEY, 'not json')
+    // The unusable value is no pair at all, so the heal omits `events` and the
+    // server keeps the flags it stored; the echo is what the boxes show.
+    post.mockResolvedValue({ reply: false, needsYou: true })
     render(<NotificationsControl />)
     expect(await screen.findByText('Notifications are on')).toBeTruthy()
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
-    // Nothing usable was remembered, so the heal omits `events` and the server
-    // keeps the flags it stored.
     expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
     expect(post.mock.calls[0][0]).not.toHaveProperty('events')
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+    // The echoed pair is remembered, so the next open starts from what the store
+    // holds rather than from a guess.
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
   })
 
-  it('falls back to both triggers when the remembered value is not boolean flags', async () => {
+  it('treats a remembered value that is not boolean flags as unknown, and the echo decides', async () => {
     fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     // `isEvents` needs two real booleans: 'yes' is not true, so the whole value
-    // is unusable and the flags fall back to the defaults.
+    // is no pair and the heal omits `events` — never a both-on default.
     localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: 'yes', needsYou: false }))
+    post.mockResolvedValue({ reply: true, needsYou: false })
     render(<NotificationsControl />)
     expect(await screen.findByText('Notifications are on')).toBeTruthy()
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
-    // The heal still omits `events`, so the server keeps what it stored.
     expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
     expect(post.mock.calls[0][0]).not.toHaveProperty('events')
+    // The server keeps what it stored and says so, so the boxes follow the echo
+    // and not the unusable value or a default.
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: true, needsYou: false })
   })
 
   it('offers to enable, without POSTing, when granted but no subscription exists', async () => {

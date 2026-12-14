@@ -47,8 +47,10 @@ export async function fetchVapidKey(): Promise<string> {
 // The POST succeeds when the server accepted the subscription; the resolved pair
 // is what the store actually holds for it (the add may have applied the posted
 // flags, or kept those of a row it already knew). A missing, 204 or unreadable
-// body is not a failure: it resolves null and the caller falls back to what it
-// posted.
+// body is not a failure: it resolves null, and the caller must not invent a pair
+// from it — the store's echo is the only confirmation of what it holds, so the
+// caller falls back to the pair this device remembered, or treats the pair as
+// unknown.
 export async function subscribe(sub: PushSubscriptionJSON): Promise<PushEvents | null> {
   const res = await fetch('/api/push/subscribe', {
     method: 'POST',

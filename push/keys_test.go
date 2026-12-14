@@ -301,7 +301,7 @@ func TestVAPIDRegeneratedOverLiveSubscriptionsWarns(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	sub := subAt(t, "one")
-	if err := st.Add(sub, nil); err != nil {
+	if _, err := st.Add(sub, nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	// The key file is lost; the subscriptions are not.
