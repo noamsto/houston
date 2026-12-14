@@ -1711,7 +1711,7 @@ button.drive-transcript { width: 100%; }
    header (agent chip, age), so they drop here. */
 @media (max-width: 640px) {
   .run-detail-header { gap: 8px; padding: calc(4px + env(safe-area-inset-top)) 14px 4px; }
-  .run-detail-body { padding-bottom: 8px; }
+  .run-detail-body:has(> .chat) { padding-bottom: 8px; }
   .chat { gap: 4px; padding-top: 4px; }
   .chat-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .chat-head .run-status { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: 8px; }
