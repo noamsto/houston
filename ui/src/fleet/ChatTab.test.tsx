@@ -2073,6 +2073,11 @@ describe('ChatTab long user messages', () => {
     expect(container.querySelector('.chat-user a')?.getAttribute('href')).toBe('https://x.y/abc')
   })
 
+  it('takes a voice message direction from the text after the marker', async () => {
+    const { container } = await renderReady({}, { page: page('e1', [userChunk('u1', 1, '[voice:driving f] שלום world')]) })
+    expect(container.querySelector('.chat-user')?.getAttribute('dir')).toBe('rtl')
+  })
+
   it('shows no button on a short message', async () => {
     const { container } = await renderReady({}, { page: page('e1', [userChunk('u1', 1, 'short')]) })
     expect(container.querySelector('.chat-user button')).toBeNull()

@@ -23,6 +23,7 @@ import { previewText } from './chatPreview'
 import { DrivingView } from './DrivingView'
 import { loadDriving, saveDriving, answerBlocksTalk } from './driving'
 import { nameLabel } from './format'
+import { textDir } from './textDir'
 import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
 import { preloadChatMarkdown } from './chatMarkdownLoader'
@@ -58,7 +59,7 @@ function CollapsibleText({ text }: { text: string }) {
 
 function UserBubble({ item }: { item: UserItem }) {
   return (
-    <div className="chat-bubble chat-user" dir="auto" data-seq={item.seq} data-id={item.id}>
+    <div className="chat-bubble chat-user" dir={textDir(item.text)} data-seq={item.seq} data-id={item.id}>
       <CollapsibleText text={item.text} />
     </div>
   )
@@ -315,7 +316,7 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
   const resend = dismissable && canResend
   const label = previewText(bubble.text).preview
   return (
-    <div className={`chat-bubble chat-user chat-optimistic ${state}`} dir="auto" data-id={bubble.key}>
+    <div className={`chat-bubble chat-user chat-optimistic ${state}`} dir={textDir(bubble.text)} data-id={bubble.key}>
       <CollapsibleText text={bubble.text} />
       {flagged && <span className="chat-optimistic-flag" role="status">{flag}</span>}
       {dismissable && (
