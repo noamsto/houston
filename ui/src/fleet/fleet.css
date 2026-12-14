@@ -1707,8 +1707,8 @@ button.drive-transcript { width: 100%; }
 .chat-head { display: contents; }
 .chat-driving-icon { display: none; }
 /* Phone: one header row, then one thin status line holding the state, tool, context,
-   background tasks and the Driving toggle. The engine/detail line, turn and age repeat the
-   header (agent chip, age), so they drop here. */
+   background tasks and the Driving toggle. Turn, age, the crew line and the context bar drop
+   here; the header already shows the agent and age. */
 @media (max-width: 640px) {
   .run-detail-header { gap: 8px; padding: calc(4px + env(safe-area-inset-top)) 14px 4px; }
   .run-detail-body:has(> .chat) { padding-bottom: 8px; }
