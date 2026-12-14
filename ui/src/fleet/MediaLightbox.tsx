@@ -295,10 +295,19 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
       if (e.target instanceof Element && e.target.closest('.shell-tabs')) onClose()
     }
     measure()
+    // The bar can reappear without a window resize (the keyboard closing hides
+    // it through a class on the shell), so watch that class and the visual
+    // viewport as well.
+    const shell = document.querySelector('.shell')
+    const watcher = typeof MutationObserver === 'function' ? new MutationObserver(measure) : null
+    if (shell) watcher?.observe(shell, { attributes: true, attributeFilter: ['class'] })
     window.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('resize', measure)
     document.addEventListener('click', onTabTap, true)
     return () => {
+      watcher?.disconnect()
       window.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('resize', measure)
       document.removeEventListener('click', onTabTap, true)
     }
   }, [onClose])
