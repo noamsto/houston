@@ -1834,6 +1834,13 @@ describe('ChatTab permission bar', () => {
     expect(screen.getByText(/rm -rf build/)).toBeTruthy()
   })
 
+  it('does not print the question twice: the bar carries it and the banner text goes', async () => {
+    await renderReady({ state: 'blocked', question: { text: barText, via: 'pane', kind: 'dialog' } }, withPrompt())
+    await screen.findByText(barText)
+    expect(document.querySelector('.run-detail-question')).toBeNull()
+    expect(document.querySelectorAll('.permission-bar-question')).toHaveLength(1)
+  })
+
   it('shows no toggle for a short detail', async () => {
     await renderReady({ state: 'blocked' }, withPrompt())
     await screen.findByText(/rm -rf build/)
@@ -2009,11 +2016,11 @@ describe('ChatTab permission bar', () => {
     const blocked = { state: 'blocked' as const, question: { text: 'Allow it?', via: 'pane' as const } }
     const replyBtn = () => screen.queryByRole('button', { name: 'Reply in Terminal' })
 
-    it('is hidden while the bar shows, the question text stays', async () => {
+    it('is hidden while the bar shows, and the banner does not repeat the question', async () => {
       await renderReady(blocked, withPrompt())
       await screen.findByText(barText)
       expect(replyBtn()).toBeNull()
-      expect(screen.getByText('Allow it?')).toBeTruthy()
+      expect(screen.queryByText('Allow it?')).toBeNull()
     })
 
     it('is present when there is no prompt', async () => {

@@ -769,7 +769,7 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
         </button>
       )}
       {!(status === 'ready' && run.question?.kind === 'turn') && (
-        <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} />
+        <RunQuestion run={run} answeredHere={promptShown || questionPending} answerBelow={questionMode} hideText={promptShown} />
       )}
       <PermissionBar run={run} onPrompt={setPromptShown} />
     </>
