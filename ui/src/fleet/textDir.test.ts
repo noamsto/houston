@@ -9,6 +9,9 @@ describe('textDir', () => {
     ['hello there', 'ltr'],
     ['[voice f] 123 ...', 'auto'],
     ['driving מצב', 'ltr'],
+    ['ܫܠܡܐ', 'rtl'],
+    ['\uFEFFhello', 'ltr'],
+    ['\u060C hello', 'ltr'],
   ])('%s -> %s', (text, dir) => {
     expect(textDir(text)).toBe(dir)
   })
