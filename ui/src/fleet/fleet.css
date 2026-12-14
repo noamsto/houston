@@ -1597,6 +1597,13 @@ button.drive-transcript { width: 100%; }
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
 }
+/* On the phone the viewer stops above the bottom bar (one --tap row, a 1px border and the
+   home-indicator inset), which then carries that inset instead of the viewer. */
+.shell .media-lightbox {
+  bottom: calc(var(--tap) + 1px + env(safe-area-inset-bottom));
+  height: auto; max-height: none; padding-bottom: 0;
+}
+.shell.keyboard-open .media-lightbox { bottom: 0; }
 
 .media-lightbox-bar {
   display: flex;
