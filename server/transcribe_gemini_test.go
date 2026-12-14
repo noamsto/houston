@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -383,6 +384,9 @@ type thinkingUpstream struct {
 	mu     sync.Mutex
 	bodies []string
 	reject func(body string) bool
+	// delay is slept before every answer; status, when set, replaces 400.
+	delay  time.Duration
+	status int
 }
 
 func (u *thinkingUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -390,9 +394,14 @@ func (u *thinkingUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u.mu.Lock()
 	u.bodies = append(u.bodies, string(raw))
 	u.mu.Unlock()
+	time.Sleep(u.delay)
 	w.Header().Set("Content-Type", "application/json")
 	if u.reject(string(raw)) {
-		w.WriteHeader(http.StatusBadRequest)
+		status := http.StatusBadRequest
+		if u.status != 0 {
+			status = u.status
+		}
+		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`{"error":{"message":"invalid argument"}}`))
 		return
 	}
@@ -449,26 +458,97 @@ func TestGeminiTranscribeThinkingLevel(t *testing.T) {
 }
 
 func TestGeminiTranscribeThinkingRejectedFallsBack(t *testing.T) {
-	up := &thinkingUpstream{reject: func(b string) bool { return strings.Contains(b, "thinking_level") }}
+	const delay = 20 * time.Millisecond
+	up := &thinkingUpstream{reject: func(b string) bool { return strings.Contains(b, "thinking_level") }, delay: delay}
 	srv := httptest.NewServer(up)
 	defer srv.Close()
 	b := newThinkingBackend(t, srv.URL, "low")
+	logs := captureSlog(t)
 
 	var tm transcribeTiming
 	if text, status := transcribeOnce(t, b, &tm); status != http.StatusOK || text != "hello" {
 		t.Fatalf("first: status %d text %q", status, text)
 	}
+	if !tm.Retried || tm.Upstream < 2*delay || tm.Encode <= 0 {
+		t.Errorf("retried timing %+v, want Retried and Upstream >= %v", tm, 2*delay)
+	}
 	if up.count() != 2 || !up.hasThinking(0) || up.hasThinking(1) {
 		t.Fatalf("first dictation sent %d requests (thinking %v, %v)", up.count(), up.hasThinking(0), up.hasThinking(1))
 	}
-	if tm.Upstream <= 0 || tm.Encode <= 0 {
-		t.Errorf("timing %+v", tm)
-	}
-	if text, status := transcribeOnce(t, b, nil); status != http.StatusOK || text != "hello" {
+	var tm2 transcribeTiming
+	if text, status := transcribeOnce(t, b, &tm2); status != http.StatusOK || text != "hello" {
 		t.Fatalf("second: status %d text %q", status, text)
 	}
 	if up.count() != 3 || up.hasThinking(2) {
 		t.Fatalf("second dictation: %d requests in total, thinking %v", up.count(), up.hasThinking(2))
+	}
+	if tm2.Retried || tm2.Upstream < delay {
+		t.Errorf("unretried timing %+v", tm2)
+	}
+	if got := strings.Count(logs.String(), "gemini rejected thinking_level"); got != 1 {
+		t.Errorf("warning logged %d times, want 1: %s", got, logs.String())
+	}
+	if strings.Contains(logs.String(), "invalid argument") {
+		t.Errorf("warning leaked the upstream message: %s", logs.String())
+	}
+}
+
+// captureSlog routes slog's default logger into a buffer for the test.
+func captureSlog(t *testing.T) *syncBuffer {
+	t.Helper()
+	buf := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestGeminiTranscribeThinkingServerErrorNoRetry(t *testing.T) {
+	up := &thinkingUpstream{reject: func(string) bool { return true }, status: http.StatusInternalServerError}
+	srv := httptest.NewServer(up)
+	defer srv.Close()
+	b := newThinkingBackend(t, srv.URL, "low")
+
+	var tm transcribeTiming
+	if _, status := transcribeOnce(t, b, &tm); status != http.StatusBadGateway {
+		t.Fatalf("status %d, want 502", status)
+	}
+	if up.count() != 1 || tm.Retried {
+		t.Fatalf("%d upstream requests, retried %v; want 1, false", up.count(), tm.Retried)
+	}
+	transcribeOnce(t, b, nil)
+	if !up.hasThinking(1) {
+		t.Errorf("next request dropped thinking_level after a 500")
+	}
+}
+
+func TestCheckTranscribeThinking(t *testing.T) {
+	for _, ok := range []string{"", "minimal", "low", "medium", "high"} {
+		if err := CheckTranscribeThinking(ok); err != nil {
+			t.Errorf("CheckTranscribeThinking(%q) = %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"LOW", "none", " low", "extreme"} {
+		if err := CheckTranscribeThinking(bad); err == nil {
+			t.Errorf("CheckTranscribeThinking(%q) = nil; want an error", bad)
+		}
 	}
 }
 

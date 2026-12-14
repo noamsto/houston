@@ -243,6 +243,9 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("invalid -gemini-tts-voice-gender: %v", err)
 	}
+	if err := server.CheckTranscribeThinking(*geminiTranscribeThinking); err != nil {
+		log.Fatalf("invalid -gemini-transcribe-thinking: %v", err)
+	}
 
 	// Configure slog
 	logLevel := slog.LevelInfo

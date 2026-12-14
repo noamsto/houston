@@ -44,6 +44,16 @@ var geminiAudioTypes = map[string]string{
 	"audio/webm":  "audio/webm",
 }
 
+// CheckTranscribeThinking rejects a -gemini-transcribe-thinking value Gemini
+// has no level for; empty keeps the model default.
+func CheckTranscribeThinking(level string) error {
+	switch level {
+	case "", "minimal", "low", "medium", "high":
+		return nil
+	}
+	return errors.New("transcribe thinking: want minimal, low, medium, high, or empty")
+}
+
 // geminiTranscriber sends clips to Gemini's audio understanding.
 type geminiTranscriber struct {
 	g     *speech.Gemini
@@ -69,6 +79,7 @@ func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaTy
 	if t.noThinking.Load() {
 		thinking = ""
 	}
+	retried := false
 	text, encode, upstream, err := t.g.TranscribeTimed(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt, thinking)
 	var up *speech.UpstreamError
 	if thinking != "" && errors.As(err, &up) && up.Status == http.StatusBadRequest {
@@ -76,16 +87,15 @@ func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaTy
 		// succeeds without it proves the endpoint rejects thinking_level.
 		var encode2, upstream2 time.Duration
 		text, encode2, upstream2, err = t.g.TranscribeTimed(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt, "")
+		retried = true
+		encode += encode2
 		upstream += upstream2
-		if encode == 0 {
-			encode = encode2
-		}
-		if err == nil {
-			t.noThinking.Store(true)
+		if err == nil && t.noThinking.CompareAndSwap(false, true) {
+			slog.Warn("gemini rejected thinking_level; sending none from now on", "model", t.model, "level", thinking) //nolint:gosec // G706: model and level are startup flags, not request text
 		}
 	}
 	if tm != nil {
-		tm.Encode, tm.Upstream = encode, upstream
+		tm.Encode, tm.Upstream, tm.Retried = encode, upstream, retried
 	}
 	if err == nil {
 		return text, http.StatusOK, ""

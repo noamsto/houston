@@ -59,6 +59,8 @@ func newTranscriber(rawURL, model, key string) *transcriber {
 // the log. A nil pointer is allowed: a backend fills what it can.
 type transcribeTiming struct {
 	Encode, Upstream time.Duration
+	// Retried is set when the backend sent the clip a second time.
+	Retried bool
 }
 
 // transcribeBackend turns a clip into text for handleTranscribe.
@@ -242,7 +244,7 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	var tm transcribeTiming
 	text, status, msg := t.transcribe(r.Context(), clip, mediaType, prompt, &tm)
-	tlog.encode, tlog.upstream = tm.Encode, tm.Upstream
+	tlog.encode, tlog.upstream, tlog.retried = tm.Encode, tm.Upstream, tm.Retried
 	tlog.status = status
 	if status != http.StatusOK {
 		slog.Warn("transcription failed", "status", status) //nolint:gosec // G706: status is an int the backend chose, not request text
@@ -262,13 +264,14 @@ type transcribeLog struct {
 	bytes, status, runes int
 	recv, prompt         time.Duration
 	encode, upstream     time.Duration
+	retried              bool
 }
 
 func (l *transcribeLog) emit(start time.Time) {
 	slog.Info("transcribe",
 		"backend", l.backend, "bytes", l.bytes, "recv", l.recv, "prompt", l.prompt,
 		"encode", l.encode, "upstream", l.upstream, "total", time.Since(start),
-		"status", l.status, "runes", l.runes,
+		"status", l.status, "runes", l.runes, "retried", l.retried,
 	)
 }
 
