@@ -216,6 +216,7 @@ func runServer() {
 	geminiTTSModel := flag.String("gemini-tts-model", "gemini-3.8-flash-lite-tts", "Gemini model that speaks replies")
 	geminiTTSVoice := flag.String("gemini-tts-voice", "Sulafat", "Gemini prebuilt voice that speaks replies")
 	geminiTTSVoiceGender := flag.String("gemini-tts-voice-gender", "", "grammatical gender of the speaking voice, f or m, stamped on Talk messages so the agent can refer to itself correctly (empty = looked up from -gemini-tts-voice, else unknown)")
+	geminiTranscribeThinking := flag.String("gemini-transcribe-thinking", "low", "thinking level for Gemini dictation: minimal, low, medium or high; empty = the model default")
 	geminiTranscribeModel := flag.String("gemini-transcribe-model", "gemini-4-hydrogen", "Gemini model that transcribes dictation when -transcribe-url is unset (empty = no Gemini dictation)")
 	pronunciationsFile := flag.String("pronunciations-file", "", "file of `term = spoken` lines that override narration pronunciations (empty = built-in lexicon only; a malformed line fails startup)")
 	superName := flag.String("super-name", "Garage", "the super agent's display name (1-32 characters)")
@@ -327,14 +328,15 @@ func runServer() {
 		TranscribeModel: *transcribeModel,
 		TranscribeKey:   transcribeKey,
 
-		GeminiURL:             *geminiURL,
-		GeminiKey:             geminiKey,
-		GeminiTTSModel:        *geminiTTSModel,
-		GeminiTTSVoice:        *geminiTTSVoice,
-		GeminiTTSVoiceGender:  voiceGender,
-		GeminiTranscribeModel: *geminiTranscribeModel,
-		PronunciationsFile:    *pronunciationsFile,
-		SuperName:             name,
+		GeminiURL:                *geminiURL,
+		GeminiKey:                geminiKey,
+		GeminiTTSModel:           *geminiTTSModel,
+		GeminiTTSVoice:           *geminiTTSVoice,
+		GeminiTTSVoiceGender:     voiceGender,
+		GeminiTranscribeModel:    *geminiTranscribeModel,
+		GeminiTranscribeThinking: *geminiTranscribeThinking,
+		PronunciationsFile:       *pronunciationsFile,
+		SuperName:                name,
 	})
 	if err != nil {
 		log.Fatalf("failed to create server: %v", err)

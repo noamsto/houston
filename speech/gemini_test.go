@@ -208,7 +208,7 @@ func TestIncompleteInteraction(t *testing.T) {
 		if wav != nil || upstreamErr(t, err).Message != "speech endpoint did not complete the request" {
 			t.Errorf("%s Speak: got %d bytes, err %v", status, len(wav), err)
 		}
-		text, err := g.Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+		text, err := g.Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "")
 		if text != "" || upstreamErr(t, err).Message != "speech endpoint did not complete the request" {
 			t.Errorf("%s Transcribe: got %q, err %v", status, text, err)
 		}
@@ -217,7 +217,7 @@ func TestIncompleteInteraction(t *testing.T) {
 
 func TestCompletedInteraction(t *testing.T) {
 	up := newFakeUpstream(t, http.StatusOK, `{"status":"completed","steps":[{"type":"model_output","content":[]}]}`)
-	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "")
 	if err != nil || got != "" {
 		t.Fatalf("got (%q, %v), want (\"\", nil)", got, err)
 	}
@@ -298,7 +298,7 @@ func TestUpstreamErrorRedactsKey(t *testing.T) {
 
 	t.Run("non-JSON body", func(t *testing.T) {
 		up := newFakeUpstream(t, http.StatusBadRequest, "<html>bad "+testKey+"</html>")
-		_, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+		_, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "")
 		if got := upstreamErr(t, err).Message; got != "speech endpoint returned HTTP 400" {
 			t.Fatalf("message = %q", got)
 		}
@@ -323,7 +323,7 @@ func TestTimeout(t *testing.T) {
 	t.Run("cancelled is not a timeout", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := NewGemini(srv.URL, testKey, DefaultTimeout).Transcribe(ctx, "m", "audio/webm", []byte("clip"), "s", "p")
+		_, err := NewGemini(srv.URL, testKey, DefaultTimeout).Transcribe(ctx, "m", "audio/webm", []byte("clip"), "s", "p", "")
 		ue := upstreamErr(t, err)
 		if ue.Timeout || ue.Message != "speech endpoint unreachable" {
 			t.Fatalf("err = %+v", ue)
@@ -351,7 +351,7 @@ func TestTranscribeRequestShape(t *testing.T) {
 	clip := []byte("\x1aE\xdf\xa3webm-clip")
 	up := newFakeUpstream(t, http.StatusOK, `{"steps":[{"type":"thought","content":[{"type":"text","text":"ignored"}]},`+
 		`{"type":"model_output","content":[{"type":"text","text":"  hello "},{"type":"text","text":"world  "}]}]}`)
-	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "hydrogen", "audio/webm", clip, "only the transcript", "Generate a transcript of the speech.")
+	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "hydrogen", "audio/webm", clip, "only the transcript", "Generate a transcript of the speech.", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,9 +374,40 @@ func TestTranscribeRequestShape(t *testing.T) {
 	}
 }
 
+func TestTranscribeThinkingLevel(t *testing.T) {
+	const ok = `{"steps":[{"type":"model_output","content":[{"type":"text","text":"hi"}]}]}`
+	t.Run("carried", func(t *testing.T) {
+		up := newFakeUpstream(t, http.StatusOK, ok)
+		if _, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "low"); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"thinking_level": "low"}
+		if got := up.last(t).body["generation_config"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("generation_config = %v, want %v", got, want)
+		}
+	})
+	t.Run("omitted", func(t *testing.T) {
+		up := newFakeUpstream(t, http.StatusOK, ok)
+		if _, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := up.last(t).body["generation_config"]; has {
+			t.Errorf("generation_config sent: %v", up.last(t).body)
+		}
+	})
+}
+
+func TestUpstreamErrorStatus(t *testing.T) {
+	up := newFakeUpstream(t, http.StatusBadRequest, `{"error":{"message":"bad field"}}`)
+	_, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "low")
+	if ue := upstreamErr(t, err); ue.Status != http.StatusBadRequest {
+		t.Fatalf("Status = %d", ue.Status)
+	}
+}
+
 func TestTranscribeNoText(t *testing.T) {
 	up := newFakeUpstream(t, http.StatusOK, `{"steps":[{"type":"model_output","content":[]}]}`)
-	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+	got, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +418,7 @@ func TestTranscribeNoText(t *testing.T) {
 
 func TestTranscribeMalformed(t *testing.T) {
 	up := newFakeUpstream(t, http.StatusOK, `not json`)
-	_, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p")
+	_, err := NewGemini(up.url(), testKey, DefaultTimeout).Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", "")
 	if ue := upstreamErr(t, err); ue.Message != "speech endpoint returned an unreadable response" {
 		t.Fatalf("err = %+v", ue)
 	}
@@ -429,7 +460,7 @@ func TestKeyNeverLogged(t *testing.T) {
 	if _, err := g.Speak(context.Background(), "m", "v", "t"); err == nil {
 		t.Fatal("Speak: want an error")
 	}
-	if _, err := g.Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p"); err == nil {
+	if _, err := g.Transcribe(context.Background(), "m", "audio/webm", []byte("clip"), "s", "p", ""); err == nil {
 		t.Fatal("Transcribe: want an error")
 	}
 	if strings.Contains(buf.String(), testKey) {

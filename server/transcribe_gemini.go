@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/noamsto/houston/speech"
 )
@@ -46,6 +48,10 @@ var geminiAudioTypes = map[string]string{
 type geminiTranscriber struct {
 	g     *speech.Gemini
 	model string
+	// thinking is the thinking_level sent with each clip; empty omits it.
+	thinking string
+	// noThinking latches once the endpoint is shown to reject thinking_level.
+	noThinking atomic.Bool
 }
 
 func (*geminiTranscriber) maxClip() int64 { return maxGeminiClip }
@@ -59,14 +65,31 @@ func (t *geminiTranscriber) transcribe(ctx context.Context, clip []byte, mediaTy
 	if !ok {
 		return "", http.StatusUnsupportedMediaType, "audio type not supported"
 	}
-	text, encode, upstream, err := t.g.TranscribeTimed(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt)
+	thinking := t.thinking
+	if t.noThinking.Load() {
+		thinking = ""
+	}
+	text, encode, upstream, err := t.g.TranscribeTimed(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt, thinking)
+	var up *speech.UpstreamError
+	if thinking != "" && errors.As(err, &up) && up.Status == http.StatusBadRequest {
+		// A 400 may come from the clip, not the field: only a retry that
+		// succeeds without it proves the endpoint rejects thinking_level.
+		var encode2, upstream2 time.Duration
+		text, encode2, upstream2, err = t.g.TranscribeTimed(ctx, t.model, mapped, clip, transcribeSystem, transcribePrompt+"\n"+prompt, "")
+		upstream += upstream2
+		if encode == 0 {
+			encode = encode2
+		}
+		if err == nil {
+			t.noThinking.Store(true)
+		}
+	}
 	if tm != nil {
 		tm.Encode, tm.Upstream = encode, upstream
 	}
 	if err == nil {
 		return text, http.StatusOK, ""
 	}
-	var up *speech.UpstreamError
 	if !errors.As(err, &up) {
 		return "", http.StatusBadGateway, "transcription endpoint unreachable"
 	}
@@ -113,7 +136,7 @@ func voiceBackends(cfg Config) (transcribeBackend, *speech.Narrator, error) {
 		slog.Warn("speech cache disabled", "err", err)
 	}
 	if cfg.TranscribeURL == "" && cfg.GeminiTranscribeModel != "" {
-		backend = &geminiTranscriber{g: g, model: cfg.GeminiTranscribeModel}
+		backend = &geminiTranscriber{g: g, model: cfg.GeminiTranscribeModel, thinking: cfg.GeminiTranscribeThinking}
 	}
 	narrator := speech.NewNarrator(g, cache, cfg.GeminiTTSModel, cfg.GeminiTTSVoice)
 	narrator.SetLexicon(lex)

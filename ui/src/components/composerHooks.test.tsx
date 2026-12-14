@@ -18,8 +18,8 @@ class FakeRecorder {
   mimeType: string
   ondataavailable: ((e: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
-  options: { mimeType?: string } | undefined
-  constructor(_stream: MediaStream, options?: { mimeType?: string }) {
+  options: { mimeType?: string; audioBitsPerSecond?: number } | undefined
+  constructor(_stream: MediaStream, options?: { mimeType?: string; audioBitsPerSecond?: number }) {
     this.options = options
     this.mimeType = options?.mimeType ?? ''
     FakeRecorder.instances.push(this)
@@ -117,7 +117,7 @@ describe('useVoiceInput recorded path', () => {
     const view = setup()
     await ready(view)
     await toggle(view)
-    expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/mp4' })
+    expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/mp4', audioBitsPerSecond: 24000 })
     await toggle(view)
     await waitFor(() => expect(view.onTranscript).toHaveBeenCalledWith('hello world'))
     expect(vi.mocked(transcribeClip).mock.calls[0][0].type).toBe('audio/mp4')
@@ -129,7 +129,7 @@ describe('useVoiceInput recorded path', () => {
 
     await toggle(view)
     expect(getUserMedia).toHaveBeenCalledWith({ audio: true })
-    expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/webm' })
+    expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/webm', audioBitsPerSecond: 24000 })
     expect(view.result.current.listening).toBe(true)
 
     await toggle(view)
@@ -178,7 +178,7 @@ describe('useVoiceInput recorded path', () => {
     await ready(view)
 
     await toggle(view)
-    expect(FakeRecorder.instances[0].options).toBeUndefined()
+    expect(FakeRecorder.instances[0].options).toEqual({ audioBitsPerSecond: 24000 })
     await toggle(view)
 
     await waitFor(() => expect(transcribeClip).toHaveBeenCalled())

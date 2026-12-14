@@ -354,6 +354,9 @@ type Config struct {
 	GeminiTTSVoice        string
 	GeminiTTSVoiceGender  string
 	GeminiTranscribeModel string
+	// GeminiTranscribeThinking is the thinking_level for Gemini dictation;
+	// empty leaves the model default.
+	GeminiTranscribeThinking string
 	// PronunciationsFile is an optional path of a `term = spoken` file;
 	// entries override the built-in lexicon. Empty means built-ins only.
 	PronunciationsFile string
