@@ -510,6 +510,26 @@ describe('ChatTab', () => {
     expect(bubble.querySelector('.chat-optimistic-flag')?.textContent).toBe('Not sent: HTTP 500')
   })
 
+  it('a successful retry from the composer removes the stale Not sent bubble of the same text', async () => {
+    const { fetchMock } = await renderReady({}, { page: page('e1', []) })
+    let fail = true
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes('/input')) return Promise.resolve(fail ? ({ status: 500, ok: false, json: async () => ({}), text: async () => 'boom' } as Response) : okResponse())
+      return Promise.resolve(jsonResponse(page('e1', [])))
+    })
+    const textarea = screen.getByPlaceholderText('Message…') as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'ping one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeTruthy())
+
+    fail = false
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(document.querySelector('.chat-optimistic.failed')).toBeNull())
+    const bubbles = document.querySelectorAll('.chat-optimistic')
+    expect(bubbles).toHaveLength(1)
+    expect(bubbles[0].classList.contains('pending')).toBe(true)
+  })
+
   it('a failed bubble offers Resend (fresh pending bubble, old one gone) and Dismiss', async () => {
     const { fetchMock } = await renderReady({}, { page: page('e1', []) })
     let fail = true

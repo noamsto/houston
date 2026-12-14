@@ -16,7 +16,7 @@ import { useNarration } from '../hooks/useNarration'
 import { useRunChat } from '../hooks/useRunChat'
 import { useSpeechEnabled } from '../hooks/useSpeechEnabled'
 import { useStickyScroll } from '../hooks/useStickyScroll'
-import { buildItems, deriveBubbles, newestTs, provisionalTool, toolRowLabel } from './chatModel'
+import { buildItems, deriveBubbles, newestTs, normalizeText, provisionalTool, toolRowLabel } from './chatModel'
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
@@ -687,6 +687,11 @@ export function ChatTab({ run, now }: { run: Run; now: number }) {
     setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates), epoch: epoch ?? '' }])
     const err = await sendText({ kind: 'run', id: run.id }, text, opts)
     if (err) setPending((p) => p.map((x) => (x.localId === localId ? { ...x, status: 'failed', reason: err } : x)))
+    else {
+      // A retry from the composer: the same text already failed, and the live bubble supersedes it.
+      const key = normalizeText(text)
+      setPending((p) => p.filter((x) => !(x.status === 'failed' && normalizeText(x.text) === key)))
+    }
     return err
   }
 
