@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/noamsto/houston/mode"
+	"github.com/noamsto/houston/push"
 )
 
 const (
@@ -190,6 +191,46 @@ func TestPushAPIResubscribeUpdatesEventsInPlace(t *testing.T) {
 	subs = f.s.pushes.List()
 	if len(subs) != 1 || !subs[0].Events.Reply || !subs[0].Events.NeedsYou {
 		t.Fatalf("events = %+v, want both triggers on again", subs[0].Events)
+	}
+}
+
+// TestPushAPIHealAfterPruneKeepsEvents is the bug-2 contract: a sender prune
+// removes the row, and the next app open re-creates it. A heal is the only
+// POST that can restore the owner's flags after a prune, so it must carry the
+// remembered events; a bare re-POST would store the new-endpoint defaults and
+// re-arm a trigger the owner turned off.
+func TestPushAPIHealAfterPruneKeepsEvents(t *testing.T) {
+	f := newPushAPIFixture(t)
+	events := map[string]any{"reply": false, "needsYou": true}
+
+	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, map[string]any{"events": events}))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("subscribe: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	// The sender prunes a row its push service reported gone (404/410).
+	rec = f.do(t, "DELETE", "/api/push/subscribe", pushDeleteBody(t, pushAppleURL))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+	if got := f.s.pushes.List(); len(got) != 0 {
+		t.Fatalf("store holds %d subscriptions after the delete, want 0", len(got))
+	}
+
+	// What the UI heal now sends: the same endpoint with the remembered events.
+	rec = f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, map[string]any{"events": events}))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("heal: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+	subs := f.s.pushes.List()
+	if len(subs) != 1 {
+		t.Fatalf("store holds %d subscriptions after the heal, want 1", len(subs))
+	}
+	if subs[0].Endpoint != pushAppleURL {
+		t.Fatalf("the healed subscription is endpoint %q, want the one the client POSTed", subs[0].Endpoint)
+	}
+	if subs[0].Events != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("events = %+v, want {reply:false needsYou:true} remembered across the prune", subs[0].Events)
 	}
 }
 

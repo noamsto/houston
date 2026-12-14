@@ -42,10 +42,12 @@ badge and no push to give. It is a state machine:
 - **The tap is not optional on iOS.** A permission request outside a user gesture is refused, and
   `userVisibleOnly: true` is required or `pushManager.subscribe` rejects.
 - **Every app open re-POSTs an existing subscription.** When permission is already `granted` and
-  `pushManager.getSubscription()` returns one, the control re-POSTs it **without `events`**, so the
-  server keeps the per-subscription flags it already stored and opening the app never re-arms a
-  trigger the owner switched off. The route is idempotent on `endpoint`, so this heals an entry the
-  server pruned (below) without duplicating it.
+  `pushManager.getSubscription()` returns one, the control re-POSTs it **with the `events` flags it
+  remembers in `localStorage`** for that endpoint: that local copy is authoritative on a heal and is
+  the only one that survives a prune (below), so a heal must carry it. When nothing is remembered
+  the POST omits `events`, and a known endpoint keeps the flags the server already stored, so
+  opening the app never re-arms a trigger the owner switched off. The route is idempotent on
+  `endpoint`, so this heals an entry the server pruned without duplicating it.
 - **A failed subscribe is visible.** If `pushManager.subscribe` resolves but the `POST` fails, the
   control shows the error rather than "Notifications on" — a subscription the server never stored
   would be silence.
@@ -59,13 +61,14 @@ against the run registry (subscribed before the first snapshot, so the first obs
 is an armed baseline and a restart cannot replay an episode that was already in progress):
 
 **An empty baseline at startup arms for one tick.** `server.go` starts the notifier before the run
-sources feed the registry, so the priming snapshot can be empty. For the first tick after it, the
-notifier records state and pushes nothing: an observation inside that window records only, an edge
-inside it is not pushed, and a stamp inside it is not spent (the settle edge that would spend it
-is not evaluated, so the run keeps the stamp for the next edge, subject to the 15-minute clamp). A
-run first seen inside the window therefore does not fire (b) at startup, which is the point — a
-restart must not replay the blocked episodes already in progress. The first ticker tick ends the
-window, so an edge after it fires normally.
+sources feed the registry, so the priming snapshot can be empty. The first ticker tick's dirty
+resync records the baseline — it runs while the window is open — and the window ends after it, so a
+run blocked before startup is recorded, not pushed. An observation inside the window records only,
+an edge inside it is not pushed, and a stamp inside it is not spent (the settle edge that would
+spend it is not evaluated, so the run keeps the stamp for the next edge, subject to the 15-minute
+clamp). A run first seen inside the window therefore does not fire (b) at startup, which is the
+point — a restart must not replay the blocked episodes already in progress. An edge after the
+window fires normally.
 
 - **(a) A run you messaged finished its turn.** The handlers that carry the owner's own input
   stamp the run: `POST /api/runs/{id}/input` for a `type` of `text` or `image` (never `key` — an
@@ -163,8 +166,9 @@ entry per endpoint, **cap 32** (a 33rd new endpoint is `400`; houston never evic
 make room). One mutex owns every read-modify-write — subscribe, unsubscribe, the prune below and
 the cap check — so an atomic rename cannot lose a concurrent update. Subscribe is idempotent on
 `endpoint`. A **missing** `events` object means both triggers on for a new endpoint, and on a known
-endpoint it keeps the flags already stored (that is the mount-time heal's POST). A **present**
-`events` object fills the defaults for every field it omits and the fields it carries win.
+endpoint it keeps the flags already stored — the nothing-remembered fallback of the mount-time heal.
+A **present** `events` object fills the defaults for every field it omits and the fields it carries
+win.
 
 **A lost VAPID key file is not a clean restart.** A corrupt or empty `vapid.json` fails startup (above),
 but a *missing* one is regenerated, and when subscriptions are already on disk one `slog.Warn` fires to

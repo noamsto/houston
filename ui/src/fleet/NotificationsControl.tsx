@@ -16,9 +16,13 @@ type Events = { reply: boolean; needsYou: boolean }
 const DEFAULT_EVENTS: Events = { reply: true, needsYou: true }
 
 // The flags last applied to this endpoint, per device. The server never echoes
-// them back, and the mount-time heal deliberately POSTs no `events` (so the
-// server keeps what it stored), so localStorage is the only thing that can tell
-// a reload whether the owner switched a trigger off.
+// them back, so localStorage is the only thing that can tell a reload whether
+// the owner switched a trigger off — and the only copy that survives a prune:
+// when a push service rejects an endpoint (404/410) the sender deletes the row,
+// so the mount-time heal is what re-creates it and `Add` would otherwise fall
+// back to both triggers on. The remembered flags are therefore authoritative on
+// a heal; only when nothing usable is remembered does the heal omit `events`,
+// which leaves an endpoint the server still knows with the flags it holds.
 function eventsKey(endpoint: string): string {
   return `houston-push-events:${endpoint}`
 }
@@ -29,15 +33,21 @@ function isEvents(value: unknown): value is Events {
   return typeof flags.reply === 'boolean' && typeof flags.needsYou === 'boolean'
 }
 
-function loadEvents(endpoint: string): Events {
+// The remembered flags, or null when this device has no usable pair for the
+// endpoint (absent, unparseable, or not two booleans).
+function loadRememberedEvents(endpoint: string): Events | null {
   try {
     const raw = localStorage.getItem(eventsKey(endpoint))
-    if (!raw) return DEFAULT_EVENTS
+    if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
-    return isEvents(parsed) ? { reply: parsed.reply, needsYou: parsed.needsYou } : DEFAULT_EVENTS
+    return isEvents(parsed) ? { reply: parsed.reply, needsYou: parsed.needsYou } : null
   } catch {
-    return DEFAULT_EVENTS
+    return null
   }
+}
+
+function loadEvents(endpoint: string): Events {
+  return loadRememberedEvents(endpoint) ?? DEFAULT_EVENTS
 }
 
 function saveEvents(endpoint: string, events: Events): void {
@@ -125,11 +135,13 @@ export function NotificationsControl() {
 
   // On mount, if this browser already holds a subscription, re-POST it. The
   // server prunes an endpoint a push service rejected (404/410), and only the
-  // browser can tell it the endpoint is live again. The POST carries no
-  // `events`: the server keeps the flags it already stored for a known endpoint,
-  // so opening the app never re-arms a trigger the owner switched off. The
-  // component's own state is deliberately not a dependency: enabling here must
-  // not re-POST twice.
+  // browser can tell it the endpoint is live again. The POST carries the flags
+  // this device remembers: if the row was pruned, this POST re-creates it and
+  // the store would otherwise apply both triggers on, disagreeing with the
+  // boxes below; when nothing is remembered it omits `events`, so an endpoint the
+  // server still knows keeps the flags it holds and opening the app never
+  // re-arms a trigger the owner switched off. The component's own state is
+  // deliberately not a dependency: enabling here must not re-POST twice.
   useEffect(() => {
     if (!supportsPush() || window.isSecureContext === false) return
     if (Notification.permission !== 'granted') return
@@ -140,7 +152,12 @@ export function NotificationsControl() {
         if (!existing || cancelled) return
         const saved = subscriptionJSON(existing)
         if (!saved) return
-        await subscribe({ endpoint: saved.endpoint, keys: saved.keys })
+        const remembered = loadRememberedEvents(saved.endpoint)
+        await subscribe(
+          remembered
+            ? { endpoint: saved.endpoint, keys: saved.keys, events: remembered }
+            : { endpoint: saved.endpoint, keys: saved.keys },
+        )
         if (cancelled) return
         setActive({ endpoint: saved.endpoint, keys: saved.keys })
         setEvents(loadEvents(saved.endpoint))

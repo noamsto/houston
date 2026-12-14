@@ -172,15 +172,15 @@ func (s *Store) loadJSON(body []byte) error {
 //
 // The endpoint is validated before anything is touched, so a refused
 // subscription leaves neither memory nor the file changed. For a known
-// endpoint, events nil keeps the flags already stored — the UI re-POSTs the
-// browser's subscription on every app open, and that heal must not re-arm a
-// trigger the owner turned off — while an events object replaces them (a
-// partial one has its defaults filled by Events.UnmarshalJSON). A new endpoint
-// with nil events is the plain default: both triggers on. A known endpoint also
-// keeps its original CreatedAt, so a re-POST neither adds an entry nor ages the
-// device. A new endpoint past maxSubscriptions is refused with an
-// ErrInvalidSubscription naming the cap; it is never stored and never evicts a
-// device.
+// endpoint, events nil keeps the flags already stored — the nothing-remembered
+// fallback of the app-open heal, which otherwise re-POSTs the flags it
+// remembers in localStorage and must not re-arm a trigger the owner turned off
+// — while an events object replaces them (a partial one has its defaults filled
+// by Events.UnmarshalJSON). A new endpoint with nil events is the plain default:
+// both triggers on. A known endpoint also keeps its original CreatedAt, so a
+// re-POST neither adds an entry nor ages the device. A new endpoint past
+// maxSubscriptions is refused with an ErrInvalidSubscription naming the cap; it
+// is never stored and never evicts a device.
 func (s *Store) Add(sub Subscription, events *Events) error {
 	if err := Validate(sub); err != nil {
 		return err

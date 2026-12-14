@@ -933,6 +933,53 @@ func TestNotifyStartupArming(t *testing.T) {
 			return len(pushesFor(f.send.pushes(), idA)) > 0
 		})
 	})
+
+	t.Run("a first-tick dirty resync records the startup baseline", func(t *testing.T) {
+		// The window's first tick resyncs the empty baseline from a fresh
+		// snapshot, so a run that was already blocked before houston started
+		// lands as baseline instead of firing a needs-you edge, and the stamp it
+		// carries is not spent.
+		const idB = "sess-after"
+		f := newNotifyFixture(t) // empty snapshot: the startup case
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.stamp(idB)
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked), localRun(idB, runs.StateIdle))
+		f.src.setDirty()
+		f.tick()
+
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes on the first-tick resync: %v", got)
+		}
+		f.n.mu.Lock()
+		state := f.n.lastState[idA]
+		arming := f.n.armPending
+		_, stamped := f.n.stamps[idB]
+		f.n.mu.Unlock()
+		if state != runs.StateBlocked {
+			t.Errorf("lastState[%s] = %q, want %q", idA, state, runs.StateBlocked)
+		}
+		if arming {
+			t.Error("the first tick left the arming window open")
+		}
+		if !stamped {
+			t.Error("the first-tick resync spent a stamp")
+		}
+
+		// The window is closed: the same run entering blocked after it fires.
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked), localRun(idB, runs.StateBlocked))
+		f.src.setDirty()
+		f.tick()
+		got := f.send.pushes()
+		if len(got) != 1 {
+			t.Fatalf("pushes after the window = %d, want 1: %v", len(got), got)
+		}
+		if len(pushesFor(got, idB)) != 1 {
+			t.Fatalf("the push was not for %s: %v", idB, got)
+		}
+	})
 }
 
 // TestNotifyPeerRunSkipped pins the population: a peer run is mirrored state
@@ -1002,9 +1049,10 @@ func TestNotifyRemoved(t *testing.T) {
 // TestNotifyDirtyResync covers a lost broadcast: the registry's fan-out drops an
 // update and sets Dirty, so the tick must resync from a fresh snapshot — the
 // dropped update being the blocked edge is exactly the case a receive-only check
-// would miss.
+// would miss. It primes from a real baseline because the startup window's
+// first-tick resync records the baseline instead (TestNotifyStartupArming).
 func TestNotifyDirtyResync(t *testing.T) {
-	f := newNotifyFixture(t)
+	f := newNotifyFixture(t, localRun("sess-baseline", runs.StateIdle))
 	stop := f.start(t)
 	defer stop()
 

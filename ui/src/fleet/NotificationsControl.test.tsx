@@ -291,7 +291,7 @@ describe('NotificationsControl', () => {
     expect(await screen.findByText('Notifications are on')).toBeTruthy()
   })
 
-  it('shows the remembered flags on a later open and still heals without events', async () => {
+  it('heals a pruned entry with the remembered triggers and shows them', async () => {
     const browser = fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: false, needsYou: true }))
@@ -300,7 +300,10 @@ describe('NotificationsControl', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
-    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    // The sender pruned the row (404/410), so this POST is what re-creates it:
+    // without `events` the store would apply both triggers on and the re-added
+    // row would disagree with the boxes above.
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
   })
 
@@ -310,8 +313,13 @@ describe('NotificationsControl', () => {
     localStorage.setItem(EVENTS_KEY, 'not json')
     render(<NotificationsControl />)
     expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+    // Nothing usable was remembered, so the heal omits `events` and the server
+    // keeps the flags it stored.
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS })
+    expect(post.mock.calls[0][0]).not.toHaveProperty('events')
   })
 
   it('falls back to both triggers when the remembered value is not boolean flags', async () => {

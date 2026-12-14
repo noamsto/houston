@@ -95,6 +95,8 @@ type notifier struct {
 	// an empty baseline cannot say which blocked episodes were already in
 	// progress. Until the first ticker tick, observations only record lastState —
 	// an edge inside the window is not pushed and a stamp inside it is not spent.
+	// That tick's dirty resync records the baseline the window lacks, and the
+	// window ends after it.
 	armPending bool
 }
 
@@ -118,8 +120,8 @@ func newNotifier(src runsSource, sender push.Sender, presence presenceSource, su
 // landing between the two is then a buffered observation instead of a lost one,
 // and the baseline it records never fires. An empty baseline arms for one tick
 // (armPending) instead of firing from a baseline it does not have: the notifier
-// records state for that tick without pushing, and the first ticker tick ends
-// the window.
+// records state for that tick without pushing, the first ticker tick resyncs the
+// baseline from a fresh snapshot, and the window ends after that tick.
 func (n *notifier) run(ctx context.Context) {
 	if n == nil || n.src == nil {
 		return
@@ -173,19 +175,22 @@ func (n *notifier) run(ctx context.Context) {
 	}
 }
 
-// onTick is the ticker's work: it ends the arming window, then replays the
-// snapshot when the registry reported a dropped update. It is a method rather
-// than a case body so a test can drive one tick without the timer.
+// onTick is the ticker's work: it replays the snapshot when the registry
+// reported a dropped update, then ends the arming window. The order matters —
+// the resync on the window's first tick is the baseline the empty prime could
+// not record, so it must run while the window is still armed: a run blocked
+// before houston started lands as baseline instead of as a blocked edge. It is a
+// method rather than a case body so a test can drive one tick without the timer.
 func (n *notifier) onTick(ch chan runs.Run) {
 	if n == nil || n.src == nil {
 		return
 	}
-	n.mu.Lock()
-	n.armPending = false
-	n.mu.Unlock()
 	if n.src.Dirty(ch) {
 		n.resync()
 	}
+	n.mu.Lock()
+	n.armPending = false
+	n.mu.Unlock()
 }
 
 // observe records one update and sends the pushes it earned. It is also the

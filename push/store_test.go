@@ -260,10 +260,10 @@ func TestStoreAddUpdatesInPlace(t *testing.T) {
 	}
 }
 
-// TestStoreAddKeepsEventsWhenNil is the app-open heal: the UI re-POSTs the
-// browser's subscription with no events object on every open, so a nil events
-// must not re-arm a trigger the owner turned off. An explicit events object is
-// still a replace.
+// TestStoreAddKeepsEventsWhenNil is the nothing-remembered fallback of the
+// app-open heal: when localStorage holds no flags for the endpoint, the UI
+// omits the events object, so a nil events must not re-arm a trigger the owner
+// turned off. An explicit events object is still a replace.
 func TestStoreAddKeepsEventsWhenNil(t *testing.T) {
 	s := newStore(t)
 	sub := subAt(t, "one")
