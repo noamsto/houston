@@ -569,6 +569,12 @@ describe('ChatTab', () => {
       expect(document.querySelector('.chat-optimistic')).toBeNull()
     })
 
+    it('labels the dismiss button of a voice bubble without the marker', async () => {
+      const r = await renderReady({}, { page: page('e1', [enqueue('q1', 1, '[voice:driving f] typed there')]) })
+      r.rerender(<ChatTab run={{ ...r.run, state: 'done' }} now={now} />)
+      expect(screen.getByRole('button', { name: 'Dismiss: typed there' })).toBeTruthy()
+    })
+
     it('undelivered after the session ends, with no Resend (nothing to resend into)', async () => {
       const r = await renderReady({}, { page: page('e1', []) })
       fireEvent.change(screen.getByPlaceholderText('Message…'), { target: { value: 'later' } })
@@ -2078,6 +2084,13 @@ describe('ChatTab long user messages', () => {
     expect(container.querySelector('.chat-user')?.getAttribute('dir')).toBe('rtl')
   })
 
+  it('hides the voice marker in a user bubble', async () => {
+    const { container } = await renderReady({}, { page: page('e1', [userChunk('u1', 1, '[voice:driving f] שלום world')]) })
+    const text = container.querySelector('.chat-user')?.textContent
+    expect(text).toBe('שלום world')
+    expect(text).not.toContain('[voice')
+  })
+
   it('shows no button on a short message', async () => {
     const { container } = await renderReady({}, { page: page('e1', [userChunk('u1', 1, 'short')]) })
     expect(container.querySelector('.chat-user button')).toBeNull()
@@ -2358,7 +2371,7 @@ describe('narration', () => {
       expect(posts()).toHaveLength(0)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('[voice] merge the pull request')
+      expect(document.querySelector('.chat-optimistic')?.textContent).toBe('merge the pull request')
       expect(posts()).toHaveLength(1)
       expect(JSON.parse(String(posts()[0][1].body))).toEqual({ type: 'text', text: '[voice] merge the pull request' })
       expect(speech.part).not.toHaveBeenCalled()
