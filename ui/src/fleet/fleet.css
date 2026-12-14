@@ -1015,7 +1015,9 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   border-radius: 6px; border: 0; background: var(--fill); color: var(--text-strong);
   font: inherit; font-size: 12px; cursor: pointer; text-align: left;
 }
-.chat-tool-name { flex: none; font-weight: 600; }
+.chat-tool-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* A long MCP name must leave the title and status their room. */
+.chat-tool-call-row .chat-tool-name { max-width: 55%; }
 .chat-tool-title {
   flex: 1; min-width: 0; font-family: var(--font-mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
