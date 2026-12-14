@@ -240,16 +240,18 @@ prompts in standalone when hash changes", filed 2020) reported that any hash cha
 mode reset the permission. A WebKit engineer asked reporters to retest on iOS 14.5; a reporter
 confirmed the prompt no longer returned on every page (June 2021) but still returned after a
 relaunch, and the same engineer said in Feb 2026 that the hash-only navigation "was" the cause,
-before the bug was closed as `CONFIGURATION CHANGED` (Oct 2026). The bug names hash changes (an
-`<a href="#">` click); it does not test `pushState`/`replaceState`, and houston's `navigateHash`
-uses those and then dispatches `hashchange` itself. Rewriting the router to avoid any URL change on
+before the bug was closed as `CONFIGURATION CHANGED` (Oct 2026). The bug names real hash
+navigations (an `<a href="#">` click). A comment from Oct 2026 asserts that "hash change or
+pushStates" prompt again, but nobody confirmed or refuted it. Houston's `navigateHash` never
+performs a real hash navigation: it calls `pushState`/`replaceState` and then dispatches a synthetic
+`hashchange` itself. Rewriting the router to avoid any URL change on
 a notification tap would touch every route hook (they all read `location.hash`), so it is not done;
 the notification tap uses the same `openRun`/`navigateHash` path as an in-app tap.
 
 **The larger trigger is idle time, not navigation.** The same thread (comment 15, Jan 2021)
 describes the rule as: while capture is ongoing the prompt does not return for 24 hours; with no
 capture ongoing it returns after about a minute of inactivity, "the same behavior as Safari". A
-2023 comment reports exactly that in standalone mode ("more than 1 minute apart"). Houston stops
+2023 comment is consistent with that in standalone mode ("more than 1 minute apart"). Houston stops
 each dictation stream when the clip ends, so a second dictation more than a minute later may
 prompt again, with or without a notification tap. That thread is about WKWebView and Safari; it
 does not describe Home Screen apps directly.
