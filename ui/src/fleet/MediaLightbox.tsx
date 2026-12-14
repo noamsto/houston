@@ -299,13 +299,13 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
     // it through a class on the shell), so watch that class and the visual
     // viewport as well.
     const shell = document.querySelector('.shell')
-    const watcher = typeof MutationObserver === 'function' ? new MutationObserver(measure) : null
-    if (shell) watcher?.observe(shell, { attributes: true, attributeFilter: ['class'] })
+    const watcher = new MutationObserver(measure)
+    if (shell) watcher.observe(shell, { attributes: true, attributeFilter: ['class'] })
     window.addEventListener('resize', measure)
     window.visualViewport?.addEventListener('resize', measure)
     document.addEventListener('click', onTabTap, true)
     return () => {
-      watcher?.disconnect()
+      watcher.disconnect()
       window.removeEventListener('resize', measure)
       window.visualViewport?.removeEventListener('resize', measure)
       document.removeEventListener('click', onTabTap, true)
