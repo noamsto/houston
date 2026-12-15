@@ -95,7 +95,10 @@ const components: Components = {
     )
   },
   p: directed('p', 'auto'),
-  li: directed('li', 'auto'),
+  // The list carries the direction (items inherit it) so every marker shares a side. dir="auto"
+  // on the bubble skips children with their own dir, so the list can't rely on it.
+  ul: directed('ul', 'auto'),
+  ol: directed('ol', 'auto'),
   h1: directed('h1', 'auto'),
   h2: directed('h2', 'auto'),
   h3: directed('h3', 'auto'),
