@@ -6,6 +6,8 @@
   overflow-y: auto;
   background: var(--bg);
   color: var(--text-dim);
+  /* crew's text (policies, verdicts, ids) can hold long unbroken runs. */
+  overflow-wrap: anywhere;
   font-family: var(--font-ui);
   font-size: 14px;
   -webkit-tap-highlight-color: transparent;
@@ -41,6 +43,7 @@
 .ops-verdict.limit { background: color-mix(in srgb, var(--state-failed) 20%, transparent); color: var(--state-failed); }
 .ops-verdict.off,
 .ops-verdict.unknown { background: var(--bg-sunken); color: var(--text-faint); }
+.ops-verdict.neutral { background: var(--bg-sunken); color: var(--text-dim); }
 button.ops-verdict { min-height: 32px; cursor: pointer; }
 
 .ops-windows { display: grid; grid-template-columns: 1fr; gap: 10px; }

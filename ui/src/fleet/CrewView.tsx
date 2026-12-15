@@ -66,7 +66,7 @@ function CrewCardView({ card, now, onOpen }: { card: CrewCard; now: number; onOp
             {card.label}
             <span className="ops-plan" title={card.crew}>{crewShortId(card.crew)}</span>
           </h2>
-          <button type="button" className="ops-verdict ok" onClick={() => onOpen(d.id)}>
+          <button type="button" className="ops-verdict neutral" onClick={() => onOpen(d.id)}>
             dispatcher {d.attention === 'standby' ? 'standing by' : d.state}
           </button>
         </div>

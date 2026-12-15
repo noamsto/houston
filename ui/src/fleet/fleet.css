@@ -772,7 +772,7 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
   background: var(--bg); color: var(--text-dim);
   font-family: var(--font-ui); font-size: 14px;
 }
-/* The reused views (.fleet, .workspace, .dispatch, .run-detail)
+/* The reused views (.fleet, .ops, .dispatch, .run-detail)
    are all absolute/inset:0 — each cell must be their containing block. */
 .console-rail, .console-list, .console-detail { position: relative; overflow: hidden; min-width: 0; }
 .console-rail { overflow-y: auto; background: var(--bg-sunken); border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 14px; }

@@ -6,7 +6,7 @@ Moved verbatim from the root `CLAUDE.md`; section headings are unchanged.
 
 ## Dispatch
 
-Hand dispatch (`#/dispatch`, a page under the Crew tab, `DispatchView`) and every route in this section exist only in dispatcher mode (see "Modes").
+Hand dispatch (`#/dispatch`, a page under the Crew shell tab, `DispatchView`) and every route in this section exist only in dispatcher mode (see "Modes").
 
 Hand dispatch starts a worker by running the host's `dispatch` CLI
 (`server/dispatch.go`, `server/dispatch_exec.go`), or a new dispatcher through
@@ -161,7 +161,7 @@ the crew bus from them:
   then slots, load, local models and peer hosts. Crew (`CrewView.tsx`) shows one
   card per local dispatcher crew (the super crew first) with its live workers
   needs-you first, holds and queue, then the run settings and standing policies
-  and a link to hand dispatch. `#/dispatch` keeps the Crew tab selected and
+  and a link to hand dispatch. `#/dispatch` keeps the Crew shell tab selected and
   shows `DispatchView`, kept mounted so a half-typed task survives; its Back
   returns to `#/crew`.
 - `#/workspace` and `#/crews` are retired and rewritten to `#/fleet`.
