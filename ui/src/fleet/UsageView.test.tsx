@@ -25,12 +25,15 @@ const ops: Ops = {
       },
       {
         name: 'cursor', enabled: true, known: true, plan: 'Premium', limit_reached: 'plan usage at 100%', limit_resets_at: nowSec + 7200,
-        windows: [{ key: '7d', used_pct: 100, resets_at: nowSec + 7200, ahead_pts: 27, advice: 'use cheaper models or another engine' }],
+        windows: [{ key: '7d', used_pct: 100, resets_at: nowSec + 7200, ahead_pts: 27, verdict: 'binding window; prefer a cheaper burn class or rotate engines' }],
       },
       {
         name: 'pi', enabled: true, known: true,
-        windows: [],
-        spend: { spend_usd: 35.04, key_limit_usd: 50, key_limit_left_usd: 14.96, elapsed_pct: 46.5, projected_usd: 75.4 },
+        windows: [{ key: 'month', used_pct: 70.1, resets_at: nowSec + 86400, ahead_pts: 23 }],
+        spend: {
+          spend_usd: 35.04, target_usd: 50, target_source: 'key_limit', key_limit_usd: 50, key_limit_left_usd: 14.96,
+          elapsed_pct: 46.7, projected_usd: 75.02, projection: 'pi projected $75.02 at month end, over the $50.00 monthly target',
+        },
       },
     ],
   },
@@ -49,7 +52,7 @@ function card(name: string): HTMLElement {
 }
 
 describe('UsageBody', () => {
-  it('shows every window with burn pace, target tick and reset, enabled engines first', () => {
+  it('shows every window with crew\'s used %, burn pace and reset, enabled engines first', () => {
     render(<UsageBody ops={ops} nowSec={nowSec} />)
     const names = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
     expect(names).toEqual(['claude', 'cursorPremium', 'pi', 'codex', 'Capacity'])
@@ -59,24 +62,28 @@ describe('UsageBody', () => {
     expect(claude.getByText('burn 12 ahead')).toBeTruthy()
     expect(claude.getByText('burn 1 behind')).toBeTruthy()
     expect(claude.getByText('resets in 1h')).toBeTruthy()
-    expect(claude.getByRole('img', { name: '5h: 28% used, target 16%' })).toBeTruthy()
-    const tick = card('claude').querySelector<HTMLElement>('.ops-bar-target')
-    expect(tick?.style.left).toBe('16%')
+    expect(claude.getByRole('img', { name: '5h: 28% used' })).toBeTruthy()
+    // No state colour or even-burn tick until crew states them.
+    expect(card('claude').querySelector('.ops-bar-target')).toBeNull()
+    expect(card('claude').querySelector('.ops-bar')?.className).toBe('ops-bar')
   })
 
-  it('flags a limit with when it lifts and crew dash\'s advice', () => {
+  it('flags a limit with when it lifts and crew\'s verdict verbatim', () => {
     render(<UsageBody ops={ops} nowSec={nowSec} />)
     const cursor = within(card('cursor'))
     expect(cursor.getByText('limit reached')).toBeTruthy()
     expect(cursor.getByText('plan usage at 100% · back in 2h')).toBeTruthy()
-    expect(cursor.getByText('use cheaper models or another engine')).toBeTruthy()
+    expect(cursor.getByText('binding window; prefer a cheaper burn class or rotate engines')).toBeTruthy()
   })
 
-  it('shows pi\'s month against its target with the projection', () => {
+  it('shows pi\'s month as crew states it: spend, target, month elapsed, projection', () => {
     render(<UsageBody ops={ops} nowSec={nowSec} />)
     const pi = within(card('pi'))
-    expect(pi.getByText('$35.04 of $50 key limit · 47% of month gone')).toBeTruthy()
-    expect(pi.getByText('projected $75.40 at month end — over target')).toBeTruthy()
+    expect(pi.getByText('$35.04 spent this month')).toBeTruthy()
+    expect(pi.getByText('target $50.00 · from the key limit')).toBeTruthy()
+    expect(pi.getByText('46.7% of the month elapsed')).toBeTruthy()
+    expect(pi.getByText('pi projected $75.02 at month end, over the $50.00 monthly target')).toBeTruthy()
+    expect(pi.getByRole('img', { name: 'month: 70.1% used' })).toBeTruthy()
   })
 
   it('collapses a disabled engine and lists capacity and hosts', () => {

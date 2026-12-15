@@ -6,12 +6,13 @@ export interface UsageWindow {
   used_pct: number
   resets_at?: number // unix seconds
   ahead_pts?: number // used minus elapsed, in points; absent when unknown
-  advice?: string
+  verdict?: string // crew's own advice for the window, verbatim
 }
 
 export interface Spend {
   spend_usd?: number
-  target_usd?: number // the operator's own monthly target, never the key limit
+  target_usd?: number
+  target_source?: string // where crew took the target from: config or key_limit
   key_limit_usd?: number
   key_limit_left_usd?: number
   elapsed_pct?: number

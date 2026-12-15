@@ -2,29 +2,12 @@ import type { Run } from '../api/runs'
 import type { EngineGate, EngineUsage, Hold, OpsCrew, QueuedTask, RunSettings, Spend, UsageWindow } from '../api/ops'
 import { bucket, isCrewHistory, type CrewCounts } from './crewsModel'
 
-/** crew dash's window colouring: danger at the limit or 95%, ahead when
- *  burning faster than the window elapses or past 85%. */
-export type WindowState = 'ok' | 'ahead' | 'danger'
-
-export function windowState(w: UsageWindow, limitReached: boolean): WindowState {
-  if (limitReached || w.used_pct >= 95) return 'danger'
-  if (w.used_pct >= 85 || (w.ahead_pts !== undefined && w.ahead_pts > 0)) return 'ahead'
-  return 'ok'
-}
-
-/** The burn rate against an even spread over the window, in crew dash's words. */
+/** crew's `ahead_pts` in words: points used past (or short of) an even burn. */
 export function paceLabel(aheadPts: number | undefined): string {
   if (aheadPts === undefined) return '—'
   if (aheadPts > 0) return `${aheadPts} ahead`
   if (aheadPts < 0) return `${-aheadPts} behind`
   return 'on pace'
-}
-
-/** Where usage would sit at an even burn: the bar's target tick, 0–100.
- *  Computed before the 100% cap, so an over-spent window keeps its tick. */
-export function targetPct(w: UsageWindow): number | undefined {
-  if (w.ahead_pts === undefined) return undefined
-  return clamp(w.used_pct - w.ahead_pts, 0, 100)
 }
 
 export function barPct(usedPct: number): number {
@@ -58,62 +41,28 @@ export function resetLabel(resetsAt: number | undefined, nowSec: number): string
 }
 
 export function usd(n: number): string {
-  return `$${n.toFixed(2)}`
+  return n < 0 ? `-$${(-n).toFixed(2)}` : `$${n.toFixed(2)}`
 }
 
-function usdShort(n: number): string {
-  return Number.isInteger(n) ? `$${n}` : usd(n)
-}
+const TARGET_SOURCE: Record<string, string> = { config: 'set in config', key_limit: 'from the key limit' }
 
-export interface SpendView {
-  /** Used share of the target or key limit, for the bar; undefined with neither. */
-  pct?: number
-  /** Elapsed share of the month: the bar's target tick. */
-  targetPct?: number
-  headline: string
-  keyLimit?: string
-  projected?: string
-  overTarget: boolean
-}
-
-/** pi's month as crew dash's openrouter box shows it: spend against the local
- *  target with the month elapsed, the key limit left, the projection. */
-export function spendView(s: Spend): SpendView {
-  const spent = s.spend_usd ?? 0
-  const cap = s.target_usd ?? s.key_limit_usd
-  const elapsed = s.elapsed_pct !== undefined ? `${Math.round(s.elapsed_pct)}% of month gone` : undefined
-  let headline: string
-  if (s.target_usd !== undefined) headline = `${usd(spent)} of ${usdShort(s.target_usd)} target`
-  else if (s.key_limit_usd !== undefined) headline = `${usd(spent)} of ${usdShort(s.key_limit_usd)} key limit`
-  else headline = `${usd(spent)} this month`
-  if (elapsed) headline += ` · ${elapsed}`
-  const view: SpendView = {
-    pct: cap ? clamp((spent / cap) * 100, 0, 100) : undefined,
-    targetPct: s.elapsed_pct !== undefined ? clamp(s.elapsed_pct, 0, 100) : undefined,
-    headline,
-    overTarget: false,
+/** A dollar-billed month as lines of crew's own figures: spend, target and
+ *  where it comes from, the key limit left, the month elapsed, and crew's
+ *  projection (its sentence when it has one). */
+export function spendLines(s: Spend): string[] {
+  const lines: string[] = []
+  if (s.spend_usd !== undefined) lines.push(`${usd(s.spend_usd)} spent this month`)
+  if (s.target_usd !== undefined) {
+    const from = s.target_source ? ` · ${TARGET_SOURCE[s.target_source] ?? s.target_source}` : ''
+    lines.push(`target ${usd(s.target_usd)}${from}`)
   }
-  if (s.key_limit_usd !== undefined && s.target_usd !== undefined) {
-    view.keyLimit = s.key_limit_left_usd !== undefined
-      ? `${usd(s.key_limit_left_usd)} left of ${usdShort(s.key_limit_usd)} key limit`
-      : `key limit ${usdShort(s.key_limit_usd)}`
-  } else if (s.key_limit_left_usd !== undefined) {
-    view.keyLimit = `${usd(s.key_limit_left_usd)} left on the key`
+  if (s.key_limit_left_usd !== undefined) {
+    lines.push(`${usd(s.key_limit_left_usd)} left${s.key_limit_usd !== undefined ? ` of the ${usd(s.key_limit_usd)} key limit` : ' on the key'}`)
   }
-  if (s.projected_usd !== undefined) {
-    view.overTarget = cap !== undefined && s.projected_usd > cap
-    view.projected = `projected ${usd(s.projected_usd)} at month end${view.overTarget ? ' — over target' : ''}`
-  } else if (s.projection) {
-    view.projected = s.projection
-  }
-  return view
-}
-
-/** The pace of a spend month: ahead when the spent share outruns the month. */
-export function spendState(v: SpendView): WindowState {
-  if (v.pct !== undefined && v.pct >= 95) return 'danger'
-  if (v.overTarget || (v.pct !== undefined && v.targetPct !== undefined && v.pct > v.targetPct)) return 'ahead'
-  return 'ok'
+  if (s.elapsed_pct !== undefined) lines.push(`${s.elapsed_pct}% of the month elapsed`)
+  if (s.projection) lines.push(s.projection)
+  else if (s.projected_usd !== undefined) lines.push(`projected ${usd(s.projected_usd)} at month end`)
+  return lines
 }
 
 export type EngineVerdict = 'ok' | 'over' | 'limit' | 'off' | 'unknown'

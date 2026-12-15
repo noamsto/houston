@@ -13,7 +13,8 @@ import (
 // `refresh-budget --report`, which never probes or writes it, and the list
 // subcommands only fold the bus. Each decoder copies an allowlist of fields, so
 // a field crew adds later (a key file path, a pane, a spec) never reaches the
-// wire by default.
+// wire by default. Every figure is crew's own, passed through as crew states
+// it: houston derives no state, target, pace or projection of its own.
 
 // Usage is the budget view: every engine crew knows of, enabled or not.
 type Usage struct {
@@ -44,15 +45,16 @@ type Window struct {
 	// AheadPts is used minus elapsed, in percentage points: above zero the
 	// window burns faster than it elapses. Nil when crew has no elapsed figure.
 	AheadPts *int64 `json:"ahead_pts,omitempty"`
-	Advice   string `json:"advice,omitempty"`
+	Verdict  string `json:"verdict,omitempty"`
 }
 
 // Spend is a dollar-billed engine's month (pi on openrouter).
 type Spend struct {
-	SpendUSD *float64 `json:"spend_usd,omitempty"`
-	// TargetUSD is the operator's own monthly target; a target that is only the
-	// key limit is reported as KeyLimitUSD instead, as crew dash does.
-	TargetUSD         *float64 `json:"target_usd,omitempty"`
+	SpendUSD  *float64 `json:"spend_usd,omitempty"`
+	TargetUSD *float64 `json:"target_usd,omitempty"`
+	// TargetSource is where crew took the target from: "config" (the
+	// operator's own) or "key_limit".
+	TargetSource      string   `json:"target_source,omitempty"`
 	KeyLimitUSD       *float64 `json:"key_limit_usd,omitempty"`
 	KeyLimitLeftUSD   *float64 `json:"key_limit_left_usd,omitempty"`
 	ElapsedPct        *float64 `json:"elapsed_pct,omitempty"`
@@ -157,41 +159,22 @@ func fillEngine(e *Engine, d *budgetEngineDoc) {
 			UsedPct:  w.UsedPct,
 			ResetsAt: w.ResetsAt,
 			AheadPts: w.AheadPts,
-			Advice:   plainAdvice(deref(w.Verdict)),
+			Verdict:  strings.TrimSpace(deref(w.Verdict)),
 		})
 	}
 	if d.SpendUSD == nil && d.KeyLimitUSD == nil {
 		return
 	}
-	s := &Spend{
+	e.Spend = &Spend{
 		SpendUSD:          d.SpendUSD,
+		TargetUSD:         d.TargetUSD,
+		TargetSource:      deref(d.TargetSource),
 		KeyLimitUSD:       d.KeyLimitUSD,
 		KeyLimitLeftUSD:   d.KeyLimitRemainingUSD,
 		ElapsedPct:        d.ElapsedPct,
 		ProjectedUSD:      d.ProjectedMonthEndUSD,
 		ProjectionMessage: deref(d.Projection),
 	}
-	if deref(d.TargetSource) == "config" {
-		s.TargetUSD = d.TargetUSD
-	}
-	if s.KeyLimitLeftUSD != nil && *s.KeyLimitLeftUSD < 0 {
-		zero := 0.0
-		s.KeyLimitLeftUSD = &zero
-	}
-	e.Spend = s
-}
-
-// advicePhrases is crew dash's own rewrite of refresh-budget's lever wording,
-// written for the dispatcher, into plain words for a person.
-var advicePhrases = strings.NewReplacer(
-	"real budget: ", "",
-	"binding window; ", "",
-	"prefer a cheaper burn class or rotate engines", "use cheaper models or another engine",
-	"burn class", "model tier",
-)
-
-func plainAdvice(verdict string) string {
-	return strings.TrimSpace(advicePhrases.Replace(verdict))
 }
 
 // Capacity is the fleet view's machine capacity: worker slots by tier weight,

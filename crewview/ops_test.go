@@ -67,8 +67,8 @@ func TestDecodeUsage(t *testing.T) {
 	if cursor.LimitReached != "plan usage at 100%" || cursor.LimitResetsAt != 5000 || cursor.Plan != "Premium" {
 		t.Errorf("cursor = %+v", cursor)
 	}
-	if got := cursor.Windows[0].Advice; got != "use cheaper models or another engine" {
-		t.Errorf("advice %q, want crew dash's plain wording", got)
+	if got := cursor.Windows[0].Verdict; got != "binding window; prefer a cheaper burn class or rotate engines" {
+		t.Errorf("verdict %q, want crew's own text", got)
 	}
 	if byName["agy"].Windows[0].Pool != "gemini" {
 		t.Errorf("agy pool lost: %+v", byName["agy"].Windows[0])
@@ -77,26 +77,15 @@ func TestDecodeUsage(t *testing.T) {
 	if pi == nil || *pi.SpendUSD != 35.04 || *pi.ProjectedUSD != 75.4 || *pi.ElapsedPct != 46.5 {
 		t.Fatalf("pi spend = %+v", pi)
 	}
-	if pi.TargetUSD != nil {
-		t.Errorf("a key-limit target is not a local target: %v", *pi.TargetUSD)
+	if pi.TargetUSD == nil || *pi.TargetUSD != 50 || pi.TargetSource != "key_limit" {
+		t.Errorf("target %v from %q, want crew's 50 from key_limit", pi.TargetUSD, pi.TargetSource)
 	}
-	if *pi.KeyLimitUSD != 50 || *pi.KeyLimitLeftUSD != 0 {
-		t.Errorf("key limit %v left %v, want 50 and a negative remainder floored at 0", *pi.KeyLimitUSD, *pi.KeyLimitLeftUSD)
+	if *pi.KeyLimitUSD != 50 || *pi.KeyLimitLeftUSD != -0.5 {
+		t.Errorf("key limit %v left %v, want crew's 50 and -0.5", *pi.KeyLimitUSD, *pi.KeyLimitLeftUSD)
 	}
 	wire, _ := json.Marshal(u)
 	if strings.Contains(string(wire), "workers") || strings.Contains(string(wire), "feat/x") {
 		t.Errorf("pi's per-branch worker map leaked onto the wire: %s", wire)
-	}
-}
-
-func TestDecodeUsageConfigTarget(t *testing.T) {
-	doc := `{"schema_version":1,"report":{"engines":{"pi":{"spend_usd":10,"target_usd":40,"target_source":"config","windows":[]}}},"enabled":{"pi":true}}`
-	u, err := DecodeUsage([]byte(doc))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := u.Engines[0].Spend; s == nil || s.TargetUSD == nil || *s.TargetUSD != 40 {
-		t.Fatalf("spend %+v, want the configured target kept", s)
 	}
 }
 

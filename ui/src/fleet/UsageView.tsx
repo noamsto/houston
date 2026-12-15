@@ -7,67 +7,47 @@ import {
   orderEngines,
   paceLabel,
   resetLabel,
-  spendState,
-  spendView,
-  targetPct,
+  spendLines,
   usedLabel,
   VERDICT_LABEL,
   windowName,
-  windowState,
-  type WindowState,
 } from './opsModel'
 import { useNow } from './useNow'
 import { useOps } from './useOps'
 import './fleet.css'
 import './ops.css'
 
-/** A usage gauge with the even-burn target tick crew dash draws. */
-export function UsageBar({ pct, target, state, label }: { pct: number; target?: number; state: WindowState; label: string }) {
+/** A gauge of crew's `used_pct`. Houston draws no state colour or target tick
+ *  of its own: those wait for crew to state them. */
+export function UsageBar({ pct, label }: { pct: number; label: string }) {
   return (
-    <div className={`ops-bar ${state}`} role="img" aria-label={label}>
+    <div className="ops-bar" role="img" aria-label={label}>
       <span className="ops-bar-fill" style={{ width: `${barPct(pct)}%` }} />
-      {target !== undefined && <span className="ops-bar-target" style={{ left: `${target}%` }} />}
     </div>
   )
 }
 
-function WindowRow({ w, limited, nowSec }: { w: UsageWindow; limited: boolean; nowSec: number }) {
-  const state = windowState(w, limited)
-  const target = targetPct(w)
-  const label = `${windowName(w)}: ${usedLabel(w.used_pct)} used${target !== undefined ? `, target ${Math.round(target)}%` : ''}`
+function WindowRow({ w, nowSec }: { w: UsageWindow; nowSec: number }) {
   return (
     <div className="ops-window">
       <div className="ops-window-head">
         <span className="ops-window-name">{windowName(w)}</span>
-        <span className={`ops-used ${state}`}>{usedLabel(w.used_pct)}</span>
+        <span className="ops-used">{usedLabel(w.used_pct)}</span>
       </div>
-      <UsageBar pct={w.used_pct} target={target} state={state} label={label} />
+      <UsageBar pct={w.used_pct} label={`${windowName(w)}: ${usedLabel(w.used_pct)} used`} />
       <div className="ops-window-foot">
-        <span className={`ops-pace ${w.ahead_pts !== undefined && w.ahead_pts > 0 ? state : 'ok'}`}>burn {paceLabel(w.ahead_pts)}</span>
+        <span>burn {paceLabel(w.ahead_pts)}</span>
         <span>{resetLabel(w.resets_at, nowSec)}</span>
       </div>
-      {w.advice && <div className="ops-advice">{w.advice}</div>}
+      {w.verdict && <div className="ops-verdict-text">{w.verdict}</div>}
     </div>
   )
 }
 
 function SpendBlock({ spend }: { spend: Spend }) {
-  const v = spendView(spend)
-  const state = spendState(v)
   return (
-    <div className="ops-window">
-      <div className="ops-window-head">
-        <span className="ops-spend">{spend.spend_usd !== undefined ? `$${spend.spend_usd.toFixed(2)}` : '—'}</span>
-        <span className="ops-window-name">this month</span>
-      </div>
-      {v.pct !== undefined && (
-        <UsageBar pct={v.pct} target={v.targetPct} state={state} label={`${Math.round(v.pct)}% of the month's budget spent, target ${Math.round(v.targetPct ?? 0)}%`} />
-      )}
-      <div className="ops-spend-lines">
-        <span>{v.headline}</span>
-        {v.keyLimit && <span>{v.keyLimit}</span>}
-        {v.projected && <span className={v.overTarget ? 'ops-over' : undefined}>{v.projected}</span>}
-      </div>
+    <div className="ops-spend-lines">
+      {spendLines(spend).map((l) => <span key={l}>{l}</span>)}
     </div>
   )
 }
@@ -84,7 +64,6 @@ function EngineCard({ e, gate, nowSec }: { e: EngineUsage; gate?: EngineGate; no
       </section>
     )
   }
-  const limited = !!e.limit_reached
   return (
     <section className="ops-card ops-engine" aria-label={e.name}>
       <div className="ops-card-head">
@@ -105,7 +84,7 @@ function EngineCard({ e, gate, nowSec }: { e: EngineUsage; gate?: EngineGate; no
       {e.windows.length > 0 && (
         <div className={`ops-windows${e.windows.length > 1 ? ' two' : ''}`}>
           {e.windows.map((w) => (
-            <WindowRow key={`${w.pool ?? ''}:${w.key}`} w={w} limited={limited} nowSec={nowSec} />
+            <WindowRow key={`${w.pool ?? ''}:${w.key}`} w={w} nowSec={nowSec} />
           ))}
         </div>
       )}
@@ -166,7 +145,7 @@ export function UsageBody({ ops, nowSec }: { ops: Ops; nowSec: number }) {
   )
 }
 
-/** The Usage tab: each engine's quota windows with burn pace and target, pi's
+/** The Usage tab: each engine's quota windows with crew's burn pace, pi's
  *  month, and the machine's capacity. Read-only. */
 export function UsageView({ active }: { active: boolean }) {
   const { ops, error } = useOps(active)

@@ -48,28 +48,16 @@ button.ops-verdict { min-height: 32px; cursor: pointer; }
 .ops-window { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ops-window-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .ops-window-name { font-size: 12px; color: var(--text-faint); }
-.ops-used, .ops-spend { font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-.ops-used.ahead { color: var(--state-thinking); }
-.ops-used.danger { color: var(--state-failed); }
+.ops-used { font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 .ops-window-foot {
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px;
   font-size: 11.5px; color: var(--text-faint);
 }
-.ops-pace.ok { color: var(--state-running); }
-.ops-pace.ahead { color: var(--state-thinking); }
-.ops-pace.danger { color: var(--state-failed); }
-.ops-advice { font-size: 11.5px; color: var(--text-dim); }
+.ops-verdict-text { font-size: 11.5px; color: var(--text-dim); }
 
-/* The gauge and its even-burn target tick: the tick crosses the bar so used
-   and expected read as one line, as crew dash draws it. */
+/* Positioned, so a marker crew states (an even-burn tick) can sit on it later. */
 .ops-bar { position: relative; height: 8px; border-radius: 4px; background: var(--bg-sunken); }
-.ops-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--state-running); }
-.ops-bar.ahead .ops-bar-fill { background: var(--state-thinking); }
-.ops-bar.danger .ops-bar-fill { background: var(--state-failed); }
-.ops-bar-target {
-  position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px;
-  border-radius: 1px; background: var(--text);
-}
+.ops-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
 
 .ops-spend-lines { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-dim); }
 .ops-over { color: var(--state-failed); }

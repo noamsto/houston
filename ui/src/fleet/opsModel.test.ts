@@ -11,13 +11,10 @@ import {
   paceLabel,
   resetLabel,
   settingsRows,
-  spendState,
-  spendView,
-  targetPct,
+  spendLines,
   tokensLabel,
   usedLabel,
   windowName,
-  windowState,
   workerMeta,
   workerTitle,
 } from './opsModel'
@@ -35,29 +32,12 @@ function run(p: Partial<Run> = {}): Run {
   } as Run
 }
 
-describe('window figures (crew dash budget tab)', () => {
-  it('colours a window like crew dash: danger at the limit or 95%, ahead past 85% or burning ahead of pace', () => {
-    expect(windowState({ key: '5h', used_pct: 40 }, false)).toBe('ok')
-    expect(windowState({ key: '5h', used_pct: 40, ahead_pts: -3 }, false)).toBe('ok')
-    expect(windowState({ key: '5h', used_pct: 40, ahead_pts: 0 }, false)).toBe('ok')
-    expect(windowState({ key: '5h', used_pct: 40, ahead_pts: 12 }, false)).toBe('ahead')
-    expect(windowState({ key: '5h', used_pct: 85 }, false)).toBe('ahead')
-    expect(windowState({ key: '5h', used_pct: 95 }, false)).toBe('danger')
-    expect(windowState({ key: '5h', used_pct: 10 }, true)).toBe('danger')
-  })
-
-  it('words the burn rate as pace against an even spread', () => {
+describe('window figures', () => {
+  it('words crew\'s ahead_pts as burn pace', () => {
     expect(paceLabel(undefined)).toBe('—')
     expect(paceLabel(12)).toBe('12 ahead')
     expect(paceLabel(-7)).toBe('7 behind')
     expect(paceLabel(0)).toBe('on pace')
-  })
-
-  it('puts the target tick at used minus ahead, clamped, before the 100% cap', () => {
-    expect(targetPct({ key: '7d', used_pct: 70, ahead_pts: 35 })).toBe(35)
-    expect(targetPct({ key: '7d', used_pct: 115, ahead_pts: 90 })).toBe(25)
-    expect(targetPct({ key: '7d', used_pct: 10, ahead_pts: -95 })).toBe(100)
-    expect(targetPct({ key: '7d', used_pct: 10 })).toBeUndefined()
   })
 
   it('keeps a sliver of bar for any use and caps at 100', () => {
@@ -86,33 +66,27 @@ describe('window figures (crew dash budget tab)', () => {
   })
 })
 
-describe('spendView (pi on openrouter)', () => {
-  it('reads a key-limit month: spend against the key, month elapsed, projection over it', () => {
-    const v = spendView({ spend_usd: 35.04, key_limit_usd: 50, key_limit_left_usd: 14.96, elapsed_pct: 46.5, projected_usd: 75.4 })
-    expect(v.headline).toBe('$35.04 of $50 key limit · 47% of month gone')
-    expect(v.pct).toBeCloseTo(70.08)
-    expect(v.targetPct).toBe(46.5)
-    expect(v.keyLimit).toBe('$14.96 left on the key')
-    expect(v.projected).toBe('projected $75.40 at month end — over target')
-    expect(v.overTarget).toBe(true)
-    expect(spendState(v)).toBe('ahead')
+describe('spendLines (pi on openrouter)', () => {
+  it('lists crew\'s own figures and its projection sentence, computing none', () => {
+    expect(spendLines({
+      spend_usd: 35.04, target_usd: 50, target_source: 'key_limit', key_limit_usd: 50, key_limit_left_usd: 14.96,
+      elapsed_pct: 46.7, projected_usd: 75.02, projection: 'pi projected $75.02 at month end, over the $50.00 monthly target',
+    })).toEqual([
+      '$35.04 spent this month',
+      'target $50.00 · from the key limit',
+      '$14.96 left of the $50.00 key limit',
+      '46.7% of the month elapsed',
+      'pi projected $75.02 at month end, over the $50.00 monthly target',
+    ])
   })
 
-  it('reads a local target with the key limit listed apart', () => {
-    const v = spendView({ spend_usd: 10, target_usd: 40, key_limit_usd: 100, key_limit_left_usd: 90, elapsed_pct: 50, projected_usd: 20 })
-    expect(v.headline).toBe('$10.00 of $40 target · 50% of month gone')
-    expect(v.keyLimit).toBe('$90.00 left of $100 key limit')
-    expect(v.projected).toBe('projected $20.00 at month end')
-    expect(v.overTarget).toBe(false)
-    expect(spendState(v)).toBe('ok')
-  })
-
-  it('falls back to crew\'s projection text and a bare monthly spend', () => {
-    const v = spendView({ spend_usd: 3, projection: 'too early to project' })
-    expect(v.headline).toBe('$3.00 this month')
-    expect(v.pct).toBeUndefined()
-    expect(v.projected).toBe('too early to project')
-    expect(spendState(v)).toBe('ok')
+  it('names a configured target and falls back to the projected figure', () => {
+    expect(spendLines({ spend_usd: 10, target_usd: 40, target_source: 'config', projected_usd: 20 })).toEqual([
+      '$10.00 spent this month',
+      'target $40.00 · set in config',
+      'projected $20.00 at month end',
+    ])
+    expect(spendLines({ key_limit_left_usd: -0.5 })).toEqual(['-$0.50 left on the key'])
   })
 })
 

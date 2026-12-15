@@ -136,8 +136,14 @@ the crew bus from them:
   dispatcher agent, its model/effort/auto-compact, the handoff warning and the
   enabled-engines map, never `openrouter.keyFile` or any other path or key;
   holds drop the task's `spec` path, policies drop their provenance
-  (`by`, `tty`, `uid`, host) and presets not in force. A pi target counts only
-  when `target_source` is `config` (a key limit is shown as the key limit).
+  (`by`, `tty`, `uid`, host) and presets not in force.
+- **No recomputation**: every figure is crew's own, passed through as crew
+  states it (`used_pct`, `ahead_pts`, `resets_at`, the window `verdict`, pi's
+  spend, target with its `target_source`, key limit, `elapsed_pct`, projected
+  spend and `projection` sentence). Houston derives no window state, even-burn
+  target, over-target flag or advice wording; crew dash computes those only in
+  its TUI (`dash/internal/ui/budget.go`), so the Usage tab shows none of them
+  until crew exposes them.
 - **Cache and failure**: one read serves every client for 30 s (`opsTTL`), under
   a 20 s timeout detached from the request. Each section fails on its own
   (`usage_error`, `capacity_error`, `settings_error`, a crew's or project's
@@ -146,10 +152,9 @@ the crew bus from them:
 - **UI**: `useOps(active)` fetches only while its tab is on screen and re-polls
   every 60 s, keeping the last answer on error. `opsModel.ts` holds the mapping
   (tested in `opsModel.test.ts`). Usage (`UsageView.tsx`) shows each engine's
-  windows the way `crew dash`'s budget tab does: used %, the burn pace
-  (`ahead_pts`: "N ahead"/"N behind"/"on pace"), a target tick at
-  `used − ahead` (the even-burn point), reset time and crew dash's advice; pi's
-  month spend against its target or key limit with the month-end projection;
+  windows: a neutral bar of `used_pct`, the burn pace (`ahead_pts` worded
+  "N ahead"/"N behind"/"on pace"), reset time and crew's verdict; pi's month
+  as crew's spend, target, key limit, month elapsed and projection lines;
   then slots, load, local models and peer hosts. Crew (`CrewView.tsx`) shows one
   card per local dispatcher crew (the super crew first) with its live workers
   needs-you first, holds and queue, then the run settings and standing policies
