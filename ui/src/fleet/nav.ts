@@ -32,6 +32,20 @@ export function openRun(id: string, tab?: DetailTab): void {
   openPage(runHash(id, tab))
 }
 
+/** Opens a run from the phone's Fleet list. A Fleet list pushed over a run is a
+ *  switcher: picking a run takes its place, so Back still returns to the run
+ *  underneath, and picking that run itself pops back to it. Elsewhere it is `openRun`. */
+export function openRunFromList(id: string, tab?: DetailTab): void {
+  const current = navEntry()
+  const under = current && current.depth >= 1 && !parseDetailRoute(window.location.hash) ? parseDetailRoute(current.from) : null
+  if (!current || !under) {
+    openRun(id, tab)
+    return
+  }
+  if (under.id === id) back(current.root ?? current.from)
+  else go('replaceState', window.history.state, runHash(id, tab))
+}
+
 /** Pushes `hash` one level above the entry shown, so Back pops it: a run
  *  detail, or a page of a shell tab (hand dispatch above Crew). */
 export function openPage(hash: string): void {
