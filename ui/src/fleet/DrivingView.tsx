@@ -24,6 +24,8 @@ interface DrivingViewProps {
   onExit: () => void
   /** The runs stream's `connected` flag, raw: the view debounces it. */
   connected: boolean
+  /** Hands-free conversation starts on (the owner tapped into driving). */
+  handsFree: boolean
 }
 
 /** One glyph per state, so the band reads without its words. */
@@ -53,10 +55,10 @@ function DriveDialog({ onExit, children }: { onExit: () => void; children: React
  *  reflow: a status band, the reply (the only scrolling zone) and a dock of one
  *  action row over one big hold-to-talk button. It renders the same
  *  `useVoiceTalk` machine the composer uses, over its own controls. */
-export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected }: DrivingViewProps) {
+export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected, handsFree }: DrivingViewProps) {
   // The phone is propped up in a car: it must not sleep while the mode is on.
   useWakeLock(voiceOn)
-  const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode: talkBlocked, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE })
+  const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode: talkBlocked, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE, conversationDefault: handsFree })
 
   // The header holding the Driving toggle unmounts in the same commit that mounts this
   // dialog, and removing the focused toggle would take the focus to <body> — so focus
@@ -84,6 +86,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   }
 
   const mechanics = talk.mechanics
+  const converse = mechanics.conversation
   const stage = mechanics.stage
   const status = driveStatus({
     online,
@@ -102,7 +105,9 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   const row = driveRow({ stage, saved: saved.length, narration: phase })
   const sending = stage === 'sending'
   const showTranscript = stage === 'grace' || stage === 'held' || sending || stage === 'failed'
-  const talkLabel = mechanics.recording ? 'Listening — release to send' : mechanics.busy ? 'Transcribing…' : 'Hold to talk'
+  const talkLabel = converse.on
+    ? converse.listening ? converse.heard ? 'Heard you — pause or tap to send' : 'Listening — speak' : (converse.status ?? 'Hands-free')
+    : mechanics.recording ? 'Listening — release to send' : mechanics.busy ? 'Transcribing…' : 'Hold to talk'
   const clip = saved[0]
   const clipName = clip?.label || 'another run'
   const soundOff = narration.state.error === 'tap play to allow audio'
@@ -123,6 +128,19 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
     <DriveDialog onExit={exit}>
       <div className="drive-top">
         <p className="drive-status" role="status" aria-live="polite" data-state={status.state} data-glyph={GLYPH[status.state]}><span className="drive-status-label">{status.label}</span></p>
+        <button
+          type="button"
+          className="drive-handsfree"
+          aria-label="Hands-free"
+          aria-pressed={converse.on}
+          aria-disabled={converse.unavailable !== null || undefined}
+          title={converse.unavailable ?? `Hands-free: ${converse.on ? 'on' : 'off'}`}
+          disabled={!converse.on && !mechanics.canTalk}
+          onClick={converse.toggle}
+        >
+          <span className="drive-handsfree-glyph" aria-hidden="true">🗣</span>
+          <span className="drive-handsfree-label">Hands-free</span>
+        </button>
         <button type="button" className="drive-exit" ref={exitRef} onClick={exit}>Exit</button>
       </div>
 
@@ -134,6 +152,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
         {mechanics.handedOff && <p className="drive-note" role="status">The terminal already has typed text — exit to review</p>}
         {talkBlocked && <p className="drive-note" role="status">A question is waiting — exit driving to answer</p>}
         {!mechanics.supported && <p className="drive-note" role="status">{mechanics.unavailable}</p>}
+        {!converse.on && converse.reason && <p className="drive-error" role="alert">Hands-free off — {converse.reason}</p>}
         {showTranscript ? (
           <>
             {stage === 'grace'
@@ -163,24 +182,39 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
         {row === 'idle' && button('Replay', () => { if (latest) narration.play(latest) }, { disabled: !narrationEnabled || !latest })}
       </div>
 
-      <button
-        type="button"
-        className="drive-talk"
-        aria-label={talkLabel}
-        aria-pressed={mechanics.recording}
-        aria-disabled={!mechanics.supported || undefined}
-        data-unavailable={!mechanics.supported || undefined}
-        disabled={!mechanics.canTalk || mechanics.busy}
-        onPointerDown={mechanics.press.down}
-        onPointerMove={mechanics.press.move}
-        onPointerUp={mechanics.press.up}
-        onPointerCancel={mechanics.press.cancel}
-        onClick={mechanics.press.click}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <span className="drive-glyph" aria-hidden="true">🎤</span>
-        <span className="drive-talk-label">{talkLabel}</span>
-      </button>
+      {converse.on ? (
+        // Hands-free owns the microphone: the big button only ends the open turn early.
+        <button
+          type="button"
+          className="drive-talk"
+          aria-label={talkLabel}
+          aria-pressed={converse.listening}
+          disabled={!converse.listening}
+          onClick={converse.endTurn}
+        >
+          <span className="drive-glyph" aria-hidden="true">🎤</span>
+          <span className="drive-talk-label">{talkLabel}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="drive-talk"
+          aria-label={talkLabel}
+          aria-pressed={mechanics.recording}
+          aria-disabled={!mechanics.supported || undefined}
+          data-unavailable={!mechanics.supported || undefined}
+          disabled={!mechanics.canTalk || mechanics.busy}
+          onPointerDown={mechanics.press.down}
+          onPointerMove={mechanics.press.move}
+          onPointerUp={mechanics.press.up}
+          onPointerCancel={mechanics.press.cancel}
+          onClick={mechanics.press.click}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <span className="drive-glyph" aria-hidden="true">🎤</span>
+          <span className="drive-talk-label">{talkLabel}</span>
+        </button>
+      )}
     </DriveDialog>
   )
 }

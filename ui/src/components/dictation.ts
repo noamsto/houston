@@ -59,7 +59,14 @@ function stopTracks(stream: MediaStream) {
   stream.getTracks().forEach((t) => t.stop())
 }
 
-export type DictationSink = { onTranscript(text: string): void; onError(message: string): void }
+export type DictationSink = {
+  onTranscript(text: string): void
+  onError(message: string): void
+  /** The live clip's microphone stream, once its recorder has started: hands-free conversation meters it. */
+  onStream?(stream: MediaStream): void
+  /** A clip too short or empty to transcribe was dropped without a word. */
+  onDropped?(): void
+}
 
 /** One mounted hook: its composer key plus where its transcript should be delivered. */
 export interface DictationHandle {
@@ -329,6 +336,7 @@ async function startClip(handle: DictationHandle, label: string, generation: num
       if (Date.now() - startedAt < minRecordingMs || chunks.length === 0) {
         transcribing.delete(key)
         publish()
+        if (subscribed.has(handle)) handle.sink.onDropped?.()
         return
       }
       void transcribe(capture, new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
@@ -336,6 +344,7 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     live = capture
     recorder.start()
     publish()
+    if (subscribed.has(handle)) handle.sink.onStream?.(stream)
   } catch {
     if (timer) clearTimeout(timer)
     live = null

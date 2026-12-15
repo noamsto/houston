@@ -1,11 +1,13 @@
 /** Short, quiet tones for eyes-off use, synthesised with the Web Audio API
- *  (no audio files): transcript ready, sent, and the driving view's activity
+ *  (no audio files): transcript ready, sent, hands-free listening, and the driving view's activity
  *  cues. The callers keep them silent while narration audio is playing, and
  *  they are silenced entirely where the browser has no Web Audio. */
 
 type Tone = { hz: number; seconds: number }
 
 const READY: Tone = { hz: 880, seconds: 0.08 }
+// Rising: the microphone is open for the next turn.
+const LISTEN: Tone[] = [{ hz: 523, seconds: 0.06 }, { hz: 784, seconds: 0.08 }]
 const SENT: Tone = { hz: 523, seconds: 0.14 }
 const WORKING: Tone[] = [{ hz: 392, seconds: 0.08 }]
 const REPLY_READY: Tone[] = [{ hz: 659, seconds: 0.07 }, { hz: 988, seconds: 0.09 }]
@@ -28,7 +30,8 @@ declare global {
   }
 }
 
-function audioContext(): AudioContext | null {
+/** The one AudioContext behind the cues and the hands-free microphone meter, so priming it once inside a gesture serves both. */
+export function voiceAudioContext(): AudioContext | null {
   if (shared !== undefined) return shared
   const Ctor = window.AudioContext ?? window.webkitAudioContext
   shared = Ctor ? new Ctor() : null
@@ -45,14 +48,14 @@ function ensureRunning(ctx: AudioContext): void {
  *  silent until then. */
 export function primeVoiceCues(): void {
   try {
-    const ctx = audioContext()
+    const ctx = voiceAudioContext()
     if (ctx) ensureRunning(ctx)
   } catch { /* a blocked cue is silent, never a failed press */ }
 }
 
 function play(...tones: Tone[]): void {
   try {
-    const ctx = audioContext()
+    const ctx = voiceAudioContext()
     if (!ctx) return
     ensureRunning(ctx)
     let now = ctx.currentTime
@@ -83,6 +86,11 @@ function play(...tones: Tone[]): void {
 /** The transcript arrived and the countdown is about to start. */
 export function cueReady(): void {
   play(READY)
+}
+
+/** Hands-free conversation opened the microphone for the next turn. */
+export function cueListen(): void {
+  play(...LISTEN)
 }
 
 /** The message went to the run. */

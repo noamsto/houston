@@ -6,10 +6,14 @@ import { COMPOSER_TAP_PX, useVoiceInput } from '../components/composerHooks'
 import { appendDraft } from '../components/useComposerDraft'
 import type { useNarration } from '../hooks/useNarration'
 import { useSuperName } from '../hooks/useSuperName'
+import { useTranscribeEnabled } from '../hooks/useTranscribeEnabled'
 import { useVoiceGender } from '../hooks/useVoiceGender'
+import { useWakeLock } from '../hooks/useWakeLock'
 import { nameLabel } from './format'
-import { cueError, cueReady, cueSent, primeVoiceCues } from './voiceCues'
-import { graceSeconds, markVoice } from './voiceTalk'
+import { watchMicLevel } from './micLevel'
+import { createTurnDetector, type TurnDetector } from './turnDetector'
+import { cueError, cueListen, cueReady, cueSent, primeVoiceCues } from './voiceCues'
+import { graceSeconds, loadConversationSilence, markVoice, nextConversationSilence } from './voiceTalk'
 
 export interface VoiceTalkProps {
   run: Run
@@ -23,6 +27,8 @@ export interface VoiceTalkProps {
   onHold: (hold: boolean) => void
   /** Marks transcripts for a voice mode (`[voice:driving] `) instead of the plain marker. */
   mode?: 'driving'
+  /** Hands-free conversation starts on, read once at mount: entering driving with a tap. */
+  conversationDefault?: boolean
 }
 
 const tapSize = { minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }
@@ -34,14 +40,76 @@ const pressStyle = { ...tapSize, touchAction: 'none' as const, userSelect: 'none
 export const MIN_HOLD_MS = 300
 /** Sliding this far off the button before release cancels the recording. */
 const SLIDE_OFF_PX = 60
+/** Hands-free: quiet after narration or a cancelled transcript before the mic opens again; rides over the blink between two queued replies. */
+export const REOPEN_MS = 600
+/** Hands-free: after a send, how long the mic stays closed for the reply's speech before it opens anyway. */
+export const REPLY_WAIT_MS = 20_000
+/** Hands-free: listening this long without hearing speech restarts the clip quietly, so silence is never uploaded. */
+export const LISTEN_IDLE_MS = 60_000
+/** Hands-free: this many turns in a row that transcribe to nothing stop the mode rather than loop. */
+export const MAX_EMPTY_TURNS = 3
+export const NEEDS_TRANSCRIPTION = 'needs server transcription'
 
 type Phase = 'none' | 'checking' | 'grace' | 'held' | 'sending' | 'failed' | 'handed-off'
+
+// Hands-free bookkeeping read by callbacks that outlive a render: the meter, timers, page-hide listeners.
+interface Conversation {
+  /** Mirrors whether the mode is running. */
+  live: boolean
+  detector: TurnDetector | null
+  /** The noise floor carried from one turn to the next, so only the first turn calibrates. */
+  floor: number | undefined
+  stopMeter: (() => void) | null
+  idle: ReturnType<typeof setTimeout> | undefined
+  /** Silence ended the open turn: its transcript, or an error, is owed. */
+  ended: boolean
+  /** A send left: the mic waits for the reply's speech, or REPLY_WAIT_MS. */
+  awaitingReply: boolean
+  /** The next open is a restart after an idle turn, which gets no cue. */
+  quiet: boolean
+  emptyTurns: number
+}
+
+interface ConversationActions {
+  stop: (reason: string | null, opts?: { keepClip?: boolean }) => void
+  endTurn: () => void
+  openMic: () => void
+  preempt: () => void
+}
+
+function stopMeter(c: Conversation): void {
+  c.stopMeter?.()
+  c.stopMeter = null
+  c.detector = null
+  clearTimeout(c.idle)
+}
 
 // One transcript's life; replacing or clearing the ref's value orphans every
 // timer and promise that still holds the old one.
 interface Transcript {
   text: string
   sending: boolean
+}
+
+/** Hands-free conversation: listen, end the turn on silence, send after the
+ *  countdown, read the reply, listen again. */
+export interface ConversationMechanics {
+  on: boolean
+  /** Why the mode cannot start on this browser or server; null when it can (or is not known yet). */
+  unavailable: string | null
+  /** Why the mode last stopped by itself; cleared when it is turned on again. */
+  reason: string | null
+  /** The microphone is open for a turn. */
+  listening: boolean
+  /** Speech was heard in the open turn: silence will end it. */
+  heard: boolean
+  /** One line for the owner while on, or null while the countdown panel speaks for itself. */
+  status: string | null
+  toggle: () => void
+  /** Ends the open turn now, as silence would. */
+  endTurn: () => void
+  silenceMs: number
+  cycleSilence: () => void
 }
 
 /** The hold-to-talk machine, the countdown and its actions, for a caller that
@@ -70,6 +138,7 @@ export interface VoiceTalkMechanics {
     editInDraft: () => void
     cancel: () => void
   }
+  conversation: ConversationMechanics
 }
 
 export interface VoiceTalk {
@@ -79,12 +148,14 @@ export interface VoiceTalk {
   talk: ReactNode
   /** Transcript countdown, notes and errors; null when there is nothing to show. */
   panel: ReactNode
+  /** Toggle for hands-free conversation. */
+  converse: ReactNode
   /** The same machine behind `talk`/`panel`, for a caller that renders its own controls. */
   mechanics: VoiceTalkMechanics
 }
 
 /** Listen toggle for narrating replies hands-free, and Talk to speak a message to the agent; the composer places the parts. */
-export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled, onSend, onHold, mode }: VoiceTalkProps): VoiceTalk | null {
+export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, enabled, onSend, onHold, mode, conversationDefault }: VoiceTalkProps): VoiceTalk | null {
   const superName = useSuperName()
   const gender = useVoiceGender()
   const [phase, setPhase] = useState<Phase>('none')
@@ -101,15 +172,28 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // The press in flight: a quick release keeps the toggle, a long one stops and
   // transcribes, sliding off the button cancels.
   const pressHold = useRef<{ id: number; x: number; y: number; at: number; wasRecording: boolean; cancelled: boolean } | null>(null)
-  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', speaking: narration.state.phase === 'playing' || narration.state.phase === 'loading', paused: narration.state.phase === 'paused', pause: narration.pause, resume: narration.resume, skip: narration.skip, gender, mode })
+  // Hands-free conversation. `converse` is the owner's switch; the mode runs only while
+  // the browser can record clips (`conversationOn` below).
+  const [converse, setConverse] = useState(conversationDefault === true)
+  const [conversationReason, setConversationReason] = useState<string | null>(null)
+  const [heard, setHeard] = useState(false)
+  const [silenceMs, setSilenceMs] = useState(loadConversationSilence)
+  const conversation = useRef<Conversation>({ live: false, detector: null, floor: undefined, stopMeter: null, idle: undefined, ended: false, awaitingReply: false, quiet: false, emptyTurns: 0 })
+  const transcribeKnown = useTranscribeEnabled() !== null
+  // The meter, timers, listeners and effects reach the newest render's recorder state and
+  // actions through these, never a stale closure; both are set after every render.
+  const voiceRef = useRef<ReturnType<typeof useVoiceInput> | null>(null)
+  const act = useRef<ConversationActions | null>(null)
+  const latest = useRef({ onSend, onHold, playing: narration.state.phase === 'playing', speaking: narration.state.phase === 'playing' || narration.state.phase === 'loading', paused: narration.state.phase === 'paused', pause: narration.pause, resume: narration.resume, skip: narration.skip, gender, mode, silenceMs: loadConversationSilence() })
   useEffect(() => {
-    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', speaking: narration.state.phase === 'playing' || narration.state.phase === 'loading', paused: narration.state.phase === 'paused', pause: narration.pause, resume: narration.resume, skip: narration.skip, gender, mode }
+    latest.current = { onSend, onHold, playing: narration.state.phase === 'playing', speaking: narration.state.phase === 'playing' || narration.state.phase === 'loading', paused: narration.state.phase === 'paused', pause: narration.pause, resume: narration.resume, skip: narration.skip, gender, mode, silenceMs }
   })
   const draftKey = `chat:${run.draft_key ?? run.id}`
   const address = { kind: 'run', id: run.id } as const
   // Whether this hook has ever been active, so a fresh mount with `active` already
   // false cancels nothing: the store's live capture belongs to the composer's key.
   const wasActive = useRef(false)
+
 
   // A cue is a nicety: a broken or blocked tone must never fail the send it announces.
   const cue = (play: () => void) => {
@@ -156,11 +240,13 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         setError(err)
         setPhase('failed')
         if (latest.current.mode === 'driving') cue(cueError)
+        if (conversation.current.live) act.current?.stop('the message was not sent')
         return
       }
       // Eyes-off: the tone is the only confirmation that it left.
       discard()
       cue(cueSent)
+      if (conversation.current.live) conversation.current.awaitingReply = true
       // The owner has answered a reply they paused themselves: drop it and speak what waits behind it.
       // A clip paused only for the recording was resumed by `discard`.
       if (latest.current.paused && !talkPaused) latest.current.skip()
@@ -179,6 +265,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const onTranscript = (spoken: string) => {
     if (spoken.trim() === '') return onVoiceError('no speech detected')
     recorderSeen.current = false
+    conversation.current.ended = false
+    conversation.current.emptyTurns = 0
     const t: Transcript = { text: spoken, sending: false }
     clearTimeout(timer.current)
     current.current = t
@@ -191,6 +279,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       current.current = null
       setPhase('handed-off')
       release()
+      // The handed-off note says why; listening on would type over the owner's text.
+      if (conversation.current.live) act.current?.stop(null)
     }
     void readPendingInput(address).then((pending) => {
       if (current.current !== t) return
@@ -206,11 +296,114 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
 
   const onVoiceError = (message: string) => {
     discard()
-    setError(message)
+    const c = conversation.current
+    if (!c.live) {
+      setError(message)
+      return
+    }
+    c.ended = false
+    // An empty turn is noise the floor took for speech: listen again, but never loop on it.
+    if (message === 'no speech detected' && ++c.emptyTurns < MAX_EMPTY_TURNS) return
+    act.current?.stop(message === 'no speech detected' ? 'no speech heard' : message)
   }
 
-  const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run))
+  // A turn under the minimum length is dropped by the store with no word: listen on.
+  const onDropped = () => {
+    if (conversation.current.live) conversation.current.ended = false
+  }
+
+  // Silence ended the turn: the clip stops and is transcribed like a released Talk.
+  const endTurn = () => {
+    if (!voiceRef.current?.listening) return
+    stopMeter(conversation.current)
+    conversation.current.ended = true
+    voiceRef.current?.toggle()
+  }
+
+  const onStream = (stream: MediaStream) => {
+    const c = conversation.current
+    if (!c.live) return
+    stopMeter(conversation.current)
+    const detector = createTurnDetector({ endSilenceMs: latest.current.silenceMs, floor: c.floor })
+    c.detector = detector
+    setHeard(false)
+    try {
+      c.stopMeter = watchMicLevel(stream, {
+        onLevel: (level, at) => {
+          if (c.detector !== detector) return
+          const event = detector.push(level, at)
+          c.floor = detector.floor() ?? c.floor
+          if (event === 'speech') {
+            clearTimeout(c.idle)
+            setHeard(true)
+          }
+          if (event === 'end') act.current?.endTurn()
+        },
+        onLost: () => act.current?.stop('the microphone was lost'),
+        onSuspended: () => act.current?.stop('audio was interrupted — turn it on again'),
+      })
+    } catch {
+      act.current?.stop("can't measure the microphone in this browser")
+      return
+    }
+    c.idle = setTimeout(() => {
+      if (c.detector !== detector || detector.heard()) return
+      stopMeter(conversation.current)
+      c.quiet = true
+      voiceRef.current?.cancel()
+      discard()
+    }, LISTEN_IDLE_MS)
+  }
+
+  const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run), onStream, onDropped)
   const { cancel: cancelVoice } = voice
+  useEffect(() => {
+    voiceRef.current = voice
+  })
+  const conversationOn = enabled && converse && voice.supported && voice.recorded
+  const conversationUnavailable = voice.supported && voice.recorded ? null : (voice.unavailable ?? (transcribeKnown ? NEEDS_TRANSCRIPTION : null))
+
+  // Ends the mode. The open clip is dropped unheard (nothing is transcribed or sent) unless
+  // `keepClip`: a page being hidden lets the store finish the owner's words into the draft.
+  // A transcript already in the countdown is the caller's to place.
+  const stopConversationNow = (reason: string | null, opts?: { keepClip?: boolean }) => {
+    const c = conversation.current
+    c.live = false
+    c.ended = false
+    c.awaitingReply = false
+    c.quiet = false
+    c.emptyTurns = 0
+    stopMeter(conversation.current)
+    setConverse(false)
+    setConversationReason(reason)
+    setHeard(false)
+    const v = voiceRef.current
+    if (opts?.keepClip || !v || !(v.listening || v.transcribing)) return
+    v.cancel()
+    discard({ keepError: true })
+  }
+
+  const openMic = () => {
+    const c = conversation.current
+    if (!c.live) return
+    c.awaitingReply = false
+    c.ended = false
+    if (!c.quiet) cue(cueListen)
+    c.quiet = false
+    latest.current.onHold(true)
+    setError(null)
+    voiceRef.current?.toggle()
+  }
+
+  const preempt = () => {
+    stopMeter(conversation.current)
+    voiceRef.current?.cancel()
+    discard()
+  }
+
+  useEffect(() => {
+    act.current = { stop: stopConversationNow, endTurn, openMic, preempt }
+  })
 
   // A hold must never outlive the bar, or queued narration would wait forever.
   useEffect(() => () => release(), [])
@@ -227,6 +420,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     // composer is off (a draft_key change remounts it) must leave the store's capture alive.
     if (!wasActive.current) return
     wasActive.current = false
+    // Hands-free only pauses for a question: the turn it drops owes no transcript.
+    conversation.current.ended = false
     cancelVoice()
     // Question mode keeps today's cancel, without moving the text into the draft.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -346,9 +541,11 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setPhase('held')
   }
 
+  // Moving a transcript to the draft means the owner wants to type: hands-free stops.
   const editInDraft = () => {
     if (current.current) appendDraft(draftKey, current.current.text)
     discard()
+    if (conversation.current.live) stopConversationNow(null)
   }
 
   // The composer went away or the page was backgrounded with a transcript that had not
@@ -393,7 +590,117 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const stage = !active ? 'idle' : voice.listening ? 'recording' : voice.transcribing ? 'transcribing' : phase
   const panel = stage === 'grace' || stage === 'held' || stage === 'sending' || stage === 'failed'
   const busy = stage === 'transcribing' || stage === 'checking'
-  const canTalk = run.caps.terminal && !questionMode && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
+  // Hands-free owns the microphone while it is on: Talk stands aside.
+  const canTalk = run.caps.terminal && !questionMode && !conversationOn && (stage === 'idle' || stage === 'recording' || stage === 'handed-off' || stage === 'none')
+
+  useWakeLock(conversationOn)
+
+  useEffect(() => {
+    conversation.current.live = conversationOn
+  })
+
+  // Every way out of a recording stops the meter with it: a cancel, a question, a lost device.
+  useEffect(() => {
+    if (voice.listening) return
+    stopMeter(conversation.current)
+  }, [voice.listening])
+
+  // Leaving (a run switch remounts ChatTab, exiting driving unmounts its view) drops the
+  // open clip: the store keeps a capture alive across unmounts, so it must be cancelled here.
+  useEffect(() => {
+    const c = conversation.current
+    const voiceNow = voiceRef
+    return () => {
+      if (!c.live) return
+      c.live = false
+      stopMeter(c)
+      const v = voiceNow.current
+      if (v?.listening || v?.transcribing) v.cancel()
+    }
+  }, [])
+
+  // A hidden page never keeps the microphone. Registered at mount, before the dictation store
+  // installs its own hide listener for a capture, so the clip is dropped here first.
+  useEffect(() => {
+    const hide = () => {
+      if (!conversation.current.live) return
+      const c = conversation.current
+      // A finished turn still uploading, or a sentence under way, is the owner's words: the store puts them in the draft.
+      act.current?.stop('the app was hidden', { keepClip: c.ended || c.detector?.heard() === true })
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') hide()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', hide)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', hide)
+    }
+  }, [])
+
+  const narrationPhase = narration.state.phase
+  const narrationQuiet = (narrationPhase === 'idle' || narrationPhase === 'error') && narration.waiting === 0
+  // The reply's speech began: the mic now waits for it to finish, not for REPLY_WAIT_MS.
+  useEffect(() => {
+    if (!narrationQuiet) conversation.current.awaitingReply = false
+  }, [narrationQuiet])
+
+  // Half-duplex: the mic opens only when nothing is being recorded, transcribed, counted
+  // down, sent or spoken, after REOPEN_MS of that (or REPLY_WAIT_MS right after a send).
+  const wantMic = conversationOn && active && run.caps.terminal && stage === 'none' && narrationQuiet
+  useEffect(() => {
+    if (!wantMic) return
+    const t = setTimeout(() => act.current?.openMic(), conversation.current.awaitingReply ? REPLY_WAIT_MS : REOPEN_MS)
+    return () => clearTimeout(t)
+  }, [wantMic])
+
+  // A reply queued behind the open mic, before the owner said anything, goes first: the
+  // clip is dropped, narration plays, and the mic reopens after it.
+  useEffect(() => {
+    if (!conversationOn || !voice.listening || heard || narration.waiting === 0) return
+    act.current?.preempt()
+  }, [conversationOn, voice.listening, heard, narration.waiting])
+
+  // A turn silence ended that brought back neither a transcript nor an error: the store kept
+  // the clip for a retry (offline, a timeout). Looping on would only pile up saved clips.
+  useEffect(() => {
+    const c = conversation.current
+    if (!c.live || !c.ended || voice.listening || voice.transcribing || phase !== 'none') return
+    act.current?.stop("couldn't transcribe — the clip was saved to retry")
+  }, [voice.listening, voice.transcribing, phase])
+
+  const toggleConversation = () => {
+    if (conversationOn) {
+      // A transcript still being checked or counting down goes to the draft, never out.
+      if (phase === 'checking' || phase === 'grace' || phase === 'held') saveToDraft()
+      stopConversationNow(null)
+      return
+    }
+    if (!voice.supported || !voice.recorded) {
+      setConversationReason(conversationUnavailable)
+      return
+    }
+    // Inside the tap: iOS only starts audio, cues and the meter's context from a gesture.
+    primeVoiceCues()
+    narration.prime()
+    if (narrationEnabled && !narration.listening) narration.toggleListen()
+    conversation.current.floor = undefined
+    setConversationReason(null)
+    setConverse(true)
+  }
+
+  const conversationStatus = !conversationOn
+    ? null
+    : !active
+      ? 'Paused — a question needs you'
+      : stage === 'recording'
+        ? heard ? 'Heard you — pause to send' : 'Listening…'
+        : stage === 'transcribing' || stage === 'checking' || panel || stage === 'handed-off'
+          ? null
+          : narrationPhase === 'paused'
+            ? 'Reply paused — resume or stop it to talk again'
+            : !narrationQuiet ? 'Speaking…' : 'Waiting for the reply…'
   const unavailable = voice.supported ? null : voice.unavailable
   const reasonId = `chat-voice-reason-${run.id}`
   const name = run.crew?.super === true ? ` ${superName}` : ''
@@ -420,6 +727,20 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       holdNow,
       editInDraft,
       cancel: discard,
+    },
+    conversation: {
+      on: conversationOn,
+      unavailable: conversationUnavailable,
+      reason: conversationReason,
+      listening: conversationOn && stage === 'recording',
+      heard: conversationOn && stage === 'recording' && heard,
+      status: conversationStatus,
+      toggle: toggleConversation,
+      endTurn: () => {
+        if (conversationOn) endTurn()
+      },
+      silenceMs,
+      cycleSilence: () => setSilenceMs(nextConversationSilence),
     },
   }
 
@@ -477,6 +798,16 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         )}
         {active && stage === 'transcribing' && <TranscribingPanel />}
         {active && error && stage !== 'failed' && <p className="chat-voice-error" role="alert">{error}</p>}
+        {!conversationOn && conversationReason && <p className="chat-voice-error" role="alert">Conversation off — {conversationReason}</p>}
+        {conversationStatus && (
+          <div className="chat-voice-conversation">
+            <p className="chat-voice-count" aria-live="polite">{conversationStatus}</p>
+            <div className="chat-voice-actions">
+              {stage === 'recording' && <button type="button" onClick={endTurn}>Send now</button>}
+              <button type="button" title="How long a pause ends your turn" onClick={() => setSilenceMs(nextConversationSilence)}>Pause {silenceMs / 1000} s</button>
+            </div>
+          </div>
+        )}
         {panel && (
           <div className="chat-voice-grace">
             <button type="button" className="chat-voice-transcript" dir="auto" title="Hold the countdown" onClick={holdNow}>{text}</button>
@@ -493,6 +824,22 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
           </div>
         )}
       </>
+    ),
+    converse: (
+      <button
+        type="button"
+        className={`composer-btn${conversationOn ? ' composer-btn--on' : ''}`}
+        style={tapSize}
+        title={conversationUnavailable ?? `Conversation: ${conversationOn ? 'on' : 'off'}`}
+        aria-label="Conversation"
+        aria-pressed={conversationOn}
+        // aria-disabled keeps the tap alive so it can say why the mode cannot start.
+        aria-disabled={conversationUnavailable !== null || undefined}
+        disabled={!run.caps.terminal || questionMode || (!conversationOn && stage !== 'none' && stage !== 'handed-off')}
+        onClick={toggleConversation}
+      >
+        <span aria-hidden="true">🗣</span>
+      </button>
     ),
     mechanics,
   }

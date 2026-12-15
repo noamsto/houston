@@ -37,6 +37,7 @@ import { useRunMedia } from './useRunMedia'
 import { QuestionCard } from './QuestionCard'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
 import { useVoiceTalk, type VoiceTalkProps } from './useVoiceTalk'
+import { primeVoiceCues } from './voiceCues'
 
 const REVEAL_TICKS = 16
 const REVEAL_MS = 1000
@@ -593,6 +594,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
               {escButton}
               {talk?.listen}
               <div className="composer-spacer" />
+              {talk?.converse}
               {talk?.talk}
               <SendButton disabled={disabled || sending || staging} onClick={() => handleSend(true)} />
             </div>
@@ -632,18 +634,25 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   const superRun = run.crew?.super === true && run.caps.terminal && !run.id.startsWith('peer-')
   const [driving, setDriving] = useState(() => superRun && loadDriving(run.id))
   const drivingOn = superRun && driving
+  // Hands-free starts with driving only when the owner tapped into it: the tap is the gesture
+  // iOS needs to start audio. A driving view restored on load starts with it off.
+  const [handsFree, setHandsFree] = useState(false)
   const [hold, setHold] = useState(false)
   const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
   const drivingToggle = useRef<HTMLButtonElement>(null)
   // Only the exit path owes the keyboard its place back; a persisted reopen never had it.
   const restoreFocus = useRef(false)
   const setDrivingMode = (on: boolean) => {
-    if (on) narration.prime() // iOS only unlocks play() inside the gesture
-    else {
+    if (on) {
+      // iOS only unlocks play(), the cues and the hands-free meter inside the gesture.
+      narration.prime()
+      primeVoiceCues()
+    } else {
       narration.stop()
       restoreFocus.current = true
     }
     setDriving(on)
+    setHandsFree(on)
     saveDriving(run.id, on)
   }
   // Exiting unmounts the overlay and re-mounts the toggle in the same commit, which
@@ -890,7 +899,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
       {drivingOn ? (
         // `drivingOn` swaps the composer for the overlay, which `talkBlocked` covers from
         // the run's data (the wizard the mode unmounts cannot report itself any more).
-        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} />
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} handsFree={handsFree} />
       ) : (
         <>
           {run.continued_from && (
