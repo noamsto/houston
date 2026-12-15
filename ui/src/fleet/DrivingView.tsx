@@ -131,13 +131,15 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
         <button
           type="button"
           className="drive-handsfree"
+          aria-label="Hands-free"
           aria-pressed={converse.on}
           aria-disabled={converse.unavailable !== null || undefined}
           title={converse.unavailable ?? `Hands-free: ${converse.on ? 'on' : 'off'}`}
           disabled={!converse.on && !mechanics.canTalk}
           onClick={converse.toggle}
         >
-          Hands-free
+          <span className="drive-handsfree-glyph" aria-hidden="true">🗣</span>
+          <span className="drive-handsfree-label">Hands-free</span>
         </button>
         <button type="button" className="drive-exit" ref={exitRef} onClick={exit}>Exit</button>
       </div>

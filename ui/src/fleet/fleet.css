@@ -1344,7 +1344,18 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
 .drive-top { display: flex; flex: none; align-items: center; gap: 12px; }
 .drive-title { margin: 0; flex: 1; font-size: 18px; font-weight: 600; color: var(--text-dim); }
 .drive-exit { flex: none; min-height: 64px; padding: 0 22px; font-size: 20px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text); }
-.drive-handsfree { flex: none; min-height: 64px; padding: 0 16px; font-size: 18px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text); }
+.drive-handsfree {
+  flex: none; min-height: 64px; min-width: 64px; padding: 0 16px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 18px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text);
+}
+.drive-handsfree-glyph { font-size: 22px; line-height: 1; }
+.drive-handsfree:disabled, .drive-handsfree[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+/* A phone keeps the status band readable: the toggle shrinks to its glyph, still 64 px square. */
+@media (max-width: 640px) {
+  .drive-handsfree { padding: 0; }
+  .drive-handsfree-label { display: none; }
+  .drive-exit { padding: 0 14px; }
+}
 .drive-handsfree[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised)); color: var(--text-strong); }
 .drive-reply {
   flex: 1 1 auto; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
