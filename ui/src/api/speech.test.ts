@@ -189,4 +189,52 @@ describe('fetchSpeechPart', () => {
 
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('calls onMeta with parsed headers while blob() is still pending, then resolves with the blob', async () => {
+    let resolveBlob!: (b: Blob) => void
+    const blobPromise = new Promise<Blob>((r) => {
+      resolveBlob = r
+    })
+    const res = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'X-Houston-Speech-Parts': '3' }),
+      blob: () => blobPromise,
+    } as Response
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(res)))
+
+    const onMeta = vi.fn()
+    const pending = fetchSpeechPart('r', 'e', 1, 0, undefined, onMeta)
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+
+    await new Promise<void>((r) => setTimeout(r, 0))
+    expect(onMeta).toHaveBeenCalledTimes(1)
+    expect(onMeta).toHaveBeenCalledWith({ parts: 3, truncated: false })
+    expect(settled).toBe(false)
+
+    const blob = new Blob(['wav'], { type: 'audio/wav' })
+    resolveBlob(blob)
+    await expect(pending).resolves.toEqual({ ok: true, blob, parts: 3, truncated: false })
+  })
+
+  it('does not call onMeta on HTTP 502 error responses', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          response(502, 'upstream down', { 'Content-Type': 'text/plain', 'X-Houston-Speech-Parts': '3' }),
+        ),
+      ),
+    )
+    const onMeta = vi.fn()
+
+    await expect(fetchSpeechPart('r', 'e', 1, 0, undefined, onMeta)).resolves.toEqual({
+      ok: false,
+      error: 'upstream down',
+    })
+    expect(onMeta).not.toHaveBeenCalled()
+  })
 })

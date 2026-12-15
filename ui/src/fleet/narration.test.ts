@@ -270,6 +270,118 @@ describe('NarrationPlayer.play', () => {
     p.stop()
     expect(p.getState()).toEqual({ id: null, phase: 'idle' })
   })
+
+  it('prefetches part 1 when part 0 onMeta fires and does not fetch part 1 again when part 0 resolves', async () => {
+    const part0 = deferred<SpeechPart>()
+    const part1 = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part0.promise).mockReturnValueOnce(part1.promise)
+
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    expect(fetchPart).toHaveBeenCalledTimes(1)
+    expect(fetchPart.mock.calls[0].slice(0, 4)).toEqual(['r1', 'e1', 1, 0])
+
+    const onMeta0 = fetchPart.mock.calls[0][5] as ((meta: { parts: number; truncated: boolean }) => void) | undefined
+    expect(onMeta0).toEqual(expect.any(Function))
+    onMeta0?.({ parts: 2, truncated: false })
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+    expect(fetchPart.mock.calls[1].slice(0, 4)).toEqual(['r1', 'e1', 1, 1])
+
+    part0.resolve(ok(2))
+    await tick()
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+
+    audio().fire('ended')
+    part1.resolve(ok(2))
+    await tick()
+    expect(audio().srcs).toEqual(['blob:1', 'blob:2'])
+
+    audio().fire('ended')
+    await run
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('does not cascade to part 2 when part 1 onMeta fires while part 0 is still active', async () => {
+    const part0 = deferred<SpeechPart>()
+    const part1 = deferred<SpeechPart>()
+    const part2 = deferred<SpeechPart>()
+    fetchPart
+      .mockReturnValueOnce(part0.promise)
+      .mockReturnValueOnce(part1.promise)
+      .mockReturnValueOnce(part2.promise)
+
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+
+    const onMeta0 = fetchPart.mock.calls[0][5] as ((meta: { parts: number; truncated: boolean }) => void) | undefined
+    expect(onMeta0).toEqual(expect.any(Function))
+    onMeta0?.({ parts: 3, truncated: false })
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+
+    const onMeta1 = fetchPart.mock.calls[1][5] as ((meta: { parts: number; truncated: boolean }) => void) | undefined
+    expect(onMeta1).toEqual(expect.any(Function))
+    onMeta1?.({ parts: 3, truncated: false })
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+
+    part0.resolve(ok(3))
+    await tick()
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+
+    part1.resolve(ok(3))
+    await tick()
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+
+    audio().fire('ended')
+    await tick()
+    expect(fetchPart).toHaveBeenCalledTimes(3)
+    expect(fetchPart.mock.calls[2].slice(0, 4)).toEqual(['r1', 'e1', 1, 2])
+
+    audio().fire('ended')
+    part2.resolve(ok(3))
+    await tick()
+    audio().fire('ended')
+    await run
+    expect(p.getState().phase).toBe('idle')
+  })
+
+  it('does not start part 1 if stop() is called before part 0 onMeta fires', async () => {
+    const part0 = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part0.promise)
+
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    const onMeta0 = fetchPart.mock.calls[0][5] as ((meta: { parts: number; truncated: boolean }) => void) | undefined
+    expect(onMeta0).toEqual(expect.any(Function))
+
+    p.stop()
+    await run
+    onMeta0?.({ parts: 2, truncated: false })
+    expect(fetchPart).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts part 1 AbortSignal when stop() is called after part 0 onMeta started part 1', async () => {
+    const part0 = deferred<SpeechPart>()
+    const part1 = deferred<SpeechPart>()
+    fetchPart.mockReturnValueOnce(part0.promise).mockReturnValueOnce(part1.promise)
+
+    const p = new NarrationPlayer('r1')
+    const run = p.play(ref('m1'))
+    const onMeta0 = fetchPart.mock.calls[0][5] as ((meta: { parts: number; truncated: boolean }) => void) | undefined
+    expect(onMeta0).toEqual(expect.any(Function))
+    onMeta0?.({ parts: 2, truncated: false })
+    expect(fetchPart).toHaveBeenCalledTimes(2)
+
+    const signal0 = fetchPart.mock.calls[0][4]
+    const signal1 = fetchPart.mock.calls[1][4]
+    expect(signal0?.aborted).toBe(false)
+    expect(signal1?.aborted).toBe(false)
+
+    p.stop()
+    await run
+    expect(signal0?.aborted).toBe(true)
+    expect(signal1?.aborted).toBe(true)
+  })
 })
 
 describe('NarrationPlayer pause and resume', () => {
