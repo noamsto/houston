@@ -476,6 +476,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chat-jump-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--tap); padding: 0 8px; }
+.chat-jump-bar--rest { display: none; }
 .chat-latest {
   min-height: var(--tap); padding: 0 16px; border-radius: 999px;
   border: 1px solid var(--line-strong); background: var(--bg-raised);
@@ -493,6 +494,13 @@
   color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
 }
 .chat-owner-jump button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Desktop keeps the floating controls. */
+@media (min-width: 1024px) {
+  .chat-jump-bar, .chat-jump-bar--rest { display: contents; }
+  .chat-latest { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); }
+  .chat-owner-jump { position: absolute; right: 8px; bottom: 8px; flex-direction: column; margin-left: 0; }
+}
 
 .run-detail-empty {
   padding: 40px 20px; text-align: center; color: var(--text-faint); font-size: 13px;
