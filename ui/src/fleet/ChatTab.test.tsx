@@ -3284,6 +3284,29 @@ describe('ChatTab jump to my messages', () => {
     expect(timeline.scrollTop).toBe(700)
   })
 
+  it('shows the jump row only while scrolled up and not composing', async () => {
+    const { timeline } = await setup()
+    const bar = () => document.querySelector('.chat-jump-bar') as HTMLElement
+    // At the bottom: resting, so the phone layout hides it.
+    expect(bar().className).toContain('chat-jump-bar--rest')
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000)
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    try {
+      timeline.scrollTop = 100
+      fireEvent.scroll(timeline)
+      expect(bar().className).not.toContain('chat-jump-bar--rest')
+      expect(bar().parentElement?.className).toBe('chat-timeline-wrap')
+      const field = screen.getByPlaceholderText('Message…')
+      fireEvent.focus(field)
+      expect(bar().className).toContain('chat-jump-bar--rest')
+      fireEvent.blur(field)
+      expect(bar().className).not.toContain('chat-jump-bar--rest')
+    } finally {
+      height.mockRestore()
+      client.mockRestore()
+    }
+  })
+
   it('steps with Alt+Arrow keys', async () => {
     const { scrollTo } = await setup()
     fireEvent.keyDown(window, { key: 'ArrowUp', altKey: true, shiftKey: true })

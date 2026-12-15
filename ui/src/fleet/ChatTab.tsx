@@ -335,8 +335,9 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
 /** `onSend` resolves to an error reason, or null once the text was sent.
  *  `questionMode`: the question wizard is the way to answer, so only Esc
  *  shows; the component stays mounted so the draft and staged images survive. */
-function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
+function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceTalk }: {
   run: Run
+  onFocusChange: (focused: boolean) => void
   suggestion: string | null
   questionMode: boolean
   onSend: (text: string, opts?: SendOpts) => Promise<string | null>
@@ -491,7 +492,12 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
   }
 
   return (
-    <div className="chat-composer composer" ref={composerRef}>
+    <div
+      className="chat-composer composer"
+      ref={composerRef}
+      onFocus={() => onFocusChange(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onFocusChange(false) }}
+    >
       {dropping && <DropOverlay />}
       <QuickCommands address={address} agent={disabled ? undefined : run.agent} state={run.state} suggestion={suggestion} onPrefill={prefill}>
         {(commandsToggle) => (
@@ -619,6 +625,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   const canAnswer = run.caps.terminal && run.state !== 'done' && run.state !== 'failed'
   const answerable = canAnswer && isClaudeAgent(run.agent)
   const [promptShown, setPromptShown] = useState(false)
+  const [composing, setComposing] = useState(false)
   const suggestion = useMemo(() => suggestedCommand(updates), [updates])
   // The driving layout's one big reply: the last assistant block that is not commentary.
   const latest = useMemo(() => {
@@ -922,20 +929,21 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
               )}
             </div>
 
-            <div className="chat-owner-jump" role="group" aria-label="Your messages">
-              <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}>▲</button>
-              <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}>●</button>
-              <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}>▼</button>
+            <div className={`chat-jump-bar${stuck || composing ? ' chat-jump-bar--rest' : ''}`}>
+              {!stuck && (
+                <button type="button" className="chat-latest" onClick={scrollToLatest}>
+                  ↓ Latest
+                </button>
+              )}
+              <div className="chat-owner-jump" role="group" aria-label="Your messages">
+                <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}>▲</button>
+                <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}>●</button>
+                <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}>▼</button>
+              </div>
             </div>
-
-            {!stuck && (
-              <button type="button" className="chat-latest" onClick={scrollToLatest}>
-                ↓ Latest
-              </button>
-            )}
           </div>
 
-          <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
+          <Composer key={run.draft_key ?? run.id} run={run} onFocusChange={setComposing} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />
         </>
       )}
     </div>
