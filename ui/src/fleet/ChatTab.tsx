@@ -20,6 +20,7 @@ import { buildItems, deriveBubbles, newestTs, normalizeText, provisionalTool, to
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
 import { kindGlyph, statusGlyph } from './chatGlyphs'
 import { previewText } from './chatPreview'
+import { ownerJumpTarget, ownerMessageTops, type OwnerJump } from './ownerJump'
 import { DrivingView } from './DrivingView'
 import { loadDriving, saveDriving, answerBlocksTalk } from './driving'
 import { nameLabel } from './format'
@@ -681,6 +682,30 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drivingOn])
 
+  const jumpOwner = useCallback((jump: OwnerJump) => {
+    const el = scroller.current
+    if (!el) return
+    const target = ownerJumpTarget(ownerMessageTops(el), el.scrollTop, jump)
+    if (target === null) return
+    el.scrollTo({ top: target, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  }, [scroller])
+
+  // Alt+↑/↓ steps between the owner's messages, Alt+Shift+↑ jumps to the latest one.
+  useEffect(() => {
+    if (drivingOn) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+      // Option+arrows move the caret in a text field.
+      const t = e.target
+      if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
+      e.preventDefault()
+      jumpOwner(e.key === 'ArrowDown' ? 'next' : e.shiftKey ? 'latest' : 'prev')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drivingOn, jumpOwner])
+
   const handleShowEarlier = () => {
     preserveAnchor()
     void loadEarlier()
@@ -893,6 +918,12 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
                   working…
                 </div>
               )}
+            </div>
+
+            <div className="chat-owner-jump" role="group" aria-label="Your messages">
+              <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}>▲</button>
+              <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}>●</button>
+              <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}>▼</button>
             </div>
 
             {!stuck && (
