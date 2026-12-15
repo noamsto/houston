@@ -394,15 +394,28 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
     await stageSettled()
     const files = currentStaged().map((s) => s.file)
     if (files.length === 0) return onSend(spoken)
-    let images: { name: string; type: string; data: string }[]
+    if (sendingRef.current) return 'busy — try again'
+    sendingRef.current = true
+    setSending(true)
+    setError(null)
     try {
-      images = await Promise.all(files.map(async (file) => ({ name: file.name, type: file.type, data: await readBase64(file) })))
-    } catch {
-      return 'could not read file'
+      let images: { name: string; type: string; data: string }[]
+      try {
+        images = await Promise.all(files.map(async (file) => ({ name: file.name, type: file.type, data: await readBase64(file) })))
+      } catch {
+        return 'could not read file'
+      }
+      const err = await sendImages(address, spoken, images)
+      if (!err) {
+        clear()
+        setClearFirst(false)
+        refreshPending()
+      }
+      return err
+    } finally {
+      sendingRef.current = false
+      setSending(false)
     }
-    const err = await sendImages(address, spoken, images)
-    if (!err) clear()
-    return err
   }
 
   const prefill = (value: string) => {
