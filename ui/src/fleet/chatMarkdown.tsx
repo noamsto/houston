@@ -95,7 +95,10 @@ const components: Components = {
     )
   },
   p: directed('p', 'auto'),
-  li: directed('li', 'auto'),
+  // Direction is the list's, not each item's: an item that starts with Latin text
+  // would otherwise flip its own marker to the other side of a Hebrew list.
+  ul: directed('ul', 'auto'),
+  ol: directed('ol', 'auto'),
   h1: directed('h1', 'auto'),
   h2: directed('h2', 'auto'),
   h3: directed('h3', 'auto'),

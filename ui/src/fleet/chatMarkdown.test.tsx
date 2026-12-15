@@ -284,3 +284,34 @@ describe('ChatMarkdown footnotes', () => {
     expect(container.textContent).toBe(text[1])
   })
 })
+
+describe('ChatMarkdown list direction', () => {
+  const resolved = (el: Element) => (el.closest('[dir]') as HTMLElement).getAttribute('dir')
+
+  it('gives a Hebrew ordered list dir=auto on the ol and none on its items', () => {
+    const { container } = render(<ChatMarkdown text={'1. למזג את ה-PR\n2. nix-config בלבד'} />)
+    expect(container.querySelector('ol')?.getAttribute('dir')).toBe('auto')
+    for (const li of container.querySelectorAll('li')) {
+      expect(li.hasAttribute('dir')).toBe(false)
+      expect(resolved(li)).toBe('auto')
+    }
+  })
+
+  it('gives a Hebrew unordered list dir=auto on the ul', () => {
+    const { container } = render(<ChatMarkdown text={'- הטסט נכשל\n- עוד פריט'} />)
+    expect(container.querySelector('ul')?.getAttribute('dir')).toBe('auto')
+    expect(container.querySelector('li')?.hasAttribute('dir')).toBe(false)
+  })
+
+  it('gives an English ordered list dir=auto on the ol', () => {
+    const { container } = render(<ChatMarkdown text={'1. first\n2. second'} />)
+    expect(container.querySelector('ol')?.getAttribute('dir')).toBe('auto')
+  })
+
+  it('directs nested lists on their own', () => {
+    const { container } = render(<ChatMarkdown text={'- outer\n  1. פנימי'} />)
+    const lists = container.querySelectorAll('ul, ol')
+    expect(lists).toHaveLength(2)
+    for (const l of lists) expect(l.getAttribute('dir')).toBe('auto')
+  })
+})
