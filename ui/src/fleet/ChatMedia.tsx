@@ -1,6 +1,5 @@
-import { useState } from 'react'
 import { mediaURL, type MediaItem } from '../api/media'
-import { pickVariant, useThemeLight } from './mediaModel'
+import { pickVariant, useOpenMedia, useThemeLight } from './mediaModel'
 import { MediaLightbox } from './MediaLightbox'
 import './fleet.css'
 
@@ -23,21 +22,13 @@ function MediaThumb({ item, runId, onOpen }: { item: MediaItem; runId: string; o
  * to show a full-screen image.
  */
 export function MediaStrip({ items, runId }: { items: MediaItem[]; runId: string }) {
-  // The open item's id, not its index: a live refetch rebuilds (and reorders)
-  // this list, and an index would silently swap the file under the viewer or
-  // point past the end.
-  const [openId, setOpenId] = useState<string | null>(null)
-  // A reaped entry leaves nothing to show, so the viewer closes with it — and
-  // the id is dropped before the empty check, or a strip that empties and later
-  // refills with the same entry would remount the viewer with no tap.
-  const openIndex = openId === null ? -1 : items.findIndex((item) => item.id === openId)
-  if (openId !== null && openIndex < 0) setOpenId(null)
+  const { index: openIndex, open, close, openAt } = useOpenMedia(items)
   if (items.length === 0) return null
   return (
     <>
       <div className="media-strip">
         {items.map((item) => (
-          <MediaThumb key={item.id} item={item} runId={runId} onOpen={() => setOpenId(item.id)} />
+          <MediaThumb key={item.id} item={item} runId={runId} onOpen={() => open(item.id)} />
         ))}
       </div>
       {openIndex >= 0 && (
@@ -45,8 +36,8 @@ export function MediaStrip({ items, runId }: { items: MediaItem[]; runId: string
           items={items}
           index={openIndex}
           runId={runId}
-          onClose={() => setOpenId(null)}
-          onIndex={(index) => setOpenId(items[index]?.id ?? null)}
+          onClose={close}
+          onIndex={openAt}
         />
       )}
     </>

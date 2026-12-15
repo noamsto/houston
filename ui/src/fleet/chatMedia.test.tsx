@@ -235,4 +235,44 @@ describe('MediaStrip', () => {
     expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('newer.png')
     expect(screen.getByText('3 / 3')).toBeDefined()
   })
+
+  it('keeps the zoom and pan when the open diagram is redrawn under a new id', () => {
+    const v1 = media({ id: 'roster-v1', name: 'roster-a', ts: 1000 })
+    const { rerender } = render(<MediaStrip items={[v1]} runId="r1" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open roster-a' }))
+
+    const stage = document.querySelector('.media-stage') as HTMLElement
+    const img = () => screen.getByRole('dialog').querySelector('img.media-lightbox-image') as HTMLImageElement
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 0, clientY: 0 })
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 100, clientY: 0 })
+    fireEvent.pointerMove(stage, { pointerId: 2, clientX: 300, clientY: 0 })
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 0, clientY: 0 })
+    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 300, clientY: 0 })
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 10, clientY: 10 })
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 40, clientY: 25 })
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 40, clientY: 25 })
+    const zoomed = img().style.transform
+    expect(zoomed).toMatch(/scale\((?!1\))/)
+    const stageBefore = img()
+
+    // The renderer rewrites the roster: same name, a new content-hashed file.
+    const v2 = media({ id: 'roster-v2', name: 'roster-a', ts: 2000 })
+    rerender(<MediaStrip items={[v1, v2]} runId="r1" />)
+
+    expect(img()).toBe(stageBefore)
+    expect(img().style.transform).toBe(zoomed)
+    expect(img().getAttribute('src')).toContain('/media/roster-v2/')
+    expect(screen.getByText('2 / 2')).toBeDefined()
+  })
+
+  it('does not follow a redraw when an older version was opened on purpose', () => {
+    const v1 = media({ id: 'roster-v1', name: 'roster-a', ts: 1000 })
+    const v2 = media({ id: 'roster-v2', name: 'roster-a', ts: 2000 })
+    const { rerender } = render(<MediaStrip items={[v1, v2]} runId="r1" />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open roster-a' })[0])
+
+    rerender(<MediaStrip items={[v1, v2, media({ id: 'roster-v3', name: 'roster-a', ts: 3000 })]} runId="r1" />)
+
+    expect(screen.getByRole('dialog').querySelector('img.media-lightbox-image')?.getAttribute('src')).toContain('/media/roster-v1/')
+  })
 })

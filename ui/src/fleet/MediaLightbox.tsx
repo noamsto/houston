@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { mediaURL, type MediaItem } from '../api/media'
-import { pickVariant, svgVariant, useThemeLight } from './mediaModel'
+import { logicalKey, pickVariant, svgVariant, useThemeLight } from './mediaModel'
 import './fleet.css'
 
 // Fit is 1×; past 6× a raster variant is only pixels.
@@ -80,8 +80,8 @@ interface StageProps {
 }
 
 /**
- * One frame's zoom and gestures. It is mounted with a `key` per item, so a new
- * frame starts at fit rather than at the previous image's zoom — resetting
+ * One frame's zoom and gestures. It is mounted with a `key` per logical item (a redrawn
+ * diagram keeps its key), so a new frame starts at fit rather than at the previous image's zoom — resetting
  * inside the stage instead of an effect that would cascade another render.
  */
 function Stage({ src, alt, onSwipe, onClose }: StageProps) {
@@ -391,7 +391,7 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
           </a>
         )}
       </div>
-      <Stage key={item.id} src={url} alt={item.name} onSwipe={navigate} onClose={onClose} />
+      <Stage key={logicalKey(item)} src={url} alt={item.name} onSwipe={navigate} onClose={onClose} />
       {items.length > 1 && (
         <>
           <button
