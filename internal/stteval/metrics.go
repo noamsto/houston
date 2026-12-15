@@ -142,22 +142,26 @@ func Percentile(d []time.Duration, p float64) time.Duration {
 
 // ClipResult captures the transcription result and metrics for one clip.
 type ClipResult struct {
-	ID         string
-	Noisy      bool
-	Ref        string
-	Hyp        string
-	NormHyp    string
-	Latency    time.Duration
-	Encode     time.Duration
-	Upstream   time.Duration
-	Setup      time.Duration
-	AfterStop  time.Duration
-	CER        float64
-	WER        float64
-	TechHits   int
-	TechTotal  int
-	TechMissed []string
-	Err        string
+	ID          string
+	Noisy       bool
+	Ref         string
+	Hyp         string
+	NormHyp     string
+	Latency     time.Duration
+	Encode      time.Duration
+	Upstream    time.Duration
+	Setup       time.Duration
+	AfterStop   time.Duration
+	CER         float64
+	CERTol      float64 // CER with correct transliterations of vocabulary terms accepted
+	WER         float64
+	TechHits    int
+	TechHitsTol int // tech hits when transliterations count
+	TechTotal   int
+	TechMissed  []string
+	Noise       string
+	SNRdB       float64
+	Err         string
 }
 
 // BackendSummary aggregates accuracy and latency metrics for one STT backend.

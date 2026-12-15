@@ -24,6 +24,10 @@ type Clip struct {
 	TechWords []string `json:"tech_words"`
 	Noisy     bool     `json:"noisy"`
 	SourceID  string   `json:"source_id,omitempty"`
+	// Noise names the background-noise type of a matrix clip; empty for clean
+	// audio. SNRdB is its signal-to-noise ratio (0 is a valid level).
+	Noise string  `json:"noise,omitempty"`
+	SNRdB float64 `json:"snr_db,omitempty"`
 }
 
 // PromptSpec defines a prompt to synthesize into the evaluation corpus.
