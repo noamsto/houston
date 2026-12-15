@@ -3,16 +3,16 @@ import type { Run } from '../api/runs'
 import type { Mode } from '../api/mode'
 import { needsYou } from './staleness'
 import { FleetView } from './FleetView'
-import { WorkspaceView } from './WorkspaceView'
-import { DispatchView } from './DispatchView'
+import { CrewView } from './CrewView'
+import { UsageView } from './UsageView'
 import { RunDetail } from './RunDetail'
-import { tabHash, useDetailRoute, useShellTab, type ShellTab } from './routes'
+import { parseDispatchRoute, tabHash, tabsFor, useDetailRoute, useShellTab, type ShellTab } from './routes'
 import { back, backLabel, openRun, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
 import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
 import { RecordingElsewhere, SavedClipNote, PendingNotice } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
-import { BackIcon, ChatIcon, CrewIcon, DispatchIcon, FleetIcon, MediaIcon, TerminalIcon, WorkspaceIcon } from './TabIcons'
+import { BackIcon, ChatIcon, CrewIcon, FleetIcon, MediaIcon, TerminalIcon, UsageIcon } from './TabIcons'
 
 export interface ShellData {
   runs: Run[]
@@ -67,6 +67,7 @@ function BarBack({ label, root, onBack, onRoot }: { label: string; root: string;
 export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellData) {
   const [tab, goTab] = useShellTab(mode)
   const dispatcherMode = mode === 'dispatcher'
+  const showTabs = tabsFor(mode).length > 1
   const attention = runs.some((r) => needsYou(r, now))
 
   const open = useCallback((r: Run) => openRun(r.id), [])
@@ -79,8 +80,9 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
   const root = rootLabel(entry, tab)
   const bodyRef = useRef<HTMLDivElement>(null)
   const selectTab = (next: ShellTab) => {
-    // iOS convention: re-tapping the tab you are on scrolls its list to the top.
-    if (next === tab && !detail) {
+    // iOS convention: re-tapping the tab you are on scrolls its list to the top
+    // (Crew's hand-dispatch page is left for the Crew view instead).
+    if (next === tab && !detail && !parseDispatchRoute(window.location.hash)) {
       const list = bodyRef.current?.querySelector(`[data-shell-tab="${next}"] > *`)
       if (list) list.scrollTop = 0
       return
@@ -112,15 +114,15 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
             onOpen={open}
           />
         </div>
-        {/* Kept mounted like FleetView, so a half-typed dispatch form survives a tab switch. */}
+        {/* Kept mounted like FleetView, so a half-typed hand dispatch survives a tab switch. */}
         {dispatcherMode && (
-          <div hidden={tab !== 'dispatch'} data-shell-tab="dispatch">
-            <DispatchView runs={runs} />
+          <div hidden={tab !== 'crew'} data-shell-tab="crew">
+            <CrewView runs={runs} active={tab === 'crew' && !detail} onOpen={openRun} />
           </div>
         )}
-        {tab === 'workspace' && (
-          <div data-shell-tab="workspace">
-            <WorkspaceView onOpen={openRun} />
+        {dispatcherMode && tab === 'usage' && (
+          <div data-shell-tab="usage">
+            <UsageView active={!detail} />
           </div>
         )}
         {/* A stacked overlay, not a `hidden`-swapped replacement of `.fleet` —
@@ -183,21 +185,19 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
             })}
           </div>
         </div>
-      ) : (
+      ) : showTabs && (
       <nav className="shell-tabs" aria-label="sections">
         <button className={tab === 'fleet' ? 'on' : ''} aria-current={tab === 'fleet' ? 'true' : undefined} onClick={() => selectTab('fleet')}>
           <FleetIcon />
           Fleet
           {attention && tab !== 'fleet' && <span className="dot" role="status" aria-label="runs need you" />}
         </button>
-        <button className={tab === 'workspace' ? 'on' : ''} aria-current={tab === 'workspace' ? 'true' : undefined} onClick={() => selectTab('workspace')}>
-          <WorkspaceIcon />Workspace
+        <button className={tab === 'crew' ? 'on' : ''} aria-current={tab === 'crew' ? 'true' : undefined} onClick={() => selectTab('crew')}>
+          <CrewIcon />Crew
         </button>
-        {dispatcherMode && (
-          <button className={tab === 'dispatch' ? 'on' : ''} aria-current={tab === 'dispatch' ? 'true' : undefined} onClick={() => selectTab('dispatch')}>
-            <DispatchIcon />Dispatch
-          </button>
-        )}
+        <button className={tab === 'usage' ? 'on' : ''} aria-current={tab === 'usage' ? 'true' : undefined} onClick={() => selectTab('usage')}>
+          <UsageIcon />Usage
+        </button>
       </nav>
       )}
     </div>

@@ -26,18 +26,10 @@ export const FleetIcon = () => (
   </Icon>
 )
 
-export const WorkspaceIcon = () => (
+export const UsageIcon = () => (
   <Icon>
-    <rect x="4" y="4" width="7" height="7" rx="1" />
-    <rect x="13" y="4" width="7" height="7" rx="1" />
-    <rect x="4" y="13" width="7" height="7" rx="1" />
-    <rect x="13" y="13" width="7" height="7" rx="1" />
-  </Icon>
-)
-
-export const DispatchIcon = () => (
-  <Icon>
-    <path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z" />
+    <path d="M4 18a8 8 0 1 1 16 0" />
+    <path d="M12 18l4-6" />
   </Icon>
 )
 

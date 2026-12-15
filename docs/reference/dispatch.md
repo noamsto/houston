@@ -1,14 +1,14 @@
-# Dispatch, new dispatcher, restart, repo registry
+# Dispatch, new dispatcher, restart, repo registry, Crew and Usage tabs
 
-Read when changing `/api/dispatch*`, the new-dispatcher launcher, dispatcher restart or the repo registry.
+Read when changing `/api/dispatch*`, `/api/ops`, the Crew or Usage tab, the new-dispatcher launcher, dispatcher restart or the repo registry.
 
 Moved verbatim from the root `CLAUDE.md`; section headings are unchanged.
 
 ## Dispatch
 
-The Dispatch tab and every route in this section exist only in dispatcher mode (see "Modes").
+Hand dispatch (`#/dispatch`, a page under the Crew tab, `DispatchView`) and every route in this section exist only in dispatcher mode (see "Modes").
 
-The Dispatch tab starts a worker by running the host's `dispatch` CLI
+Hand dispatch starts a worker by running the host's `dispatch` CLI
 (`server/dispatch.go`, `server/dispatch_exec.go`), or a new dispatcher through
 the launcher described under "New dispatcher". This is remote command
 execution from an HTTP request, so the handler is closed by construction:
@@ -116,6 +116,47 @@ execution from an HTTP request, so the handler is closed by construction:
   repo and crew only) from a link; after applying it the UI replaces the hash
   with `#/dispatch`. A link with any of the three selects its host (absent:
   local); see "Dispatch onto a peer".
+
+### Crew and Usage tabs
+
+Dispatcher mode's shell tabs are Fleet · Crew · Usage (`tabsFor`, both shells;
+tmux mode has only Fleet, so the phone shows no tab bar and the desktop rail no
+Views). Both tabs read one endpoint, `GET /api/ops` (`server/ops_api.go`,
+`crewview/ops.go`), which only reads; houston never writes the budget cache or
+the crew bus from them:
+
+- **Reads**: `crew dash --json --view budget|fleet|settings` once each, then per
+  local dispatcher crew `crew queue list --crew ID --json` and `crew hold list
+  --crew ID --json`, and once per distinct project `crew policy list --json` in
+  that dispatcher's worktree. The crews come from the run snapshot: local
+  (`Host == ""`), role dispatcher, a crew name, not inferred and not history;
+  a crew id must match `crewIDRe` before it reaches argv. The budget view wraps
+  `refresh-budget --report`, which reads the cache and never probes.
+- **Allowlists**: each decoder keeps named fields only. Settings carry the
+  dispatcher agent, its model/effort/auto-compact, the handoff warning and the
+  enabled-engines map, never `openrouter.keyFile` or any other path or key;
+  holds drop the task's `spec` path, policies drop their provenance
+  (`by`, `tty`, `uid`, host) and presets not in force. A pi target counts only
+  when `target_source` is `config` (a key limit is shown as the key limit).
+- **Cache and failure**: one read serves every client for 30 s (`opsTTL`), under
+  a 20 s timeout detached from the request. Each section fails on its own
+  (`usage_error`, `capacity_error`, `settings_error`, a crew's or project's
+  `error`) as a fixed `<section> unavailable`; crew's stderr goes to the log
+  only. No crew CLI answers 503; tmux mode 404s the route.
+- **UI**: `useOps(active)` fetches only while its tab is on screen and re-polls
+  every 60 s, keeping the last answer on error. `opsModel.ts` holds the mapping
+  (tested in `opsModel.test.ts`). Usage (`UsageView.tsx`) shows each engine's
+  windows the way `crew dash`'s budget tab does: used %, the burn pace
+  (`ahead_pts`: "N ahead"/"N behind"/"on pace"), a target tick at
+  `used − ahead` (the even-burn point), reset time and crew dash's advice; pi's
+  month spend against its target or key limit with the month-end projection;
+  then slots, load, local models and peer hosts. Crew (`CrewView.tsx`) shows one
+  card per local dispatcher crew (the super crew first) with its live workers
+  needs-you first, holds and queue, then the run settings and standing policies
+  and a link to hand dispatch. `#/dispatch` keeps the Crew tab selected and
+  shows `DispatchView`, kept mounted so a half-typed task survives; its Back
+  returns to `#/crew`.
+- `#/workspace` and `#/crews` are retired and rewritten to `#/fleet`.
 
 ### New dispatcher
 

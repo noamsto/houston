@@ -1,4 +1,4 @@
-// Area 8: the Dispatch tab (link prefill, options, validation, request bodies).
+// Area 8: hand dispatch, #/dispatch under the Crew tab (link prefill, options, validation, request bodies).
 //
 // The two dispatch POSTs are never sent to houston: a page.route installed
 // before any interaction fulfils POST /api/dispatch and

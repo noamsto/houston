@@ -74,8 +74,8 @@ describe('navigation stack', () => {
     fake.replaceState(null, '', '#/fleet/x')
     openRun('y')
     expect(navEntry()).toEqual({ depth: 1, from: '#/fleet/x', root: null })
-    popToRoot('#/workspace')
-    expect(window.location.hash).toBe('#/workspace')
+    popToRoot('#/usage')
+    expect(window.location.hash).toBe('#/usage')
   })
 
   it('re-tapping the current shell tab adds no entry; another tab adds one', () => {
@@ -83,9 +83,9 @@ describe('navigation stack', () => {
     const length = fake.length
     act(() => result.current[1]('fleet', true))
     expect(fake.length).toBe(length)
-    act(() => result.current[1]('workspace', true))
+    act(() => result.current[1]('usage', true))
     expect(fake.length).toBe(length + 1)
-    expect(window.location.hash).toBe('#/workspace')
+    expect(window.location.hash).toBe('#/usage')
   })
 
   it('re-opening the run already shown replaces and keeps the stack entry', () => {
@@ -202,12 +202,13 @@ describe('labels', () => {
   it('names the parent run by codename, else the shell tab', () => {
     expect(backLabel({ depth: 1, from: '#/fleet/d/chat', root: '#/fleet' }, runs, 'fleet')).toBe('iris')
     expect(backLabel({ depth: 1, from: '#/fleet/e', root: '#/fleet' }, runs, 'fleet')).toBe('feat')
-    expect(backLabel({ depth: 1, from: '#/workspace', root: '#/workspace' }, runs, 'fleet')).toBe('Workspace')
-    expect(backLabel(null, runs, 'dispatch')).toBe('Dispatch')
+    expect(backLabel({ depth: 1, from: '#/usage', root: '#/usage' }, runs, 'fleet')).toBe('Usage')
+    expect(backLabel({ depth: 1, from: '#/dispatch?repo=%2Fr', root: '#/crew' }, runs, 'fleet')).toBe('Crew')
+    expect(backLabel(null, runs, 'crew')).toBe('Crew')
   })
 
   it('names the root by its shell tab', () => {
-    expect(rootLabel({ depth: 2, from: '#/fleet/d', root: '#/workspace' }, 'fleet')).toBe('Workspace')
+    expect(rootLabel({ depth: 2, from: '#/fleet/d', root: '#/usage' }, 'fleet')).toBe('Usage')
     expect(rootLabel(null, 'fleet')).toBe('Fleet')
   })
 })

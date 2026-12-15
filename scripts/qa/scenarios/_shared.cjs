@@ -1,4 +1,4 @@
-// Helpers shared by the scenarios (fleet, nav, workspace, answer, terminal). Not a scenario
+// Helpers shared by the scenarios (fleet, nav, answer, terminal). Not a scenario
 // itself (qa.cjs only loads names from its AREAS list).
 //
 // ensureStates(ctx) adds the run states the loadfixture crews lack, inside the

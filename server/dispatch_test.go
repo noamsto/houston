@@ -38,6 +38,21 @@ type stubDispatchRunner struct {
 	result dispatchResult
 }
 
+// fakeWorkspaceLister satisfies workspaceLister without shelling out to tmux.
+type fakeWorkspaceLister struct {
+	wins   []tmux.WindowOptions
+	panes  []tmux.PaneOptions
+	winErr error
+}
+
+func (f *fakeWorkspaceLister) ListWindowOptions() ([]tmux.WindowOptions, error) {
+	return f.wins, f.winErr
+}
+
+func (f *fakeWorkspaceLister) ListPaneOptions() ([]tmux.PaneOptions, error) {
+	return f.panes, nil
+}
+
 func (s *stubDispatchRunner) run(_ context.Context, x dispatchExec) dispatchResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -19,7 +19,7 @@ OpenCode's TUI picks a **random port by default**, which houston can't discover.
 houston runs in one of two modes, chosen by `-mode auto|dispatcher|tmux` (default `auto`) and resolved once at startup (`mode.Resolve`), never re-detected.
 
 - **`auto`**: dispatcher mode when both `dispatch` and `crew` resolve on the tmux server's global PATH joined ahead of houston's own; otherwise tmux mode.
-- **Dispatcher mode**: full feature set (Dispatch, reply, crew feed, restart, repo registry, crew bus).
+- **Dispatcher mode**: full feature set (Crew and Usage tabs, hand dispatch, reply, crew feed, restart, repo registry, crew bus).
 - **Tmux mode**: plain tmux plus hooks monitoring. The command-execution routes (marked D below, plus `/api/hosts/{host}/dispatch*|repos*`) are **not registered (404)**, there is no crew bus, and the tmux layer ignores `@crew_name`/`@crew_color`. Adding a dispatcher-only tab or route means touching both shells / gating on mode.
 - Peers and `GET /api/hosts` work in both modes.
 
@@ -52,6 +52,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `GET /api/runs/:id/crew/feed*` (D) | Crew activity feed, SSE |
 | `POST /api/runs/:id/crew/action` (D) | Run an allowlisted action from crew's view |
 | `GET /api/dispatch/options`, `POST /api/dispatch`, `POST /api/dispatch/dispatcher` (D) | Dispatch form, start a worker, new dispatcher |
+| `GET /api/ops` (D) | Crew and Usage tabs: crew's budget, capacity, run settings, queues, holds and policies; read-only, cached 30 s |
 | `GET\|POST\|DELETE /api/repos`, `GET /api/repos/candidates` (D) | Repo registry and picker |
 | `/api/hosts/:host/dispatch*\|repos*` (D) | Forwarded to that peer |
 | `GET /*` | React SPA, embedded via `go:embed` |
@@ -106,7 +107,7 @@ houston/
 ├── justfile, .air.toml, flake.nix, go.mod
 ```
 
-UI entry points: `ui/src/App.tsx`, `fleet/` (shells, Fleet list, RunDetail, ChatTab, CrewTab, DispatchView, `nav.ts`, `routes.ts`), `components/TerminalPane.tsx`, `hooks/usePaneSocket.ts`.
+UI entry points: `ui/src/App.tsx`, `fleet/` (shells, Fleet list, RunDetail, ChatTab, CrewTab, CrewView, UsageView, DispatchView, `nav.ts`, `routes.ts`), `components/TerminalPane.tsx`, `hooks/usePaneSocket.ts`.
 
 ## Development Setup
 
@@ -168,7 +169,7 @@ Each of these causes bugs when missed; the owning reference doc has the full rul
 - **`chat/`, `crewfeed/`, `crewview/` and `speech/` import only the standard library** (`boundary_test.go` fails otherwise); `mode/` is stdlib-only by convention.
 - **Never commit transcript content.** Fixtures under `chat/testdata/` are hand-written; real-transcript checks log counts only.
 - **needs-you ⟺ `blocked`**: `blocked` is the only state meaning a human must act now; a turn end alone is never `blocked` (`docs/reference/fleet-runs.md`).
-- **A `peer-` run id never reaches a local handler**: `findRun` and `buildWorkspace` see only `Host == ""` runs, and every run-addressed route is `peerOr(forward, local)`, or `localOnlyRun(local)` for one that is never forwarded (`crew/action`, `chat/speech`) (`docs/reference/federation.md`).
+- **A `peer-` run id never reaches a local handler**: `findRun` and `/api/ops`'s crew list see only `Host == ""` runs, and every run-addressed route is `peerOr(forward, local)`, or `localOnlyRun(local)` for one that is never forwarded (`crew/action`, `chat/speech`) (`docs/reference/federation.md`).
 - **No user text in tmux argv**: tmux splits a command at an element ending in `;`, format-expands `-c`, and runs a single-argument command via `sh -c`; the dispatcher window command is always `houston launch-dispatcher <file>` (`docs/reference/dispatch.md`).
 - **Every send to a pane re-verifies the pane's tmux server**: `runPane` compares the recorded server pid at point of use (409 on mismatch). `/input` does not check which prompt is on screen (it types whatever it is given); answers go through `/answer` (`docs/reference/fleet-runs.md` "Point-of-use server check", `terminal-and-mobile.md`, `chat.md`).
 - **The Claude mod is read-only**: hooks pass `e` to `next` and return its result; only four `$` calls are allowed, enforced by `claudemod/modguard_test.go` and `just mod-check` (`docs/reference/hooks-and-state.md`). The pi extension is read-only too; `claudemod/piguard_test.go` is a name-based tripwire, not a proof, so review keeps the contract.
@@ -190,7 +191,7 @@ Read the doc for the area you are changing before editing it.
 | [terminal-and-mobile.md](docs/reference/terminal-and-mobile.md) | changing the terminal WebSocket protocol, `/input`, mobile gestures, the composer, quick keys or SSE/WS reopen on resume |
 | [navigation.md](docs/reference/navigation.md) | changing hash routes, the history stack, Back, popToRoot or edge swipe |
 | [chat.md](docs/reference/chat.md) | changing the Chat tab, `chat/` readers, chat routes, the media listing and media routes (`media/`), or answering questions and permission prompts from Chat |
-| [dispatch.md](docs/reference/dispatch.md) | changing `/api/dispatch*`, the new-dispatcher launcher, dispatcher restart, or the repo registry |
+| [dispatch.md](docs/reference/dispatch.md) | changing `/api/dispatch*`, `/api/ops` or the Crew/Usage tabs, the new-dispatcher launcher, dispatcher restart, or the repo registry |
 | [federation.md](docs/reference/federation.md) | changing peers, peer forwarding, `/api/hosts`, or dispatching onto a peer |
 | [security.md](docs/reference/security.md) | changing auth, Origin/Host checks or peer token handling |
 | [dev-and-qa.md](docs/reference/dev-and-qa.md) | running load fixtures, the QA harness, the Vite proxy, or full OpenCode setup |
@@ -205,7 +206,7 @@ Reference docs cite sections by their old CLAUDE.md heading (e.g. see "Claude mo
 - [terminal-and-mobile.md](docs/reference/terminal-and-mobile.md): Mobile Features, WebSocket Protocol, Stream liveness
 - [navigation.md](docs/reference/navigation.md): Navigation
 - [chat.md](docs/reference/chat.md): Chat, Answering from Chat, Media
-- [dispatch.md](docs/reference/dispatch.md): Dispatch, New dispatcher, Restart dispatcher, Repo registry
+- [dispatch.md](docs/reference/dispatch.md): Dispatch, Crew and Usage tabs, New dispatcher, Restart dispatcher, Repo registry
 - [federation.md](docs/reference/federation.md): Federation (peers) (incl. Dispatch onto a peer)
 - [security.md](docs/reference/security.md): Security
 - [dev-and-qa.md](docs/reference/dev-and-qa.md): OpenCode Setup (all options), Load measurement, QA harness, Vite Proxy

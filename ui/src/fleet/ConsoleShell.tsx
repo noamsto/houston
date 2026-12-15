@@ -8,8 +8,8 @@ import { fleetEntries, groupEntriesByHost, narrowToCrew, splitPinned } from './f
 import { RunList } from './RunList'
 import { CrewViewNotice } from './CrewViewNotice'
 import { crewViewNotices } from './crewViewNotices'
-import { WorkspaceView } from './WorkspaceView'
-import { DispatchView } from './DispatchView'
+import { CrewView } from './CrewView'
+import { UsageView } from './UsageView'
 import { RunDetail } from './RunDetail'
 import { tabHash, useDetailRoute, useShellTab } from './routes'
 import { back, backLabel, selectRun, useNavEntry } from './nav'
@@ -208,13 +208,13 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
           </div>
         )}
 
-        <div>
-          <h2>Views</h2>
-          <button type="button" className="console-rail-item" aria-pressed={section === 'workspace'} onClick={() => goTab('workspace')}>Workspace</button>
-          {dispatcherMode && (
-            <button type="button" className="console-rail-item" aria-pressed={section === 'dispatch'} onClick={() => goTab('dispatch')}>Dispatch</button>
-          )}
-        </div>
+        {dispatcherMode && (
+          <div>
+            <h2>Views</h2>
+            <button type="button" className="console-rail-item" aria-pressed={section === 'crew'} onClick={() => goTab('crew')}>Crew</button>
+            <button type="button" className="console-rail-item" aria-pressed={section === 'usage'} onClick={() => goTab('usage')}>Usage</button>
+          </div>
+        )}
 
         {(liveRecording || dictated.pending.length > 0 || dictated.pendingNotice) && (
           <div className="console-dictation">
@@ -274,13 +274,16 @@ export function ConsoleShell({ runs, connected, hasSnapshot, now, mode }: ShellD
           </div>
         </div>
 
-        {section === 'workspace' && (
-          <WorkspaceView onOpen={selectRun} />
+        {/* Kept mounted, so a half-typed hand dispatch survives a section switch. */}
+        {dispatcherMode && (
+          <div hidden={section !== 'crew'} className="console-pane">
+            <CrewView runs={runs} active={section === 'crew'} onOpen={selectRun} />
+          </div>
         )}
 
-        {dispatcherMode && (
-          <div hidden={section !== 'dispatch'} className="console-pane">
-            <DispatchView runs={runs} />
+        {dispatcherMode && section === 'usage' && (
+          <div className="console-pane">
+            <UsageView active />
           </div>
         )}
       </section>

@@ -62,7 +62,7 @@
             vendorHash = "sha256-Dd0fRGuqGO0ngcKvjynIKGclO4DsVaFPU08mQYTYWEc=";
 
             # tmux/control_integration_test.go drives a real server;
-            # server/workspace_repo_test.go shells out to git;
+            # server/repo_registry_test.go shells out to git;
             # server/dispatch_exec_test.go writes a fake dispatch with bash's
             # absolute path (the sandbox has no /usr/bin/env).
             nativeCheckInputs = [pkgs.tmux pkgs.git pkgs.bash];
