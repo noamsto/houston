@@ -74,8 +74,8 @@ export const VERDICT_LABEL: Record<EngineVerdict, string> = {
   unknown: 'no data',
 }
 
-/** Whether the dispatcher would send work to this engine now. The capacity
- *  gate is crew's own judgment; without it, the limit flag decides. */
+/** Whether the dispatcher would send work to this engine now, from crew's
+ *  capacity gate; null when crew named no gate for it, so houston claims none. */
 export function engineVerdict(e: EngineUsage, gate: EngineGate | undefined): EngineVerdict | null {
   if (!e.enabled) return 'off'
   if (e.limit_reached || gate?.limit_reached) return 'limit'
@@ -84,7 +84,6 @@ export function engineVerdict(e: EngineUsage, gate: EngineGate | undefined): Eng
   return gate.in_budget ? 'ok' : 'over'
 }
 
-/** Enabled engines first, then by name; disabled ones trail. */
 export function orderEngines(engines: EngineUsage[]): EngineUsage[] {
   return [...engines].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name))
 }
