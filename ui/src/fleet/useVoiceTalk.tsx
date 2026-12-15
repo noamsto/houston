@@ -315,7 +315,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     voiceRef.current?.toggle()
   }
 
-  // The recorder started for a turn this mode opened: meter it until silence ends the turn.
   const onStream = (stream: MediaStream) => {
     const c = conversation.current
     if (!c.live) return
@@ -353,7 +352,6 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
 
   const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run), onStream)
   const { cancel: cancelVoice } = voice
-  // The meter, timers and listeners act on the newest render's recorder state, never a stale closure's.
   useEffect(() => {
     voiceRef.current = voice
   })
@@ -361,7 +359,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const conversationUnavailable = voice.supported && voice.recorded ? null : (voice.unavailable ?? (transcribeKnown ? NEEDS_TRANSCRIPTION : null))
 
   // Ends the mode. The open clip is dropped unheard (nothing is transcribed or sent) unless
-  // `keepClip`: a page being hidden mid-sentence lets the store finish it into the draft.
+  // `keepClip`: a page being hidden lets the store finish the owner's words into the draft.
   // A transcript already in the countdown is the caller's to place.
   const stopConversationNow = (reason: string | null, opts?: { keepClip?: boolean }) => {
     const c = conversation.current
@@ -617,8 +615,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   }, [])
 
   // A hidden page never keeps the microphone. Registered at mount, before the dictation store
-  // installs its own hide listener for a capture, so the clip is dropped here first; only a
-  // sentence already under way is left for the store to finish into the draft.
+  // installs its own hide listener for a capture, so the clip is dropped here first.
   useEffect(() => {
     const hide = () => {
       if (!conversation.current.live) return
@@ -670,12 +667,12 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
 
   const toggleConversation = () => {
     if (conversationOn) {
-      // A transcript still counting down goes to the draft, never out.
+      // A transcript still being checked or counting down goes to the draft, never out.
       if (phase === 'checking' || phase === 'grace' || phase === 'held') saveToDraft()
       stopConversationNow(null)
       return
     }
-    if (conversationUnavailable || !voice.supported || !voice.recorded) {
+    if (!voice.supported || !voice.recorded) {
       setConversationReason(conversationUnavailable)
       return
     }
