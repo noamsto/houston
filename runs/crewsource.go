@@ -640,10 +640,8 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 }
 
 // finishedWhileHeld settles a held row (spliceHeld) the bus log has since seen
-// finish. The snapshot predates the worker's terminal status, and a headless
-// worker has no pane whose state would contradict it, so the row would stay
-// working until crewStaleAfter. It reports whether it moved r to the terminal
-// state.
+// finish. A headless worker has no pane to contradict the snapshot, so the row
+// would read working until crewStaleAfter. It reports whether it moved r.
 func finishedWhileHeld(r *Run, id crewIdentity) bool {
 	switch id.state {
 	case "done", "failed", "exited", "reaped":
