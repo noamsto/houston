@@ -1,0 +1,40 @@
+direction: down
+
+cli: "cmd/stteval/main.go\n(//go:build tools)\ngenerate | list-models | eval" {
+  style.stroke: "#2b7a0b"
+  style.stroke-width: 2
+}
+
+corpus: "internal/stteval/corpus.go\n15 Hebrew+English prompts\n+ 3 car-noise variants\n(noise.go MixCarNoise)" {
+  style.stroke: "#2b7a0b"
+  style.stroke-width: 2
+}
+
+tts: "speech.Gemini.Speak()\nGemini TTS (Sulafat)\n24 kHz mono WAV"
+
+backends: "internal/stteval/backends.go\nGeminiBackend + OpenAIBackend\nListGeminiModels + Evaluate" {
+  style.stroke: "#2b7a0b"
+  style.stroke-width: 2
+}
+
+cloud: "Cloud Gemini API\ngemini-4-hydrogen (low/min)\n+ lighter audio model"
+
+local: "Local Lemonade Host\nNPU: whisper-v3-turbo-FLM\nGPU: Whisper-Large-v3-Turbo?"
+
+metrics: "internal/stteval/metrics.go\nNormalizeHebrew, CER/WER\np50/p90, tech-word hits" {
+  style.stroke: "#2b7a0b"
+  style.stroke-width: 2
+}
+
+report: "docs/design/voice-stt-eval.md\nTable, recommendation,\nexact houston flags" {
+  style.stroke: "#2b7a0b"
+  style.stroke-width: 2
+}
+
+cli -> corpus: "generate"
+corpus -> tts: "15 clean clips"
+cli -> backends: "eval"
+backends -> cloud
+backends -> local
+backends -> metrics
+metrics -> report

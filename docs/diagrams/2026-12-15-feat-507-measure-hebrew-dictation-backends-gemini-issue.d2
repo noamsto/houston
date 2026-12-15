@@ -1,0 +1,20 @@
+direction: down
+
+client: "Browser / iOS Talk\nPOST /api/transcribe\n(audio clip)"
+
+houston: "Houston Server\nserver/transcribe.go\nhandleTranscribe()"
+
+gemini_path: "Cloud Gemini (current)\nserver/transcribe_gemini.go\ngemini-4-hydrogen (thinking=low)\n25-60s spikes on Dec 15"
+
+openai_path: "OpenAI-Compatible Path\nserver/transcribe.go\nforward() -> -transcribe-url\n(unmeasured for Hebrew)"
+
+lemonade: "Local Lemonade Host\n127.0.0.1:13305/api/v1\nNPU: whisper-v3-turbo-FLM\nGPU: Qwen4-35B + Whisper?"
+
+gap: "Missing Evidence\nNo Hebrew+English corpus\nNo latency/CER/WER eval\nacross cloud vs local"
+
+client -> houston
+houston -> gemini_path: "default"
+houston -> openai_path: "-transcribe-url"
+openai_path -> lemonade
+gemini_path -> gap: "slow / 504"
+lemonade -> gap: "accuracy unknown"
