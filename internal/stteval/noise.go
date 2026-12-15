@@ -188,8 +188,8 @@ func MixWindNoise(wavData []byte, snrDB float64, seed int64) ([]byte, error) {
 		var lp1, lp2 float64
 		for i := range n {
 			white := rng.Float64()*2 - 1
-			// Two cascaded one-pole low-passes (~ -3 dB near 2.5 kHz at 24 kHz) keep
-			// the noise broadband but roll off the harshest highs.
+			// Two cascaded one-pole low-passes keep the noise broadband but roll
+			// off the harshest highs.
 			lp1 += 0.45 * (white - lp1)
 			lp2 += 0.45 * (lp1 - lp2)
 			t := float64(i) / sr
