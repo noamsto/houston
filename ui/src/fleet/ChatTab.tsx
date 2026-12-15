@@ -424,12 +424,12 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
     }
   }
 
-  const handleSend = () => {
+  const handleSend = (closeKeyboard = false) => {
     if (stagePending()) return
     const trimmed = text.trim()
     const opts = clearFirst && typedInTerminal ? { clearFirst: true } : undefined
     if (staged.length > 0) {
-      blurOnTouch(textareaRef.current)
+      if (closeKeyboard) blurOnTouch(textareaRef.current)
       const files = staged.map((s) => s.file)
       void attempt(async () => {
         let images: { name: string; type: string; data: string }[]
@@ -443,7 +443,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
       return
     }
     if (!trimmed) return
-    blurOnTouch(textareaRef.current)
+    if (closeKeyboard) blurOnTouch(textareaRef.current)
     void attempt(() => onSend(trimmed, opts), text)
   }
 
@@ -564,7 +564,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
               {talk?.listen}
               <div className="composer-spacer" />
               {talk?.talk}
-              <SendButton disabled={disabled || sending || staging} onClick={handleSend} />
+              <SendButton disabled={disabled || sending || staging} onClick={() => handleSend(true)} />
             </div>
           </>
         )}
