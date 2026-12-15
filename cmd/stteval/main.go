@@ -178,7 +178,9 @@ func runReport(args []string) error {
 		return fmt.Errorf("decode summary %s: %w", *summaryPath, err)
 	}
 
-	stteval.Rescore(manifest, summaries)
+	if err := stteval.Rescore(manifest, summaries); err != nil {
+		return err
+	}
 	if *jsonOut != "" {
 		out, err := json.MarshalIndent(summaries, "", "  ")
 		if err != nil {

@@ -164,6 +164,8 @@ func TestTolerantNormalize(t *testing.T) {
 		{"תעשה מרג׳ אם ה-סי איי ירוק", "תעשה merge אם ה ci ירוק"},
 		{"הלוגים של הדיפלוי", "ה logs של ה deploy"},
 		{"תעשה merge", "תעשה merge"},
+		{"תבדוק את מהקומיט", "תבדוק את מה commit"},
+		{"תעשה שהסי איי", "תעשה שה ci"},
 	}
 	for _, tc := range cases {
 		if got := TolerantNormalize(tc.hyp); got != tc.want {

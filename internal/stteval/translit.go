@@ -99,8 +99,13 @@ func matchSeq(tokens, seq []string) (n int, prefix string, ok bool) {
 		return len(seq), "", true
 	}
 	r := []rune(first)
-	if len(r) > 1 && strings.ContainsRune(translitPrefixes, r[0]) && string(r[1:]) == seq[0] {
-		return len(seq), string(r[0]), true
+	for k := 1; k <= 2 && k < len(r); k++ {
+		if !strings.ContainsRune(translitPrefixes, r[k-1]) {
+			break
+		}
+		if string(r[k:]) == seq[0] {
+			return len(seq), string(r[:k]), true
+		}
 	}
 	return 0, "", false
 }

@@ -172,7 +172,7 @@ func FormatNoiseReport(summaries []BackendSummary) string {
 	for _, s := range ok {
 		row := []string{s.Name}
 		for _, f := range []func(ClipResult) bool{
-			func(r ClipResult) bool { return r.Noise == "" },
+			func(r ClipResult) bool { return !r.Noisy },
 			func(r ClipResult) bool { return r.Noise != "" && r.SNRdB == 10 },
 			func(r ClipResult) bool { return r.Noise != "" && r.SNRdB == 5 },
 			func(r ClipResult) bool { return r.Noise != "" && r.SNRdB == 0 },
@@ -192,8 +192,8 @@ func FormatNoiseReport(summaries []BackendSummary) string {
 	rows = nil
 	for _, s := range ok {
 		all := cellFor(s, func(ClipResult) bool { return true })
-		clean := cellFor(s, func(r ClipResult) bool { return r.Noise == "" })
-		noisy := cellFor(s, func(r ClipResult) bool { return r.Noise != "" })
+		clean := cellFor(s, func(r ClipResult) bool { return !r.Noisy })
+		noisy := cellFor(s, func(r ClipResult) bool { return r.Noisy })
 		share := "—"
 		if all.edits > 0 {
 			share = fmt.Sprintf("%.0f%%", float64(all.edits-all.tolEdits)/float64(all.edits)*100)
@@ -245,7 +245,7 @@ func FormatClipsReport(m *Manifest, summaries []BackendSummary) string {
 // Rescore recomputes the transliteration-tolerant fields of every result from
 // its raw hypothesis, so a summary stays consistent with the current table in
 // translit.go.
-func Rescore(m *Manifest, summaries []BackendSummary) {
+func Rescore(m *Manifest, summaries []BackendSummary) error {
 	words := make(map[string][]string, len(m.Clips))
 	for _, c := range m.Clips {
 		words[c.ID] = c.TechWords
@@ -258,7 +258,12 @@ func Rescore(m *Manifest, summaries []BackendSummary) {
 			}
 			e, n := CERTolerant(r.Ref, r.Hyp)
 			r.CERTol = safeRatio(e, n)
-			r.TechHitsTol, _ = MatchTechWords(TolerantNormalize(r.Hyp), words[r.ID])
+			tw, ok := words[r.ID]
+			if !ok {
+				return fmt.Errorf("stteval: result %s not in manifest", r.ID)
+			}
+			r.TechHitsTol, _ = MatchTechWords(TolerantNormalize(r.Hyp), tw)
 		}
 	}
+	return nil
 }
