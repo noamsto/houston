@@ -177,7 +177,7 @@ async function deliver(text: string) {
 
 describe('hands-free conversation', () => {
   it('ends the turn on silence after speech and sends after the grace countdown', async () => {
-    const onSend = vi.fn((_t: string) => Promise.resolve(null))
+    const onSend = vi.fn<(text: string) => Promise<string | null>>(() => Promise.resolve(null))
     setup({ onSend })
     await listen()
     expect(cues.listen).toHaveBeenCalledTimes(1)
@@ -211,7 +211,7 @@ describe('hands-free conversation', () => {
   })
 
   it('never starts a turn on a steady noise floor, and restarts an idle clip without sending it', async () => {
-    const onSend = vi.fn((_t: string) => Promise.resolve(null))
+    const onSend = vi.fn<(text: string) => Promise<string | null>>(() => Promise.resolve(null))
     setup({ onSend })
     await listen()
     mic.level = NOISE * 1.2

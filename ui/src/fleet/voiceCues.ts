@@ -1,5 +1,5 @@
 /** Short, quiet tones for eyes-off use, synthesised with the Web Audio API
- *  (no audio files): transcript ready, sent, and the driving view's activity
+ *  (no audio files): transcript ready, sent, hands-free listening, and the driving view's activity
  *  cues. The callers keep them silent while narration audio is playing, and
  *  they are silenced entirely where the browser has no Web Audio. */
 
