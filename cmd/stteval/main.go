@@ -57,7 +57,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: stteval <subcommand> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "subcommands:")
-	fmt.Fprintln(w, "  list-models  list Gemini models supporting generateContent")
+	fmt.Fprintln(w, "  list-models  list Gemini models supporting generateContent or bidiGenerateContent")
 	fmt.Fprintln(w, "  generate     synthesize a Hebrew dictation evaluation corpus")
 	fmt.Fprintln(w, "  eval         benchmark STT backends against a generated corpus")
 }
@@ -91,8 +91,9 @@ func runListModels(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, m := range models {
-		if slices.Contains(m.SupportedGenerationMethods, "generateContent") {
-			fmt.Printf("%s\t%s\n", m.Name, m.DisplayName)
+		if slices.Contains(m.SupportedGenerationMethods, "generateContent") ||
+			slices.Contains(m.SupportedGenerationMethods, "bidiGenerateContent") {
+			fmt.Printf("%s\t%s\t%s\n", m.Name, m.DisplayName, strings.Join(m.SupportedGenerationMethods, ","))
 		}
 	}
 	return nil
@@ -163,7 +164,7 @@ type backendSpec struct {
 func parseBackendSpec(raw string) (backendSpec, error) {
 	provider, rest, ok := strings.Cut(raw, ":")
 	if !ok || rest == "" {
-		return backendSpec{}, fmt.Errorf("invalid -backend %q: want gemini:<model>[:<thinking>] or openai:<model>", raw)
+		return backendSpec{}, fmt.Errorf("invalid -backend %q: want gemini:<model>[:<thinking>], live:<model>, or openai:<model>", raw)
 	}
 
 	switch provider {
@@ -179,10 +180,15 @@ func parseBackendSpec(raw string) (backendSpec, error) {
 			return backendSpec{}, fmt.Errorf("invalid -backend %q: %w", raw, err)
 		}
 		return backendSpec{provider: "gemini", model: model, thinking: thinking}, nil
+	case "live":
+		if strings.Contains(rest, ":") {
+			return backendSpec{}, fmt.Errorf("invalid -backend %q: unexpected extra ':'", raw)
+		}
+		return backendSpec{provider: "live", model: rest}, nil
 	case "openai":
 		return backendSpec{provider: "openai", model: rest}, nil
 	default:
-		return backendSpec{}, fmt.Errorf("invalid -backend %q: unsupported provider %q (want gemini or openai)", raw, provider)
+		return backendSpec{}, fmt.Errorf("invalid -backend %q: unsupported provider %q (want gemini, live, or openai)", raw, provider)
 	}
 }
 
@@ -190,13 +196,14 @@ func runEval(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
 	fs.SetOutput(os.Stderr)
 	dir := fs.String("dir", "", "corpus directory containing manifest.json (required)")
-	geminiKeyFile := fs.String("gemini-key-file", "", "file holding the Gemini API key (required for gemini: backends; wins over $HOUSTON_GEMINI_KEY)")
+	geminiKeyFile := fs.String("gemini-key-file", "", "file holding the Gemini API key (required for gemini: and live: backends; wins over $HOUSTON_GEMINI_KEY)")
 	geminiURL := fs.String("gemini-url", speech.DefaultURL, "Gemini Interactions endpoint URL")
+	geminiLiveURL := fs.String("gemini-live-url", stteval.DefaultGeminiLiveURL, "Gemini Live WebSocket endpoint URL")
 	openAIURL := fs.String("openai-url", defaultOpenAIURL, "OpenAI-compatible transcription endpoint URL")
 	openAIKeyFile := fs.String("openai-key-file", "", "file holding the OpenAI-compatible bearer key (optional; wins over $HOUSTON_TRANSCRIBE_KEY)")
 	vocab := fs.String("vocab", stteval.DefaultVocabPrompt, "vocabulary prompt passed to STT backends")
 	var rawBackends stringSliceFlag
-	fs.Var(&rawBackends, "backend", "backend to evaluate: gemini:<model>, gemini:<model>:<thinking>, or openai:<model> (repeatable, required)")
+	fs.Var(&rawBackends, "backend", "backend to evaluate: gemini:<model>, gemini:<model>:<thinking>, live:<model>, or openai:<model> (repeatable, required)")
 	warmup := fs.Int("warmup", 1, "number of warmup transcriptions per backend before timing")
 	timeout := fs.Duration("timeout", speech.DefaultTimeout, "per-request timeout")
 	jsonOut := fs.String("json-out", "", "optional path to write JSON-encoded summaries")
@@ -229,7 +236,7 @@ func runEval(ctx context.Context, args []string) error {
 		}
 		specs = append(specs, spec)
 		switch spec.provider {
-		case "gemini":
+		case "gemini", "live":
 			hasGemini = true
 		case "openai":
 			hasOpenAI = true
@@ -259,6 +266,12 @@ func runEval(ctx context.Context, args []string) error {
 		switch spec.provider {
 		case "gemini":
 			b, err := stteval.NewGeminiBackend(*geminiURL, geminiKey, spec.model, spec.thinking, *vocab, *timeout)
+			if err != nil {
+				return err
+			}
+			backends = append(backends, b)
+		case "live":
+			b, err := stteval.NewLiveBackend(*geminiLiveURL, geminiKey, spec.model, *vocab, *timeout)
 			if err != nil {
 				return err
 			}
@@ -337,10 +350,18 @@ func printVerboseResults(summaries []stteval.BackendSummary) {
 			if len(r.TechMissed) > 0 {
 				missed = strings.Join(r.TechMissed, ",")
 			}
-			fmt.Printf("  %s noisy=%t lat=%s cer=%.1f%% wer=%.1f%% missed=[%s] hyp=%q\n",
+			timing := fmt.Sprintf("lat=%s", r.Latency.Round(time.Millisecond))
+			if r.Setup > 0 || r.AfterStop > 0 {
+				timing = fmt.Sprintf("%s setup=%s after_stop=%s",
+					timing,
+					r.Setup.Round(time.Millisecond),
+					r.AfterStop.Round(time.Millisecond),
+				)
+			}
+			fmt.Printf("  %s noisy=%t %s cer=%.1f%% wer=%.1f%% missed=[%s] hyp=%q\n",
 				r.ID,
 				r.Noisy,
-				r.Latency.Round(time.Millisecond),
+				timing,
 				r.CER*100,
 				r.WER*100,
 				missed,
