@@ -173,7 +173,9 @@ export function logicalKey(item: MediaItem): string {
 function newestWithKey(items: MediaItem[], key: string): MediaItem | undefined {
   let best: MediaItem | undefined
   for (const item of items) {
-    if (logicalKey(item) === key && (!best || item.ts > best.ts || (item.ts === best.ts && item.id > best.id))) best = item
+    if (logicalKey(item) !== key) continue
+    // The id breaks a ts tie, so every list order agrees on the newest.
+    if (!best || item.ts > best.ts || (item.ts === best.ts && item.id > best.id)) best = item
   }
   return best
 }

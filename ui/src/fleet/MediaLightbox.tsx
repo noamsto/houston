@@ -82,7 +82,8 @@ interface StageProps {
 /**
  * One frame's zoom and gestures. It is mounted with a `key` per frame (a
  * followed redraw keeps its key), so a new frame starts at fit rather than at
- * the previous image's zoom — resetting inside the stage instead of an effect that would cascade another render.
+ * the previous image's zoom — resetting inside the stage instead of an effect
+ * that would cascade another render.
  */
 function Stage({ src, alt, onSwipe, onClose }: StageProps) {
   const [scale, setScale] = useState(MIN_SCALE)
