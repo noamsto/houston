@@ -79,6 +79,9 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
   }, [stage])
   // Synchronous read for the send/prefill gates, which must not wait for a render.
   const stagePending = useCallback(() => inflight.current > 0, [])
+  // Resolves once every attach started so far has landed in `staged`.
+  const stageSettled = useCallback(() => queue.current.then(() => {}), [])
+  const currentStaged = useCallback(() => stagedRef.current, [])
 
   const remove = useCallback((id: number) => {
     const gone = stagedRef.current.find((s) => s.id === id)
@@ -96,5 +99,5 @@ export function useStagedImage(limits: StageLimits = COMPOSER_LIMITS) {
     for (const s of stagedRef.current) revoke(s.previewUrl)
   }, [])
 
-  return { staged, stage, stageFiles, stagePending, staging, remove, clear }
+  return { staged, stage, stageFiles, stagePending, stageSettled, currentStaged, staging, remove, clear }
 }
