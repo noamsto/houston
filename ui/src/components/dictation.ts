@@ -46,7 +46,7 @@ const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
 const MAX_RECORDING_MS = 180_000
 // A tap shorter than this is an accidental touch: its clip is dropped without a request or a saved note.
 const MIN_RECORDING_MS = 700
-// Tests record and stop in the same tick, so the floor is off under vitest unless a test sets it.
+// Off under vitest, where recordings start and stop in one tick.
 let minRecordingMs = import.meta.env.MODE === 'test' ? 0 : MIN_RECORDING_MS
 
 export function setMinRecordingMsForTest(ms: number): void {
