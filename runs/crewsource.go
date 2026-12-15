@@ -646,7 +646,7 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 // state.
 func finishedWhileHeld(r *Run, id crewIdentity) bool {
 	switch id.state {
-	case "done", "failed", "exited":
+	case "done", "failed", "exited", "reaped":
 	default:
 		return false
 	}
