@@ -213,7 +213,6 @@ export function NotificationsControl() {
     // An unknown pair has no box to toggle: a checkbox over a guess would
     // serialise that guess to the store.
     if (!active || !events) return
-    const before = events
     const updated = { ...events, [name]: next }
     // The heal trusts the device copy, so a toggle this device cannot remember
     // is not sent: storage would disagree with the server and the next open
@@ -233,10 +232,21 @@ export function NotificationsControl() {
           saveEvents(active.endpoint, echo)
         }
       })
-      .catch((err: unknown) => {
-        setEvents(before)
-        saveEvents(active.endpoint, before)
+      .catch(async (err: unknown) => {
         setError(errorText(err))
+        // A lost response looks like a refused one, and the store writes before
+        // it answers, so the pre-toggle pair is no longer known. Asking without
+        // `events` keeps the stored pair and echoes it; with no echo the pair is
+        // unknown, and a stale device copy would let the next heal re-arm a
+        // trigger the owner just switched off.
+        const echo = await subscribe({ endpoint: active.endpoint, keys: active.keys }).catch(() => null)
+        if (echo) {
+          setEvents(echo)
+          saveEvents(active.endpoint, echo)
+          return
+        }
+        setEvents(null)
+        forgetEvents(active.endpoint)
       })
       .finally(() => setPending(false))
   }

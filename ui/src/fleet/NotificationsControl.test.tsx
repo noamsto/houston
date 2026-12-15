@@ -289,19 +289,86 @@ describe('NotificationsControl', () => {
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
   })
 
-  it('a failed events POST shows an error and puts the checkbox back', async () => {
+  it('a failed events POST shows an error and shows the pair the store still holds', async () => {
     fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     render(<NotificationsControl />)
     await screen.findByText('Notifications are on')
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
 
+    // The store refused the toggle, so the recovery POST echoes the pair it held.
     post.mockRejectedValueOnce(new Error('subscribe failed: HTTP 500'))
     toggle('Reply finished')
     expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    expect(post.mock.calls[2][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS })
     await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true))
     expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(STORED_EVENTS)
     expect(screen.getByText('Notifications are on')).toBeTruthy()
+  })
+
+  it('a toggle whose response is lost adopts the pair the store echoes, not the pre-toggle pair', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // The store wrote the toggle, then the connection dropped: fetch rejects
+    // without a response, and only the recovery POST learns what was stored.
+    post.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    post.mockResolvedValueOnce({ reply: false, needsYou: true })
+    toggle('Reply finished')
+    expect((await screen.findByRole('alert')).textContent).toBe('Failed to fetch')
+    await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).disabled).toBe(false))
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
+    // The next heal POSTs this copy, so it must be the stored pair: the
+    // pre-toggle pair here would re-arm the trigger the owner switched off.
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
+    expect(post).toHaveBeenCalledTimes(3)
+    expect(post.mock.calls[1][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
+    // The recovery POST omits `events`, so it cannot change what the store holds.
+    expect(post.mock.calls[2][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS })
+  })
+
+  it('a failed toggle whose recovery POST also fails leaves the pair unknown', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    post.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    post.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    toggle('Reply finished')
+    expect(await screen.findByText(/Couldn.t read your notification triggers/)).toBeTruthy()
+    expect(post).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('alert').textContent).toBe('Failed to fetch')
+    expect(screen.queryByLabelText('Reply finished')).toBeNull()
+    expect(screen.queryByLabelText('Needs me')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeTruthy()
+    // Neither pair is known, so the next heal omits `events` and asks the store.
+    expect(localStorage.getItem(EVENTS_KEY)).toBeNull()
+  })
+
+  it('keeps the toggled pair when the toggle POST succeeds without an echo', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // The store accepted the pair; the device copy written before the POST is
+    // what the control renders, not an unknown state and not the old pair.
+    post.mockResolvedValueOnce(null)
+    toggle('Needs me')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect((screen.getByLabelText('Needs me') as HTMLInputElement).disabled).toBe(false))
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: true, needsYou: false })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('turning off unsubscribes the server and the browser, then offers to enable again', async () => {
@@ -364,6 +431,22 @@ describe('NotificationsControl', () => {
     expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
     expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('lets the heal\u2019s echo win over a different remembered pair', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: false, needsYou: true }))
+    // The store answers with a pair other than the one this device sent: what
+    // it holds is the truth, and the device copy follows it.
+    post.mockResolvedValue({ reply: true, needsYou: false })
+    render(<NotificationsControl />)
+    expect(await screen.findByText('Notifications are on')).toBeTruthy()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post).toHaveBeenCalledWith({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: true, needsYou: false })
   })
 
   it('shows and remembers the server\u2019s echoed pair when the device remembers nothing', async () => {

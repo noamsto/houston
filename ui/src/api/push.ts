@@ -69,7 +69,7 @@ export async function subscribe(sub: PushSubscriptionJSON): Promise<PushEvents |
   try {
     return echoedEvents(await res.json())
   } catch {
-    // As above: a 204 or a body that is not JSON leaves the posted pair.
+    // As above: a 204 or a body that is not JSON confirms no pair.
     return null
   }
 }

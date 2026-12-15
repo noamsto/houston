@@ -128,6 +128,14 @@ describe('subscribe', () => {
 
     await expect(subscribe(sub)).rejects.toThrow(/500/)
   })
+
+  // A lost response rejects like a refused one, so a caller cannot assume the
+  // store did not write.
+  it('rejects when the request gets no response', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+
+    await expect(subscribe(sub)).rejects.toThrow('Failed to fetch')
+  })
 })
 
 describe('unsubscribe', () => {
