@@ -475,7 +475,6 @@
   flex: 1; min-width: 0; font-family: var(--font-mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* In-flow row under the transcript: the controls never overlay a bubble. */
 .chat-jump-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--tap); padding: 0 8px; }
 .chat-latest {
   min-height: var(--tap); padding: 0 16px; border-radius: 999px;
