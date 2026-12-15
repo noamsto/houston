@@ -3244,3 +3244,56 @@ describe('narration', () => {
   })
 })
 
+
+describe('ChatTab jump to my messages', () => {
+  const tops = [100, 700, 1300]
+
+  async function setup() {
+    const view = await renderReady({ state: 'idle' }, {
+      page: page('e1', [
+        userChunk('u1', 1, 'first'), textUpdate('a1', 2, 'reply one'),
+        userChunk('u2', 3, 'second'), textUpdate('a2', 4, 'reply two'),
+        userChunk('u3', 5, 'third'), textUpdate('a3', 6, 'reply three'),
+      ]),
+    })
+    const timeline = view.container.querySelector('.chat-timeline') as HTMLElement
+    const users = Array.from(view.container.querySelectorAll('.chat-user')) as HTMLElement[]
+    expect(users).toHaveLength(3)
+    users.forEach((el, i) => {
+      el.getBoundingClientRect = () => ({ top: tops[i] - timeline.scrollTop } as DOMRect)
+    })
+    timeline.getBoundingClientRect = () => ({ top: 0 } as DOMRect)
+    const scrollTo = vi.fn(({ top }: { top: number }) => { timeline.scrollTop = top })
+    timeline.scrollTo = scrollTo as unknown as typeof timeline.scrollTo
+    return { timeline, scrollTo }
+  }
+
+  it('jumps to my latest message, then steps to previous and next', async () => {
+    const { timeline, scrollTo } = await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'My latest message' }))
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1300 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous message of mine' }))
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 700 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous message of mine' }))
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 100 }))
+    scrollTo.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous message of mine' }))
+    expect(scrollTo).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Next message of mine' }))
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 700 }))
+    expect(timeline.scrollTop).toBe(700)
+  })
+
+  it('steps with Alt+Arrow keys', async () => {
+    const { scrollTo } = await setup()
+    fireEvent.keyDown(window, { key: 'ArrowUp', altKey: true, shiftKey: true })
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1300 }))
+    fireEvent.keyDown(window, { key: 'ArrowUp', altKey: true })
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 700 }))
+    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true })
+    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1300 }))
+    scrollTo.mockClear()
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+})
