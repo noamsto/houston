@@ -37,10 +37,11 @@ type opsResponse struct {
 }
 
 type opsCrew struct {
-	Crew  string                `json:"crew"`
-	Queue []crewview.QueuedTask `json:"queue"`
-	Holds []crewview.Hold       `json:"holds"`
-	Error string                `json:"error,omitempty"`
+	Crew       string                `json:"crew"`
+	Queue      []crewview.QueuedTask `json:"queue"`
+	QueueError string                `json:"queue_error,omitempty"`
+	Holds      []crewview.Hold       `json:"holds"`
+	HoldsError string                `json:"holds_error,omitempty"`
 }
 
 type opsPolicies struct {
@@ -117,14 +118,23 @@ func (s *Server) fetchOps(ctx context.Context) *opsResponse {
 		Crews:       make([]opsCrew, len(dispatchers)),
 		Policies:    []opsPolicies{},
 	}
-	// Policies are per repo: one read per distinct dispatcher worktree's project.
+	// Policies are per repo: one read per distinct repository, keyed by its
+	// git common dir (a project name is only the basename, which two repos can
+	// share), else by the worktree itself.
 	var policyDirs []opsDispatcher
-	projects := map[string]bool{}
+	repos := map[string]bool{}
 	for _, d := range dispatchers {
-		if d.worktree == "" || projects[d.project] {
+		if d.worktree == "" {
 			continue
 		}
-		projects[d.project] = true
+		key, err := gitCommonDir(d.worktree)
+		if err != nil {
+			key = d.worktree
+		}
+		if repos[key] {
+			continue
+		}
+		repos[key] = true
 		policyDirs = append(policyDirs, d)
 	}
 	policies := make([]opsPolicies, len(policyDirs))
@@ -140,11 +150,14 @@ func (s *Server) fetchOps(ctx context.Context) *opsResponse {
 	})
 	wg.Go(func() {
 		c, hosts, err := crewview.FetchCapacity(ctx, s.crewCLI, "")
+		if hosts != nil {
+			resp.Hosts = hosts
+		}
 		if err != nil {
 			resp.CapacityError = opsError("fleet", err)
 			return
 		}
-		resp.Capacity, resp.Hosts = c, hosts
+		resp.Capacity = c
 	})
 	wg.Go(func() {
 		st, err := crewview.FetchRunSettings(ctx, s.crewCLI, "")
@@ -157,16 +170,15 @@ func (s *Server) fetchOps(ctx context.Context) *opsResponse {
 	for i, d := range dispatchers {
 		wg.Go(func() {
 			c := opsCrew{Crew: d.crew, Queue: []crewview.QueuedTask{}, Holds: []crewview.Hold{}}
-			q, qErr := crewview.FetchQueue(ctx, s.crewCLI, "", d.crew)
-			h, hErr := crewview.FetchHolds(ctx, s.crewCLI, "", d.crew)
-			if qErr == nil {
+			if q, err := crewview.FetchQueue(ctx, s.crewCLI, "", d.crew); err != nil {
+				c.QueueError = opsError("queue", err)
+			} else {
 				c.Queue = q
 			}
-			if hErr == nil {
+			if h, err := crewview.FetchHolds(ctx, s.crewCLI, "", d.crew); err != nil {
+				c.HoldsError = opsError("holds", err)
+			} else {
 				c.Holds = h
-			}
-			if err := cmpErr(qErr, hErr); err != nil {
-				c.Error = opsError("queue", err)
 			}
 			resp.Crews[i] = c
 		})
@@ -186,15 +198,6 @@ func (s *Server) fetchOps(ctx context.Context) *opsResponse {
 	wg.Wait()
 	resp.Policies = policies
 	return resp
-}
-
-func cmpErr(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // opsError logs crew's failure and answers a fixed message: crew's stderr can

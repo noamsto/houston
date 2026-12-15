@@ -127,8 +127,8 @@ the crew bus from them:
 
 - **Reads**: `crew dash --json --view budget|fleet|settings` once each, then per
   local dispatcher crew `crew queue list --crew ID --json` and `crew hold list
-  --crew ID --json`, and once per distinct project `crew policy list --json` in
-  that dispatcher's worktree. The crews come from the run snapshot: local
+  --crew ID --json`, and once per repository (keyed by git common dir, else
+  the worktree) `crew policy list --json` in that dispatcher's worktree. The crews come from the run snapshot: local
   (`Host == ""`), role dispatcher, a crew name, not inferred and not history;
   a crew id must match `crewIDRe` before it reaches argv. The budget view wraps
   `refresh-budget --report`, which reads the cache and never probes.
@@ -146,9 +146,12 @@ the crew bus from them:
   until crew exposes them.
 - **Cache and failure**: one read serves every client for 30 s (`opsTTL`), under
   a 20 s timeout detached from the request. Each section fails on its own
-  (`usage_error`, `capacity_error`, `settings_error`, a crew's or project's
-  `error`) as a fixed `<section> unavailable`; crew's stderr goes to the log
-  only. No crew CLI answers 503; tmux mode 404s the route.
+  (`usage_error`, `capacity_error`, `settings_error`, a crew's `queue_error`
+  and `holds_error`, a project's `error`) as a fixed `<section> unavailable`;
+  crew's stderr goes to the log only. crew's null figures stay unknown: a fleet
+  view whose capacity figures are null (its fleet status read failed) is a
+  `capacity_error`, never zero slots; a null `enabled` map means every engine
+  is enabled; a host with no reach probe shows "not probed". No crew CLI answers 503; tmux mode 404s the route.
 - **UI**: `useOps(active)` fetches only while its tab is on screen and re-polls
   every 60 s, keeping the last answer on error. `opsModel.ts` holds the mapping
   (tested in `opsModel.test.ts`). Usage (`UsageView.tsx`) shows each engine's

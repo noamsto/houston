@@ -16,7 +16,6 @@ export function barPct(usedPct: number): number {
 }
 
 export function usedLabel(usedPct: number): string {
-  if (usedPct > 100) return 'over'
   return `${Math.round(usedPct * 10) / 10}%`
 }
 
@@ -77,12 +76,12 @@ export const VERDICT_LABEL: Record<EngineVerdict, string> = {
 
 /** Whether the dispatcher would send work to this engine now. The capacity
  *  gate is crew's own judgment; without it, the limit flag decides. */
-export function engineVerdict(e: EngineUsage, gate: EngineGate | undefined): EngineVerdict {
+export function engineVerdict(e: EngineUsage, gate: EngineGate | undefined): EngineVerdict | null {
   if (!e.enabled) return 'off'
   if (e.limit_reached || gate?.limit_reached) return 'limit'
   if (!e.known) return 'unknown'
-  if (gate && !gate.in_budget) return 'over'
-  return 'ok'
+  if (!gate) return null
+  return gate.in_budget ? 'ok' : 'over'
 }
 
 /** Enabled engines first, then by name; disabled ones trail. */
@@ -123,7 +122,8 @@ export interface CrewCard {
   counts: CrewCounts
   queue: QueuedTask[]
   holds: Hold[]
-  error?: string
+  queueError?: string
+  holdsError?: string
 }
 
 const ORDER: (keyof CrewCounts)[] = ['needsYou', 'stuck', 'working', 'idle', 'done', 'ended']
@@ -155,7 +155,8 @@ export function crewCards(runs: Run[], ops: OpsCrew[], now: number): CrewCard[] 
       counts,
       queue: read?.queue ?? [],
       holds: read?.holds ?? [],
-      error: read?.error,
+      queueError: read?.queue_error,
+      holdsError: read?.holds_error,
     })
   }
   // The super agent's crew leads; the rest by crew id, oldest first.

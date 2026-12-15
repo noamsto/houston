@@ -385,6 +385,22 @@ describe('MobileShell navigation stack', () => {
   const selectedTab = () => screen.getByRole('tab', { selected: true }).textContent
   const barBack = () => document.querySelector('.run-tabs-back') as HTMLElement
 
+  it('Dispatch by hand pushes one entry above Crew, and its Back pops it', async () => {
+    window.history.replaceState(null, '', '#/crew')
+    renderShell()
+    const length = fake.length
+    fireEvent.click(await screen.findByRole('link', { name: 'Dispatch by hand…' }))
+    expect(window.location.hash).toBe('#/dispatch')
+    expect(fake.length).toBe(length + 1)
+
+    const back = vi.spyOn(fake, 'back')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Crew' }))
+    expect(back).toHaveBeenCalledTimes(1)
+    await settled()
+    expect(window.location.hash).toBe('#/crew')
+    expect(fake.length).toBe(length + 1)
+  })
+
   it('header Back, bar Back and the edge swipe all go through history.back()', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     renderShell()

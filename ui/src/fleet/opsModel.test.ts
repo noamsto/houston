@@ -46,7 +46,7 @@ describe('window figures', () => {
     expect(barPct(140)).toBe(100)
     expect(usedLabel(26)).toBe('26%')
     expect(usedLabel(70.33)).toBe('70.3%')
-    expect(usedLabel(120)).toBe('over')
+    expect(usedLabel(112)).toBe('112%')
   })
 
   it('names a pooled window by pool and cadence', () => {
@@ -94,7 +94,8 @@ describe('engineVerdict', () => {
   const e = (p: Partial<EngineUsage>): EngineUsage => ({ name: 'claude', enabled: true, known: true, windows: [], ...p })
 
   it('says whether the dispatcher would send work there now', () => {
-    expect(engineVerdict(e({}), undefined)).toBe('ok')
+    // No gate from crew (its capacity read failed, or it did not name the engine): no verdict.
+    expect(engineVerdict(e({}), undefined)).toBeNull()
     expect(engineVerdict(e({}), { engine: 'claude', in_budget: true, limit_reached: false, hot_windows: [] })).toBe('ok')
     expect(engineVerdict(e({}), { engine: 'claude', in_budget: false, limit_reached: false, hot_windows: ['5h'] })).toBe('over')
     expect(engineVerdict(e({ limit_reached: 'plan usage at 100%' }), undefined)).toBe('limit')
@@ -131,7 +132,7 @@ describe('crewCards', () => {
   const dispatcher = run({ id: 'd1', role: 'dispatcher', state: 'idle', project: 'houston', crew: { name: '17-1', super: true } })
   const other = run({ id: 'd2', role: 'dispatcher', state: 'idle', project: 'tmux-og', crew: { name: '10-1' } })
   const w = (id: string, p: Partial<Run>) => run({ id, role: 'worker', crew: { name: '17-1' }, ...p })
-  const ops: OpsCrew[] = [{ crew: '17-1', queue: [{ id: 'q', title: 'next', after: [] }], holds: [], error: undefined }]
+  const ops: OpsCrew[] = [{ crew: '17-1', queue: [{ id: 'q', title: 'next', after: [] }], holds: [] }]
 
   it('groups a crew\'s live workers under its dispatcher, needs-you first, ended only counted', () => {
     const runs = [

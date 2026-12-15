@@ -55,8 +55,8 @@ export interface Capacity {
   slot_budget: number
   slot_weight: number
   slot_free: number
-  load1: number
-  cores: number
+  load1?: number
+  cores?: number
   load_over: boolean
   local_models: LocalModel[]
   gates: EngineGate[]
@@ -64,7 +64,7 @@ export interface Capacity {
 
 export interface OpsHost {
   name: string
-  online: boolean
+  online: boolean | null // null: crew has not probed the host
   peer?: boolean
   error?: string
 }
@@ -99,8 +99,9 @@ export interface Hold {
 export interface OpsCrew {
   crew: string
   queue: QueuedTask[]
+  queue_error?: string
   holds: Hold[]
-  error?: string
+  holds_error?: string
 }
 
 export interface Policy {

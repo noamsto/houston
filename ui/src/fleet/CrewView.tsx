@@ -5,7 +5,7 @@ import { bucket, countsLabel } from './crewsModel'
 import { DispatchView } from './DispatchView'
 import { agoLabel } from './format'
 import { crewShortId } from './fleetList'
-import { back } from './nav'
+import { back, onAppLink, openPage } from './nav'
 import { crewCards, holdLabel, settingsRows, workerMeta, workerTitle, type CrewCard } from './opsModel'
 import { dispatchHash, tabHash, useDispatchRoute } from './routes'
 import { useNow } from './useNow'
@@ -78,7 +78,8 @@ function CrewCardView({ card, now, onOpen }: { card: CrewCard; now: number; onOp
             <span className="ops-worker-meta">held · {holdLabel(h, nowSec)}</span>
           </div>
         ))}
-        {card.error && <div className="ops-muted">Queue: {card.error}</div>}
+        {card.queueError && <div className="ops-muted">Queue: {card.queueError}</div>}
+        {card.holdsError && <div className="ops-muted">Holds: {card.holdsError}</div>}
       </section>
       {card.queue.length > 0 && (
         <>
@@ -130,7 +131,7 @@ function RulesCard({ ops }: { ops: Ops | null }) {
           </div>
         )}
         <div className="ops-rows">
-          <a className="ops-link" href={dispatchHash({})}>Dispatch by hand…</a>
+          <a className="ops-link" href={dispatchHash({})} onClick={onAppLink(() => openPage(dispatchHash({})))}>Dispatch by hand…</a>
         </div>
       </section>
     </>

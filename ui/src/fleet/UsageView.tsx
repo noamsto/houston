@@ -71,7 +71,7 @@ function EngineCard({ e, gate, nowSec }: { e: EngineUsage; gate?: EngineGate; no
           {e.name}
           {e.plan && <span className="ops-plan">{e.plan}</span>}
         </h2>
-        <span className={`ops-verdict ${verdict}`}>{VERDICT_LABEL[verdict]}</span>
+        {verdict && <span className={`ops-verdict ${verdict}`}>{VERDICT_LABEL[verdict]}</span>}
       </div>
       {e.limit_reached && (
         <div className="ops-limit">
@@ -92,6 +92,11 @@ function EngineCard({ e, gate, nowSec }: { e: EngineUsage; gate?: EngineGate; no
   )
 }
 
+function HostReach({ host }: { host: OpsHost }) {
+  if (host.online === null) return <span className="ops-muted">not probed</span>
+  return <span className={host.online ? 'ops-ok' : 'ops-over'} title={host.error}>{host.online ? 'reachable' : 'unreachable'}</span>
+}
+
 function CapacityCard({ capacity, hosts }: { capacity?: Capacity; hosts: OpsHost[] }) {
   return (
     <section className="ops-card" aria-label="capacity">
@@ -102,12 +107,14 @@ function CapacityCard({ capacity, hosts }: { capacity?: Capacity; hosts: OpsHost
             <span>Worker slots</span>
             <span>{capacity.slot_weight} of {capacity.slot_budget} in use · {capacity.slot_free} free</span>
           </div>
-          <div className="ops-row">
-            <span>Load</span>
-            <span className={capacity.load_over ? 'ops-over' : undefined}>
-              {capacity.load1.toFixed(1)} on {capacity.cores} cores{capacity.load_over ? ' · over' : ''}
-            </span>
-          </div>
+          {capacity.load1 !== undefined && (
+            <div className="ops-row">
+              <span>Load</span>
+              <span className={capacity.load_over ? 'ops-over' : undefined}>
+                {capacity.load1.toFixed(1)}{capacity.cores !== undefined ? ` on ${capacity.cores} cores` : ''}{capacity.load_over ? ' · over' : ''}
+              </span>
+            </div>
+          )}
           {capacity.local_models.map((m) => (
             <div className="ops-row" key={m.id}>
               <span className="ops-mono">{m.id.replace(/^[^/]+\//, '')}</span>
@@ -121,7 +128,7 @@ function CapacityCard({ capacity, hosts }: { capacity?: Capacity; hosts: OpsHost
           {hosts.map((h) => (
             <div className="ops-row" key={h.name}>
               <span>{h.name}{h.peer ? ' (peer)' : ''}</span>
-              <span className={h.online ? 'ops-ok' : 'ops-over'} title={h.error}>{h.online ? 'reachable' : 'unreachable'}</span>
+              <HostReach host={h} />
             </div>
           ))}
         </div>

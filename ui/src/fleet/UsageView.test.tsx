@@ -42,7 +42,7 @@ const ops: Ops = {
     local_models: [{ id: 'lemonade/Qwen4', max_concurrent: 1, in_use: 0 }],
     gates: [{ engine: 'claude', in_budget: true, limit_reached: false, hot_windows: [] }],
   },
-  hosts: [{ name: 'mbp', online: false, error: 'ssh: connect' }],
+  hosts: [{ name: 'mbp', online: false, error: 'ssh: connect' }, { name: 'nas', online: null }],
   crews: [],
   policies: [],
 }
@@ -84,6 +84,8 @@ describe('UsageBody', () => {
     expect(pi.getByText('46.7% of the month elapsed')).toBeTruthy()
     expect(pi.getByText('pi projected $75.02 at month end, over the $50.00 monthly target')).toBeTruthy()
     expect(pi.getByRole('img', { name: 'month: 70.1% used' })).toBeTruthy()
+    // crew's capacity read names no gate for pi, so houston claims no verdict.
+    expect(card('pi').querySelector('.ops-verdict')).toBeNull()
   })
 
   it('collapses a disabled engine and lists capacity and hosts', () => {
@@ -94,6 +96,7 @@ describe('UsageBody', () => {
     expect(cap.getByText('8 of 16 in use · 8 free')).toBeTruthy()
     expect(cap.getByText('Qwen4')).toBeTruthy()
     expect(cap.getByText('unreachable')).toBeTruthy()
+    expect(cap.getByText('not probed')).toBeTruthy()
   })
 
   it('keeps the other sections when one crew read failed', () => {

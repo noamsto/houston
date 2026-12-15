@@ -169,6 +169,39 @@ func TestOpsSectionErrorsStayLocal(t *testing.T) {
 	}
 }
 
+func TestOpsHoldsFailureKeepsTheQueue(t *testing.T) {
+	f := &opsFake{fail: map[string]bool{"hold": true}}
+	s := newOpsServer(t, f, dispatcherDeltas("%1", "17-1", "/repo/houston", "houston", false)...)
+
+	_, body := getOps(t, s)
+	if len(body.Crews) != 1 {
+		t.Fatalf("crews %+v", body.Crews)
+	}
+	c := body.Crews[0]
+	if len(c.Queue) != 1 || c.QueueError != "" || c.HoldsError != "holds unavailable" {
+		t.Errorf("crew %+v, want the queue kept and only the holds marked unavailable", c)
+	}
+}
+
+func TestOpsPoliciesPerRepoNotPerName(t *testing.T) {
+	f := &opsFake{}
+	deltas := dispatcherDeltas("%1", "17-1", "/org-a/api", "api", false)
+	deltas = append(deltas, dispatcherDeltas("%2", "18-1", "/org-b/api", "api", false)...)
+	s := newOpsServer(t, f, deltas...)
+
+	_, body := getOps(t, s)
+	var dirs []string
+	for _, argv := range f.argvs() {
+		if len(argv) > 1 && argv[1] == "policy" {
+			dirs = append(dirs, argv[0])
+		}
+	}
+	slices.Sort(dirs)
+	if !slices.Equal(dirs, []string{"/org-a/api", "/org-b/api"}) || len(body.Policies) != 2 {
+		t.Errorf("policy reads in %v (%d groups), want one per repo even when the names match", dirs, len(body.Policies))
+	}
+}
+
 func TestOpsNeedsCrew(t *testing.T) {
 	s := newOpsServer(t, &opsFake{})
 	s.crewCLI = nil

@@ -131,7 +131,8 @@ func DecodeUsage(b []byte) (Usage, error) {
 		names[n] = true
 	}
 	for _, n := range sortedKeys(names) {
-		e := Engine{Name: n, Enabled: doc.Enabled[n], Windows: []Window{}}
+		// crew's null enabled map means every engine is enabled.
+		e := Engine{Name: n, Enabled: doc.Enabled == nil || doc.Enabled[n], Windows: []Window{}}
 		if d := engines[n]; d != nil {
 			fillEngine(&e, d)
 		}
@@ -183,8 +184,8 @@ type Capacity struct {
 	SlotBudget  int          `json:"slot_budget"`
 	SlotWeight  int          `json:"slot_weight"`
 	SlotFree    int          `json:"slot_free"`
-	Load1       float64      `json:"load1"`
-	Cores       int          `json:"cores"`
+	Load1       *float64     `json:"load1,omitempty"`
+	Cores       *int         `json:"cores,omitempty"`
 	LoadOver    bool         `json:"load_over"`
 	LocalModels []LocalModel `json:"local_models"`
 	Gates       []EngineGate `json:"gates"`
@@ -204,21 +205,24 @@ type EngineGate struct {
 }
 
 type Host struct {
-	Name   string `json:"name"`
-	Online bool   `json:"online"`
+	Name string `json:"name"`
+	// Online is crew's reach probe: null when no probe has run.
+	Online *bool  `json:"online"`
 	Peer   bool   `json:"peer,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
 
 type fleetDoc struct {
 	SchemaVersion int `json:"schema_version"`
-	Capacity      *struct {
-		Budget      int          `json:"budget"`
-		Weight      int          `json:"weight"`
-		Free        int          `json:"free"`
-		Load1       float64      `json:"load1"`
-		Cores       int          `json:"cores"`
-		LoadOver    bool         `json:"load_over"`
+	// Capacity's figures are null when crew's fleet status read failed; the
+	// reason is then in Errors.
+	Capacity *struct {
+		Budget      *int         `json:"budget"`
+		Weight      *int         `json:"weight"`
+		Free        *int         `json:"free"`
+		Load1       *float64     `json:"load1"`
+		Cores       *int         `json:"cores"`
+		LoadOver    *bool        `json:"load_over"`
 		LocalModels []LocalModel `json:"local_models"`
 		Engines     []EngineGate `json:"engines"`
 	} `json:"capacity"`
@@ -226,10 +230,11 @@ type fleetDoc struct {
 		Name  string `json:"name"`
 		Peer  bool   `json:"peer"`
 		Reach struct {
-			Online bool    `json:"online"`
+			Online *bool   `json:"online"`
 			Error  *string `json:"error"`
 		} `json:"reach"`
 	} `json:"hosts"`
+	Errors []string `json:"errors"`
 }
 
 // FetchCapacity reads crew dash's fleet view for capacity and hosts.
@@ -254,8 +259,12 @@ func DecodeCapacity(b []byte) (*Capacity, []Host, error) {
 		hosts = append(hosts, Host{Name: h.Name, Online: h.Reach.Online, Peer: h.Peer, Error: headLine(deref(h.Reach.Error))})
 	}
 	c := doc.Capacity
-	if c == nil {
-		return nil, hosts, nil
+	if c == nil || c.Budget == nil || c.Weight == nil || c.Free == nil {
+		reason := "no capacity figures"
+		if len(doc.Errors) > 0 {
+			reason = headLine(doc.Errors[0])
+		}
+		return nil, hosts, fmt.Errorf("fleet view: %s", reason)
 	}
 	gates := c.Engines
 	for i := range gates {
@@ -264,12 +273,12 @@ func DecodeCapacity(b []byte) (*Capacity, []Host, error) {
 		}
 	}
 	return &Capacity{
-		SlotBudget:  c.Budget,
-		SlotWeight:  c.Weight,
-		SlotFree:    c.Free,
+		SlotBudget:  *c.Budget,
+		SlotWeight:  *c.Weight,
+		SlotFree:    *c.Free,
 		Load1:       c.Load1,
 		Cores:       c.Cores,
-		LoadOver:    c.LoadOver,
+		LoadOver:    c.LoadOver != nil && *c.LoadOver,
 		LocalModels: nonNilSlice(c.LocalModels),
 		Gates:       nonNilSlice(gates),
 	}, hosts, nil

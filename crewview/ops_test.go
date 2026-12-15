@@ -89,6 +89,19 @@ func TestDecodeUsage(t *testing.T) {
 	}
 }
 
+func TestDecodeUsageNullEnabled(t *testing.T) {
+	doc := `{"schema_version":1,"report":{"engines":{"claude":{"windows":[]},"pi":{"windows":[]}}},"enabled":null}`
+	u, err := DecodeUsage([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range u.Engines {
+		if !e.Enabled {
+			t.Errorf("%s disabled; crew's null enabled map means every engine is enabled", e.Name)
+		}
+	}
+}
+
 func TestDecodeUsageErrors(t *testing.T) {
 	for name, doc := range map[string]string{
 		"schema":   `{"schema_version":2,"report":null}`,
@@ -112,7 +125,8 @@ const fleetFixture = `{
     "local_models": [{"id": "lemonade/Q", "max_concurrent": 1, "in_use": 0}],
     "engines": [{"engine": "cursor", "in_budget": false, "hot_windows": ["7d"], "limit_reached": true},
                 {"engine": "pi", "in_budget": true, "hot_windows": null, "limit_reached": false}]},
-  "hosts": [{"name": "mbp", "ssh": "mbp", "peer": false, "reach": {"source": "ssh", "online": false, "error": "ssh: connect\ndetail"}}]
+  "hosts": [{"name": "mbp", "ssh": "mbp", "peer": false, "reach": {"source": "ssh", "online": false, "error": "ssh: connect\ndetail"}},
+            {"name": "nas", "peer": false, "reach": {}}]
 }`
 
 func TestDecodeCapacity(t *testing.T) {
@@ -123,7 +137,7 @@ func TestDecodeCapacity(t *testing.T) {
 	if c == nil {
 		t.Fatal("no capacity")
 	}
-	if c.SlotBudget != 16 || c.SlotWeight != 8 || c.SlotFree != 8 || c.Cores != 32 || c.Load1 != 1.87 {
+	if c.SlotBudget != 16 || c.SlotWeight != 8 || c.SlotFree != 8 || c.Cores == nil || *c.Cores != 32 || c.Load1 == nil || *c.Load1 != 1.87 {
 		t.Errorf("capacity %+v", c)
 	}
 	if len(c.LocalModels) != 1 || c.LocalModels[0].MaxConcurrent != 1 {
@@ -132,8 +146,26 @@ func TestDecodeCapacity(t *testing.T) {
 	if len(c.Gates) != 2 || c.Gates[0].InBudget || !c.Gates[0].LimitReached || c.Gates[1].HotWindows == nil {
 		t.Errorf("gates %+v", c.Gates)
 	}
-	if len(hosts) != 1 || hosts[0].Online || hosts[0].Error != "ssh: connect" {
+	if len(hosts) != 2 || hosts[0].Online == nil || *hosts[0].Online || hosts[0].Error != "ssh: connect" {
 		t.Errorf("hosts %+v", hosts)
+	}
+	if hosts[1].Online != nil {
+		t.Errorf("an unprobed host is unknown, not offline: %+v", hosts[1])
+	}
+}
+
+// When crew's fleet status read fails, crew keeps the capacity object with
+// null figures and names the failure in errors: that is no capacity, not a
+// machine with zero slots.
+func TestDecodeCapacityNullFigures(t *testing.T) {
+	doc := `{"schema_version":1,"capacity":{"budget":null,"weight":null,"free":null,"load1":null,"cores":null,"load_over":null,"engines":[]},
+	  "hosts":[{"name":"mbp","reach":{"online":true}}],"errors":["fleet status: exit 1\nmore"]}`
+	c, hosts, err := DecodeCapacity([]byte(doc))
+	if c != nil || err == nil || !strings.Contains(err.Error(), "fleet status: exit 1") || strings.Contains(err.Error(), "more") {
+		t.Fatalf("capacity %+v err %v, want none and crew's first error line", c, err)
+	}
+	if len(hosts) != 1 || hosts[0].Online == nil || !*hosts[0].Online {
+		t.Errorf("hosts %+v, want kept beside the capacity failure", hosts)
 	}
 }
 
