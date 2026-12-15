@@ -111,6 +111,18 @@ describe('MobileShell composer focus', () => {
     composer.remove()
   })
 
+  it('clears when the focused composer is removed without a blur event', () => {
+    fakeVisualViewport(window.innerHeight)
+    const { shell, field, composer } = renderChat(true)
+    act(() => field.focus())
+    expect(shell.classList.contains('keyboard-open')).toBe(true)
+    act(() => {
+      composer.remove()
+      fireEvent.pointerDown(document.body)
+    })
+    expect(shell.classList.contains('keyboard-open')).toBe(false)
+  })
+
   it('leaves the tab bar alone on a fine pointer', () => {
     fakeVisualViewport(window.innerHeight)
     const { shell, field, composer } = renderChat(false)

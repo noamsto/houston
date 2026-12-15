@@ -1302,12 +1302,18 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   padding: 0 12px;
   cursor: pointer;
 }
-.chat-pending-input { position: relative; display: flex; align-items: center; gap: 8px; padding: 2px 8px; border: 1px solid var(--border, currentColor); border-radius: 8px; }
-/* Visually hidden: one row keeps the transcript tall; the pre's title and the buttons carry the meaning. */
-.chat-pending-input-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.chat-pending-input-text { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-family: inherit; }
-.chat-pending-input-choice { flex: none; display: flex; gap: 4px; }
-.chat-pending-input-choice .composer-btn { padding: 0 8px; font-size: 12px; }
+.chat-pending-input { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--border, currentColor); border-radius: 8px; }
+.chat-pending-input-label { font-size: 12px; opacity: 0.7; }
+.chat-pending-input-text { margin: 0; max-height: 96px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; font-family: inherit; }
+.chat-pending-input-choice { display: flex; gap: 6px; }
+.chat-pending-input-choice .composer-btn { flex: 1; }
+/* Phone: one row keeps the transcript tall. The label stays in the DOM but is
+   visually hidden; the pre's title and the buttons carry the meaning. */
+.shell .chat-pending-input { position: relative; flex-direction: row; align-items: center; gap: 8px; padding: 2px 8px; }
+.shell .chat-pending-input-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; opacity: 1; }
+.shell .chat-pending-input-text { flex: 1; min-width: 0; max-height: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shell .chat-pending-input-choice { flex: none; gap: 4px; }
+.shell .chat-pending-input-choice .composer-btn { flex: none; padding: 0 8px; font-size: 12px; }
 
 
 /* Driving mode (phone landscape is not the target; portrait is). A modal <dialog>:
