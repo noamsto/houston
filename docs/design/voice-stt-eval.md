@@ -92,6 +92,63 @@ For zero GPU memory footprint (NPU-only, 3.42s median):
   -transcribe-model whisper-v3-turbo-FLM
 ```
 
+## Round 2: Live
+
+Round 2 evaluates Gemini's bidirectional WebSocket Live API (`BidiGenerateContent` via `LiveBackend` in `internal/stteval/live.go`) against the top Round 1 batch baselines on a freshly synthesized 18-clip corpus (same 15 prompts + 3 noisy variants at 10 dB SNR).
+
+- **Machine-readable summary**: [voice-stt-eval-round2.json](voice-stt-eval-round2.json)
+- **Per-clip audio & raw outputs**: [voice-stt-eval-round2-clips.md](voice-stt-eval-round2-clips.md) (playable 32 kbps mono `.m4a` clips and unnormalized `Hyp` transcripts for all 9 backends)
+
+### Results (Fresh 18-Clip Corpus)
+
+| Backend | Kind | Clips | Median (p50) | p90 | After-Stop (p50 / p90) | Setup (p50) | CER (all / clean / noisy) | WER | Tech Words | Cost / min |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `live:gemini-3.5-transcribe-live` | live | 18/18 | 4.682s | 5.023s | 0.418s / 0.473s | 0.097s | 14.8% / 16.1% / 7.9% | 23.8% | 32/54 (59%) | $0.0053 |
+| `live:gemini-3.8-live` | live | 18/18 | 5.353s | 6.147s | 0.312s / 0.340s | 0.232s | 20.1% / 21.7% / 11.8% | 30.2% | 24/54 (44%) | $0.0045 |
+| `live:gemini-transcribe-live-1` | live | 18/18 | 4.961s | 7.077s | 0.469s / 2.816s | 0.107s | 20.5% / 20.5% / 20.4% | 29.2% | 22/54 (41%) | $0.0064 |
+| `live:gemini-3.1-flash-live-preview` | live | 18/18 | 5.490s | 7.916s | 0.341s / 0.375s | 0.101s | 25.3% / 26.9% / 17.1% | 37.1% | 22/54 (41%) | $0.0045 |
+| `live:gemini-4-live` | live | 18/18 | 6.068s | 7.898s | 0.300s / 0.368s | 0.231s | 26.1% / 24.4% / 34.9% | 39.1% | 16/54 (30%) | $0.0045 |
+| `live:gemini-2.5-flash-native-audio-latest` | live | 18/18 | 7.773s | 8.581s | 0.492s / 1.727s | 0.104s | 38.1% / 39.4% / 31.6% | 50.0% | 4/54 (7%) | $0.0045 |
+| `gemini:gemini-3.8-flash` | batch | 18/18 | 4.488s | 7.893s | — | — | 8.7% / 8.9% / 7.9% | 11.9% | 42/54 (78%) | $0.0020 |
+| `gemini:gemini-4-hydrogen:low` | batch | 18/18 | 2.469s | 3.208s | — | — | 8.7% / 10.5% / 0.0% | 10.9% | 41/54 (76%) | $0.0045 |
+| `openai:Whisper-Large-v3-Turbo` | batch | 18/18 | 0.449s | 0.462s | — | — | 23.4% / 24.5% / 17.8% | 36.6% | 16/54 (30%) | $0.0000 |
+
+- **Excluded / failed Live models**: `live:gemini-3.8-live-extended-thinking` rejected setup without a thinking level (`Thinking level must be specified for this model`). `live:gemini-robotics-er-2-streaming-preview` and `*-live-translate*` were skipped as non-dictation models.
+- **Qualitative notes**: `live:gemini-3.5-transcribe-live` was the clearest Live winner (14.8% CER, 32/54 tech words), though it occasionally leaked non-Hebrew script characters (`ותדخود` in `p03`, `ס้วס` in `p10`). `live:gemini-2.5-flash-native-audio-latest` returned an empty transcript on `p11` and kept only 4/54 tech terms.
+
+### Latency Semantics (`after_stop` vs. Batch) & Window Variance
+
+- **`after_stop` vs. batch total latency**: `stteval` streams 16 kHz mono PCM in real-time 100 ms chunks, so a Live backend's total `p50` (4.68–7.77s) includes the audio clip duration itself. **`after_stop`** measures the wait from the last audio chunk sent to the final `inputTranscription` frame (0.300–0.492s median across Live models), which is the true perceived post-speech wait once a session is open—directly comparable to batch total `p50`, where upload and transcription begin only after the user stops speaking.
+- **`setup` time**: `setup` (0.097–0.232s median) covers `setupComplete` after the setup frame. `stteval` opens a fresh WebSocket per clip; in production, a persistent or pre-warmed socket pays `setup` once per session.
+- **Cloud latency variance across windows**: `gemini:gemini-4-hydrogen:low` dropped from 21.10s p50 (42.87s p90) in Round 1 to **2.469s p50 (3.208s p90)** in this Round 2 measurement window, confirming that Round 1 captured a severe upstream tail spike on that model while `gemini:gemini-3.8-flash` stayed steady around ~4.2–4.5s p50.
+
+### Cloud Cost Comparison
+
+From Google's public Gemini API pricing page (`https://ai.google.dev/gemini-api/docs/pricing`, **date read: 2026-12-15**), assuming 25 audio tokens/sec (1,500 audio tokens/min):
+
+- **`live:gemini-3.5-transcribe-live`**: ~$0.0053/min ($3.50/1M audio input tokens)
+- **`live:gemini-transcribe-live-1`**: ~$0.0064/min ($2.50/1M audio input + $15.00/1M text output at ~175 tok/min)
+- **`live:gemini-4-live`**, **`live:gemini-3.8-live`**, **`live:gemini-3.1-flash-live-preview`**, **`live:gemini-2.5-flash-native-audio-latest`**: ~$0.0045/min audio input ($3.00/1M audio input tokens; Live sessions also bill silence while the WebSocket is open)
+- **`gemini:gemini-3.8-flash`**: ~$0.002/min ($0.75/1M multimodal input + $3.75–$4.50/1M text output)
+- **`gemini:gemini-4-hydrogen:low`**: ~$0.0045/min ($1.50/1M input + $7.50/1M output including thinking)
+- **`openai:Whisper-Large-v3-Turbo`**: $0.00/min (local GPU via lemonade)
+
+### Recommendation: Stay on Batch Gemini (Do Not Build Live Yet)
+
+Building a Live dictation path in Houston would require non-trivial client and server plumbing:
+
+1. Phone browser WebSocket streaming with continuous 16 kHz mono PCM capture (`AudioWorklet` / `MediaStreamTrackProcessor`) instead of one-shot `MediaRecorder` upload.
+2. Proxying the bidirectional WebSocket through the Houston server to `BidiGenerateContent` (so API keys stay server-side) with session lifecycle and idle/silence management.
+3. Partial-transcript streaming and reconciliation in the composer UI (handling incremental `inputTranscription` fragments and cursor/draft updates).
+
+Against that complexity cost, Round 2 shows a clear accuracy regression and higher recurring spend:
+
+- **Latency**: Live wins on post-speech wait (`0.30–0.49s` `after_stop` p50 vs. `2.47–4.49s` batch p50), though local GPU Whisper already hits `0.45s` batch p50 if sub-second speed is needed.
+- **Accuracy**: Even the best Live model (`live:gemini-3.5-transcribe-live`) scores **14.8% CER / 59% tech words**, roughly 1.7× the error rate of batch Gemini (`gemini:gemini-3.8-flash` and `gemini:gemini-4-hydrogen:low` at **8.7% CER / 76–78% tech words**). In Gemini Live, `inputAudioTranscription` runs independently of `systemInstruction` and does not follow Houston's English vocabulary glossary, so terms like `tmux`, `Houston`, `worktree`, and `rebase` frequently fall back to Hebrew transliteration or drift.
+- **Cost**: Live models cost ~$0.0045–$0.0064/min (**~2–3×** `gemini-3.8-flash` at ~$0.002/min), and open sockets continue billing audio input tokens during pauses/silence.
+
+**Decision**: Stay on batch Gemini (`gemini-3.8-flash` with `thinking=""` recommended) rather than building Live WebSocket plumbing, unless Google adds glossary/prompt steering directly to `inputAudioTranscription`.
+
 ## 6. Reproducibility
 
 Run the `stteval` tool (`cmd/stteval/main.go`) using a temporary directory outside the repository. Ensure `$HOUSTON_GEMINI_KEY` is exported (or pass `-gemini-key-file`):
@@ -104,6 +161,7 @@ go run -tags tools ./cmd/stteval list-models
 go run -tags tools ./cmd/stteval generate \
   -dir $eval_dir
 
+# Round 1 (batch backends)
 go run -tags tools ./cmd/stteval eval \
   -dir $eval_dir \
   -backend gemini:gemini-3.8-flash \
@@ -112,4 +170,18 @@ go run -tags tools ./cmd/stteval eval \
   -backend gemini:gemini-3.5-flash-lite \
   -backend openai:Whisper-Large-v3-Turbo \
   -backend openai:whisper-v3-turbo-FLM
+
+# Round 2 (Gemini Live + batch baselines, with JSON export)
+go run -tags tools ./cmd/stteval eval \
+  -dir $eval_dir \
+  -json-out $eval_dir/round2.json \
+  -backend live:gemini-3.5-transcribe-live \
+  -backend live:gemini-3.8-live \
+  -backend live:gemini-transcribe-live-1 \
+  -backend live:gemini-3.1-flash-live-preview \
+  -backend live:gemini-4-live \
+  -backend live:gemini-2.5-flash-native-audio-latest \
+  -backend gemini:gemini-3.8-flash \
+  -backend gemini:gemini-4-hydrogen:low \
+  -backend openai:Whisper-Large-v3-Turbo
 ```

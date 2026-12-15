@@ -898,15 +898,22 @@ type stubEvalBackend struct {
 	name      string
 	model     string
 	thinking  string
+	kind      string
 	noThink   bool
 	calls     int
 	warmup    int
 	failAfter int
 }
 
-func (s *stubEvalBackend) Name() string            { return s.name }
-func (s *stubEvalBackend) Model() string           { return s.model }
-func (s *stubEvalBackend) Thinking() string        { return s.thinking }
+func (s *stubEvalBackend) Name() string     { return s.name }
+func (s *stubEvalBackend) Model() string    { return s.model }
+func (s *stubEvalBackend) Thinking() string { return s.thinking }
+func (s *stubEvalBackend) Kind() string {
+	if s.kind != "" {
+		return s.kind
+	}
+	return "batch"
+}
 func (s *stubEvalBackend) NoThinkingLatched() bool { return s.noThink }
 
 func (s *stubEvalBackend) Transcribe(_ context.Context, _ []byte, _ string) (TranscribeResult, error) {
@@ -1042,12 +1049,19 @@ func assertFloatClose(t *testing.T, name string, got, want float64) {
 
 type funcEvalBackend struct {
 	name       string
+	kind       string
 	transcribe func(ctx context.Context, clip []byte, mediaType string) (TranscribeResult, error)
 }
 
-func (f *funcEvalBackend) Name() string            { return f.name }
-func (f *funcEvalBackend) Model() string           { return "test-model" }
-func (f *funcEvalBackend) Thinking() string        { return "" }
+func (f *funcEvalBackend) Name() string     { return f.name }
+func (f *funcEvalBackend) Model() string    { return "test-model" }
+func (f *funcEvalBackend) Thinking() string { return "" }
+func (f *funcEvalBackend) Kind() string {
+	if f.kind != "" {
+		return f.kind
+	}
+	return "batch"
+}
 func (f *funcEvalBackend) NoThinkingLatched() bool { return false }
 func (f *funcEvalBackend) Transcribe(ctx context.Context, clip []byte, mediaType string) (TranscribeResult, error) {
 	return f.transcribe(ctx, clip, mediaType)
@@ -1233,6 +1247,129 @@ func TestFormatMarkdownMissingData(t *testing.T) {
 	} {
 		if !strings.Contains(md, wantRow) {
 			t.Errorf("FormatMarkdown missing row %q:\n%s", wantRow, md)
+		}
+	}
+}
+
+func TestEvaluateAndFormatMarkdownLive(t *testing.T) {
+	dir := t.TempDir()
+	wav := buildTestWAV(24000, 240, func(i int) int16 { return int16(i) })
+	for _, name := range []string{"c1.wav", "c2.wav", "c3.wav"} {
+		if err := os.WriteFile(filepath.Join(dir, name), wav, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	m := &Manifest{
+		Version: 1,
+		Clips: []Clip{
+			{ID: "c1", File: "c1.wav", Text: "שלום PR", TechWords: []string{"PR"}, Noisy: false},
+			{ID: "c2", File: "c2.wav", Text: "תעשה merge", TechWords: []string{"merge"}, Noisy: true},
+			{ID: "c3", File: "c3.wav", Text: "בדיקה", Noisy: false},
+		},
+	}
+
+	var liveCalls int
+	liveBackend := &funcEvalBackend{
+		name: "gemini-live:test",
+		kind: "live",
+		transcribe: func(_ context.Context, _ []byte, _ string) (TranscribeResult, error) {
+			liveCalls++
+			switch liveCalls {
+			case 1:
+				return TranscribeResult{
+					Text:      "שלום ה-PR!",
+					Total:     400 * time.Millisecond,
+					Setup:     100 * time.Millisecond,
+					AfterStop: 150 * time.Millisecond,
+				}, nil
+			case 2:
+				return TranscribeResult{
+					Text:      "תעשה Merge",
+					Total:     600 * time.Millisecond,
+					Setup:     200 * time.Millisecond,
+					AfterStop: 300 * time.Millisecond,
+				}, nil
+			default:
+				return TranscribeResult{
+					Text:      "בדיקה",
+					Total:     500 * time.Millisecond,
+					Setup:     120 * time.Millisecond,
+					AfterStop: 200 * time.Millisecond,
+				}, nil
+			}
+		},
+	}
+
+	batchBackend := &funcEvalBackend{
+		name: "gemini:batch",
+		kind: "batch",
+		transcribe: func(_ context.Context, _ []byte, _ string) (TranscribeResult, error) {
+			return TranscribeResult{
+				Text:      "שלום PR",
+				Total:     250 * time.Millisecond,
+				Setup:     99 * time.Millisecond,
+				AfterStop: 88 * time.Millisecond,
+			}, nil
+		},
+	}
+
+	failedBackend := &funcEvalBackend{
+		name: "failed-live",
+		kind: "live",
+		transcribe: func(_ context.Context, _ []byte, _ string) (TranscribeResult, error) {
+			return TranscribeResult{}, errors.New("boom")
+		},
+	}
+
+	summaries, err := Evaluate(context.Background(), dir, m, []Backend{liveBackend, batchBackend, failedBackend}, 0)
+	if err != nil {
+		t.Fatalf("Evaluate error = %v", err)
+	}
+	if len(summaries) != 3 {
+		t.Fatalf("len(summaries) = %d, want 3", len(summaries))
+	}
+
+	liveSum := summaries[0]
+	if liveSum.Kind != "live" {
+		t.Errorf("liveSum.Kind = %q, want %q", liveSum.Kind, "live")
+	}
+	// AfterStop values: 150ms, 200ms, 300ms -> p50=200ms, p90=300ms.
+	// Setup values: 100ms, 120ms, 200ms -> p50=120ms.
+	if liveSum.AfterStopP50 != 200*time.Millisecond || liveSum.AfterStopP90 != 300*time.Millisecond {
+		t.Errorf("live AfterStop percentiles = (%v, %v), want (200ms, 300ms)", liveSum.AfterStopP50, liveSum.AfterStopP90)
+	}
+	if liveSum.SetupP50 != 120*time.Millisecond {
+		t.Errorf("live SetupP50 = %v, want 120ms", liveSum.SetupP50)
+	}
+	if liveSum.Results[0].NormHyp != "שלום ה pr" {
+		t.Errorf("Results[0].NormHyp = %q, want %q", liveSum.Results[0].NormHyp, "שלום ה pr")
+	}
+	if liveSum.Results[0].Setup != 100*time.Millisecond || liveSum.Results[0].AfterStop != 150*time.Millisecond {
+		t.Errorf("Results[0] timing = (Setup=%v, AfterStop=%v), want (100ms, 150ms)", liveSum.Results[0].Setup, liveSum.Results[0].AfterStop)
+	}
+
+	batchSum := summaries[1]
+	if batchSum.Kind != "batch" {
+		t.Errorf("batchSum.Kind = %q, want %q", batchSum.Kind, "batch")
+	}
+	if batchSum.AfterStopP50 != 0 || batchSum.AfterStopP90 != 0 || batchSum.SetupP50 != 0 {
+		t.Errorf("batch percentiles = (%v, %v, %v), want all zero", batchSum.AfterStopP50, batchSum.AfterStopP90, batchSum.SetupP50)
+	}
+	if batchSum.Results[0].NormHyp != "שלום pr" {
+		t.Errorf("batch Results[0].NormHyp = %q, want %q", batchSum.Results[0].NormHyp, "שלום pr")
+	}
+
+	md := FormatMarkdown(summaries)
+	for _, wantSub := range []string{
+		"| Backend | Clips (ok/total) | Median (p50) | p90 | After-Stop (p50 / p90) | Setup (p50) | CER (all / clean / noisy) | WER | English Tech Words |",
+		"| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+		"| gemini-live:test | 3/3 | 500ms | 600ms | 200ms / 300ms | 120ms |",
+		"| gemini:batch | 3/3 | 250ms | 250ms | — | — |",
+		"| failed-live | 0/3 | — | — | — / — | — | — / — / — | — | — |",
+	} {
+		if !strings.Contains(md, wantSub) {
+			t.Errorf("FormatMarkdown missing %q:\n%s", wantSub, md)
 		}
 	}
 }

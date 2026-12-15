@@ -146,9 +146,12 @@ type ClipResult struct {
 	Noisy      bool
 	Ref        string
 	Hyp        string
+	NormHyp    string
 	Latency    time.Duration
 	Encode     time.Duration
 	Upstream   time.Duration
+	Setup      time.Duration
+	AfterStop  time.Duration
 	CER        float64
 	WER        float64
 	TechHits   int
@@ -162,6 +165,7 @@ type BackendSummary struct {
 	Name              string
 	Model             string
 	Thinking          string
+	Kind              string
 	NoThinkingLatched bool
 	TotalClips        int
 	Succeeded         int
@@ -171,6 +175,9 @@ type BackendSummary struct {
 	WarmupErrors      int
 	P50               time.Duration
 	P90               time.Duration
+	AfterStopP50      time.Duration
+	AfterStopP90      time.Duration
+	SetupP50          time.Duration
 	CER               float64
 	CleanCER          float64
 	NoisyCER          float64
@@ -182,18 +189,34 @@ type BackendSummary struct {
 
 // FormatMarkdown renders a Markdown comparison table across backend summaries.
 func FormatMarkdown(summaries []BackendSummary) string {
+	hasLive := slices.ContainsFunc(summaries, func(s BackendSummary) bool { return s.Kind == "live" })
 	var b strings.Builder
-	b.WriteString("| Backend | Clips (ok/total) | Median (p50) | p90 | CER (all / clean / noisy) | WER | English Tech Words |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+	if hasLive {
+		b.WriteString("| Backend | Clips (ok/total) | Median (p50) | p90 | After-Stop (p50 / p90) | Setup (p50) | CER (all / clean / noisy) | WER | English Tech Words |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	} else {
+		b.WriteString("| Backend | Clips (ok/total) | Median (p50) | p90 | CER (all / clean / noisy) | WER | English Tech Words |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- |\n")
+	}
 	for _, s := range summaries {
 		if s.Succeeded == 0 {
-			fmt.Fprintf(
-				&b,
-				"| %s | %d/%d | — | — | — / — / — | — | — |\n",
-				s.Name,
-				s.Succeeded,
-				s.TotalClips,
-			)
+			if hasLive {
+				fmt.Fprintf(
+					&b,
+					"| %s | %d/%d | — | — | — / — | — | — / — / — | — | — |\n",
+					s.Name,
+					s.Succeeded,
+					s.TotalClips,
+				)
+			} else {
+				fmt.Fprintf(
+					&b,
+					"| %s | %d/%d | — | — | — / — / — | — | — |\n",
+					s.Name,
+					s.Succeeded,
+					s.TotalClips,
+				)
+			}
 			continue
 		}
 
@@ -211,20 +234,45 @@ func FormatMarkdown(summaries []BackendSummary) string {
 			techPct := float64(s.TechHits) / float64(s.TechTotal) * 100
 			techStr = fmt.Sprintf("%d/%d (%.0f%%)", s.TechHits, s.TechTotal, techPct)
 		}
-		fmt.Fprintf(
-			&b,
-			"| %s | %d/%d | %s | %s | %.1f%% / %s / %s | %.1f%% | %s |\n",
-			s.Name,
-			s.Succeeded,
-			s.TotalClips,
-			s.P50.Round(time.Millisecond),
-			s.P90.Round(time.Millisecond),
-			s.CER*100,
-			cleanCER,
-			noisyCER,
-			s.WER*100,
-			techStr,
-		)
+		if hasLive {
+			afterStopStr := "—"
+			setupStr := "—"
+			if s.Kind == "live" {
+				afterStopStr = fmt.Sprintf("%s / %s", s.AfterStopP50.Round(time.Millisecond), s.AfterStopP90.Round(time.Millisecond))
+				setupStr = s.SetupP50.Round(time.Millisecond).String()
+			}
+			fmt.Fprintf(
+				&b,
+				"| %s | %d/%d | %s | %s | %s | %s | %.1f%% / %s / %s | %.1f%% | %s |\n",
+				s.Name,
+				s.Succeeded,
+				s.TotalClips,
+				s.P50.Round(time.Millisecond),
+				s.P90.Round(time.Millisecond),
+				afterStopStr,
+				setupStr,
+				s.CER*100,
+				cleanCER,
+				noisyCER,
+				s.WER*100,
+				techStr,
+			)
+		} else {
+			fmt.Fprintf(
+				&b,
+				"| %s | %d/%d | %s | %s | %.1f%% / %s / %s | %.1f%% | %s |\n",
+				s.Name,
+				s.Succeeded,
+				s.TotalClips,
+				s.P50.Round(time.Millisecond),
+				s.P90.Round(time.Millisecond),
+				s.CER*100,
+				cleanCER,
+				noisyCER,
+				s.WER*100,
+				techStr,
+			)
+		}
 	}
 	return b.String()
 }

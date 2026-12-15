@@ -39,10 +39,12 @@ const (
 
 // TranscribeResult captures the output and timing breakdown of one transcription call.
 type TranscribeResult struct {
-	Text     string
-	Encode   time.Duration
-	Upstream time.Duration
-	Total    time.Duration
+	Text      string
+	Encode    time.Duration
+	Upstream  time.Duration
+	Total     time.Duration
+	Setup     time.Duration
+	AfterStop time.Duration
 }
 
 // Backend abstracts an STT provider evaluated by stteval.
@@ -50,6 +52,7 @@ type Backend interface {
 	Name() string
 	Model() string
 	Thinking() string
+	Kind() string
 	NoThinkingLatched() bool
 	Transcribe(ctx context.Context, clip []byte, mediaType string) (TranscribeResult, error)
 }
@@ -92,6 +95,8 @@ func (b *GeminiBackend) Name() string {
 func (b *GeminiBackend) Model() string { return b.model }
 
 func (b *GeminiBackend) Thinking() string { return b.thinking }
+
+func (b *GeminiBackend) Kind() string { return "batch" }
 
 func (b *GeminiBackend) NoThinkingLatched() bool { return b.noThinking.Load() }
 
@@ -192,6 +197,8 @@ func (b *OpenAIBackend) Name() string { return "openai:" + b.model }
 func (b *OpenAIBackend) Model() string { return b.model }
 
 func (b *OpenAIBackend) Thinking() string { return "" }
+
+func (b *OpenAIBackend) Kind() string { return "batch" }
 
 func (b *OpenAIBackend) NoThinkingLatched() bool { return false }
 
@@ -515,6 +522,7 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 			Name:       b.Name(),
 			Model:      b.Model(),
 			Thinking:   b.Thinking(),
+			Kind:       b.Kind(),
 			TotalClips: len(m.Clips),
 			Results:    make([]ClipResult, 0, len(m.Clips)),
 		}
@@ -539,6 +547,8 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 
 		var (
 			latencies                  []time.Duration
+			afterStops                 []time.Duration
+			setups                     []time.Duration
 			totalCEREdits, totalCERLen int
 			cleanCEREdits, cleanCERLen int
 			noisyCEREdits, noisyCERLen int
@@ -583,6 +593,10 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 
 			summary.Succeeded++
 			latencies = append(latencies, res.Total)
+			if b.Kind() == "live" {
+				afterStops = append(afterStops, res.AfterStop)
+				setups = append(setups, res.Setup)
+			}
 
 			cEdits, cLen := CER(clip.Text, res.Text)
 			wEdits, wLen := WER(clip.Text, res.Text)
@@ -610,9 +624,12 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 				Noisy:      clip.Noisy,
 				Ref:        clip.Text,
 				Hyp:        res.Text,
+				NormHyp:    NormalizeHebrew(res.Text),
 				Latency:    res.Total,
 				Encode:     res.Encode,
 				Upstream:   res.Upstream,
+				Setup:      res.Setup,
+				AfterStop:  res.AfterStop,
 				CER:        safeRatio(cEdits, cLen),
 				WER:        safeRatio(wEdits, wLen),
 				TechHits:   hits,
@@ -624,6 +641,11 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 		summary.NoThinkingLatched = b.NoThinkingLatched()
 		summary.P50 = Percentile(latencies, 50)
 		summary.P90 = Percentile(latencies, 90)
+		if b.Kind() == "live" {
+			summary.AfterStopP50 = Percentile(afterStops, 50)
+			summary.AfterStopP90 = Percentile(afterStops, 90)
+			summary.SetupP50 = Percentile(setups, 50)
+		}
 		summary.CER = safeRatio(totalCEREdits, totalCERLen)
 		summary.CleanCER = safeRatio(cleanCEREdits, cleanCERLen)
 		summary.NoisyCER = safeRatio(noisyCEREdits, noisyCERLen)
