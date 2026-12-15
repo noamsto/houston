@@ -227,11 +227,10 @@ export function NotificationsControl() {
     setError(null)
     const send = () => subscribe({ endpoint: active.endpoint, keys: active.keys, events: updated })
     // A lost response rejects like a refused one, and the store writes before
-    // it answers, so a failed POST may or may not have landed: the pre-toggle
-    // pair is no longer known. Sending the same pair again is safe either way,
-    // whereas omitting `events` would re-create a pruned row with both triggers
-    // on. If the retry fails too, the store's pair is unknown, but the device
-    // copy keeps the owner's choice for the next heal to send.
+    // it answers, so a failed POST may have landed. Re-sending the same pair is
+    // safe either way; omitting `events` would re-create a pruned row with both
+    // triggers on. If the retry fails too, the store's pair is unknown, but the
+    // device copy keeps the owner's choice for the next heal to send.
     void send()
       .catch(send)
       .then((echo) => {
