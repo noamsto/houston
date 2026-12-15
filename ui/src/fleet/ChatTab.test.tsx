@@ -2417,6 +2417,58 @@ describe('narration', () => {
       expect(JSON.parse(String(posts[0][1].body))).toEqual({ type: 'text', text: '[voice f] status please' })
     })
 
+    describe('talk with staged images', () => {
+      const talkSend = async (stage: boolean) => {
+        transcribe.enabled = true
+        vi.stubGlobal('navigator', {
+          ...navigator,
+          mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve({ getTracks: () => [{ stop: vi.fn() }] })) },
+        })
+        vi.stubGlobal('MediaRecorder', class {
+          static isTypeSupported = () => true
+          mimeType = 'audio/webm'
+          ondataavailable: ((e: { data: Blob }) => void) | null = null
+          onstop: (() => void) | null = null
+          start() {}
+          stop() {
+            this.ondataavailable?.({ data: new Blob(['audio']) })
+            this.onstop?.()
+          }
+        })
+        vi.mocked(transcribeClip).mockResolvedValue({ ok: true, text: 'look at this' })
+        const view = await renderReady({ crew: { name: 'c', super: true } }, { page: page('e1', turn) })
+        if (stage) {
+          fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } })
+          await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
+        }
+        fireEvent.click(await screen.findByRole('button', { name: /^Talk/ }))
+        await act(async () => {})
+        fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+        vi.useFakeTimers()
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        // Reading the image file takes real time.
+        vi.useRealTimers()
+        const inputs = () => (view.fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][])
+          .map((c) => JSON.parse(String(c[1].body)))
+        await waitFor(() => expect(inputs()).toHaveLength(1))
+        return inputs()
+      }
+
+      it('sends the transcript with the staged image as one image message and clears the image', async () => {
+        const bodies = await talkSend(true)
+        expect(bodies).toHaveLength(1)
+        expect(bodies[0]).toMatchObject({ type: 'image', text: '[voice] look at this' })
+        expect(bodies[0].images).toHaveLength(1)
+        expect(screen.queryByTestId('staged-image')).toBeNull()
+      })
+
+      it('sends text only when nothing is staged', async () => {
+        const bodies = await talkSend(false)
+        expect(bodies).toEqual([{ type: 'text', text: '[voice] look at this' }])
+      })
+    })
+
     it('marks the Listen toggle on and speaking while a clip plays', async () => {
       speech.enabled = true
       speech.part.mockResolvedValue(clip())

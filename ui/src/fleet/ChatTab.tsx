@@ -345,7 +345,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
 }) {
   const chatKey = `chat:${run.draft_key ?? run.id}`
   const [text, setText, clearIf, appended] = useComposerDraft(chatKey)
-  const { staged, stageFiles, stagePending, staging, remove, clear } = useStagedImage()
+  const { staged, stageFiles, stagePending, stageSettled, currentStaged, staging, remove, clear } = useStagedImage()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -353,7 +353,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
   const disabled = !run.caps.terminal
   const address: TerminalAddress = { kind: 'run', id: run.id }
   const voice = useVoiceInput(setText, setError, chatKey, nameLabel(run))
-  const talk = useVoiceTalk({ run, questionMode, onSend: (t) => onSend(t), ...voiceTalk })
+  const talk = useVoiceTalk({ run, questionMode, onSend: (t) => talkSend(t), ...voiceTalk })
   const [typedInTerminal, setTypedInTerminal] = useState('')
   const [clearFirst, setClearFirst] = useState(false)
   const pendingSeq = useRef(0)
@@ -387,6 +387,36 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
   // gate; only text/image sends do. A failure is shown until the next action
   // starts, and a success never clears another action's error.
   const sendingRef = useRef(false)
+
+  // A spoken message carries the staged images, as a typed send does; one still
+  // being prepared holds the send. A failure leaves the images for the retry.
+  const talkSend = async (spoken: string) => {
+    await stageSettled()
+    const files = currentStaged().map((s) => s.file)
+    if (files.length === 0) return onSend(spoken)
+    if (sendingRef.current) return 'busy — try again'
+    sendingRef.current = true
+    setSending(true)
+    setError(null)
+    try {
+      let images: { name: string; type: string; data: string }[]
+      try {
+        images = await Promise.all(files.map(async (file) => ({ name: file.name, type: file.type, data: await readBase64(file) })))
+      } catch {
+        return 'could not read file'
+      }
+      const err = await sendImages(address, spoken, images)
+      if (!err) {
+        clear()
+        setClearFirst(false)
+        refreshPending()
+      }
+      return err
+    } finally {
+      sendingRef.current = false
+      setSending(false)
+    }
+  }
 
   const prefill = (value: string) => {
     if (text.trim() || staged.length > 0 || stagePending()) return false
