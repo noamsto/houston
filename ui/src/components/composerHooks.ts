@@ -46,6 +46,11 @@ function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | undefined 
 export const COMPOSER_TAP_PX = 44
 
 /** Grows a composer field to its content, up to the shared cap; the CSS max-height holds it to about five lines. */
+/** A send closes the on-screen keyboard; on a fine pointer focus stays for the next message. */
+export function blurOnTouch(el: HTMLElement | null) {
+  if (el && window.matchMedia?.('(pointer: coarse)').matches) el.blur()
+}
+
 export function autoGrow(el: HTMLTextAreaElement) {
   el.style.height = 'auto'
   const max = composerMaxHeight(window.visualViewport?.height ?? window.innerHeight)

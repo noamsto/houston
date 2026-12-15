@@ -5,7 +5,7 @@ import type { ChatToolDetail } from '../api/chat'
 import { fetchPendingInput, sendImages, sendKey, sendText, type SendOpts } from '../api/terminal'
 import type { TerminalAddress } from '../api/terminal'
 import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from '../components/ComposerControls'
-import { COMPOSER_TAP_PX, autoGrow, useVoiceInput } from '../components/composerHooks'
+import { COMPOSER_TAP_PX, autoGrow, blurOnTouch, useVoiceInput } from '../components/composerHooks'
 import { QuickCommands } from '../components/QuickCommands'
 import { StagedImageChip } from '../components/StagedImageChip'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
@@ -429,6 +429,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
     const trimmed = text.trim()
     const opts = clearFirst && typedInTerminal ? { clearFirst: true } : undefined
     if (staged.length > 0) {
+      blurOnTouch(textareaRef.current)
       const files = staged.map((s) => s.file)
       void attempt(async () => {
         let images: { name: string; type: string; data: string }[]
@@ -442,6 +443,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
       return
     }
     if (!trimmed) return
+    blurOnTouch(textareaRef.current)
     void attempt(() => onSend(trimmed, opts), text)
   }
 
