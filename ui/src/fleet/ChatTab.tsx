@@ -687,8 +687,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
     if (!el) return
     const target = ownerJumpTarget(ownerMessageTops(el), el.scrollTop, jump)
     if (target === null) return
-    el.scrollTo?.({ top: target, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
-    if (!el.scrollTo) el.scrollTop = target
+    el.scrollTo({ top: target, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   }, [scroller])
 
   // Alt+↑/↓ steps between the owner's messages, Alt+Shift+↑ jumps to the latest one.
