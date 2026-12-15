@@ -18,9 +18,6 @@ const del = vi.mocked(unsubscribe)
 // the component, which never validates either (the server does).
 const ENDPOINT = 'https://web.push.apple.com/QGxhbXBsZQ'
 const KEYS = { p256dh: 'p256dh-key', auth: 'auth-key' }
-// The pair the fixture server echoes, i.e. what the store holds. The control has
-// no default pair of its own, so this is only ever the store's answer.
-const STORED_EVENTS = { reply: true, needsYou: true }
 // The per-endpoint key the control remembers the applied flags under.
 const EVENTS_KEY = `houston-push-events:${ENDPOINT}`
 
@@ -289,25 +286,7 @@ describe('NotificationsControl', () => {
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
   })
 
-  it('a failed events POST shows an error and shows the pair the store still holds', async () => {
-    fakeBrowser({ permission: 'granted', existing: true })
-    setInstalled(true)
-    render(<NotificationsControl />)
-    await screen.findByText('Notifications are on')
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-
-    // The store refused the toggle, so the recovery POST echoes the pair it held.
-    post.mockRejectedValueOnce(new Error('subscribe failed: HTTP 500'))
-    toggle('Reply finished')
-    expect((await screen.findByRole('alert')).textContent).toBe('subscribe failed: HTTP 500')
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
-    expect(post.mock.calls[2][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS })
-    await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(true))
-    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual(STORED_EVENTS)
-    expect(screen.getByText('Notifications are on')).toBeTruthy()
-  })
-
-  it('a toggle whose response is lost adopts the pair the store echoes, not the pre-toggle pair', async () => {
+  it('a toggle whose response is lost is retried and keeps the toggled pair, not the pre-toggle pair', async () => {
     fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     render(<NotificationsControl />)
@@ -315,11 +294,10 @@ describe('NotificationsControl', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
 
     // The store wrote the toggle, then the connection dropped: fetch rejects
-    // without a response, and only the recovery POST learns what was stored.
+    // without a response, so the control cannot tell whether the write landed.
     post.mockRejectedValueOnce(new TypeError('Failed to fetch'))
     post.mockResolvedValueOnce({ reply: false, needsYou: true })
     toggle('Reply finished')
-    expect((await screen.findByRole('alert')).textContent).toBe('Failed to fetch')
     await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).disabled).toBe(false))
     expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
     expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(true)
@@ -328,11 +306,35 @@ describe('NotificationsControl', () => {
     expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
     expect(post).toHaveBeenCalledTimes(3)
     expect(post.mock.calls[1][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
-    // The recovery POST omits `events`, so it cannot change what the store holds.
-    expect(post.mock.calls[2][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS })
+    expect(post.mock.calls[2][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: true } })
+    // The retry landed, so the toggle took effect and there is nothing to report.
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('a failed toggle whose recovery POST also fails leaves the pair unknown', async () => {
+  it('retries a failed toggle with the owner’s pair, so a pruned row is not re-created both-on', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    localStorage.setItem(EVENTS_KEY, JSON.stringify({ reply: true, needsYou: false }))
+    // The store as `Store.Add` behaves: a POST with `events` stores them, and one
+    // without them on a row the sender pruned re-creates it with both triggers on.
+    post.mockImplementation(async (sub) => sub.events ?? { reply: true, needsYou: true })
+    render(<NotificationsControl />)
+    await screen.findByText('Notifications are on')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // The row was pruned while the app sat in the background, and the toggle
+    // never reached the server.
+    post.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    toggle('Reply finished')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    expect(post.mock.calls[2][0]).toEqual({ endpoint: ENDPOINT, keys: KEYS, events: { reply: false, needsYou: false } })
+    await waitFor(() => expect((screen.getByLabelText('Needs me') as HTMLInputElement).disabled).toBe(false))
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByLabelText('Needs me') as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: false })
+  })
+
+  it('a failed toggle whose retry also fails shows the pair as unknown and remembers the owner’s choice', async () => {
     fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)
     render(<NotificationsControl />)
@@ -348,8 +350,10 @@ describe('NotificationsControl', () => {
     expect(screen.queryByLabelText('Reply finished')).toBeNull()
     expect(screen.queryByLabelText('Needs me')).toBeNull()
     expect(screen.getByRole('button', { name: 'Turn off' })).toBeTruthy()
-    // Neither pair is known, so the next heal omits `events` and asks the store.
-    expect(localStorage.getItem(EVENTS_KEY)).toBeNull()
+    // The store may hold either pair, but the device keeps the one the owner
+    // chose, so the next heal sends it instead of omitting `events` (which
+    // re-creates a pruned row with both triggers on).
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
   })
 
   it('keeps the toggled pair when the toggle POST succeeds without an echo', async () => {

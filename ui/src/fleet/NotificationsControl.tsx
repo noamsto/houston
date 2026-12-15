@@ -225,28 +225,24 @@ export function NotificationsControl() {
     setEvents(updated)
     setPending(true)
     setError(null)
-    void subscribe({ endpoint: active.endpoint, keys: active.keys, events: updated })
+    const send = () => subscribe({ endpoint: active.endpoint, keys: active.keys, events: updated })
+    // A lost response rejects like a refused one, and the store writes before
+    // it answers, so a failed POST may or may not have landed: the pre-toggle
+    // pair is no longer known. Sending the same pair again is safe either way,
+    // whereas omitting `events` would re-create a pruned row with both triggers
+    // on. If the retry fails too, the store's pair is unknown, but the device
+    // copy keeps the owner's choice for the next heal to send.
+    void send()
+      .catch(send)
       .then((echo) => {
         if (echo) {
           setEvents(echo)
           saveEvents(active.endpoint, echo)
         }
       })
-      .catch(async (err: unknown) => {
-        setError(errorText(err))
-        // A lost response looks like a refused one, and the store writes before
-        // it answers, so the pre-toggle pair is no longer known. Asking without
-        // `events` keeps the stored pair and echoes it; with no echo the pair is
-        // unknown, and a stale device copy would let the next heal re-arm a
-        // trigger the owner just switched off.
-        const echo = await subscribe({ endpoint: active.endpoint, keys: active.keys }).catch(() => null)
-        if (echo) {
-          setEvents(echo)
-          saveEvents(active.endpoint, echo)
-          return
-        }
+      .catch((err: unknown) => {
         setEvents(null)
-        forgetEvents(active.endpoint)
+        setError(errorText(err))
       })
       .finally(() => setPending(false))
   }
