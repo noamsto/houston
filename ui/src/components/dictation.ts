@@ -237,12 +237,6 @@ function report(key: string, owner: DictationHandle | null, message: string) {
 }
 
 async function transcribe(capture: Capture, clip: Blob) {
-  if (clip.size === 0) {
-    transcribing.delete(capture.key)
-    publish()
-    report(capture.key, capture.owner, 'no speech detected')
-    return
-  }
   const result = await transcribeClip(clip)
   if (capture.generation !== generationOf(capture.key)) return
   transcribing.delete(capture.key)
@@ -332,7 +326,7 @@ async function startClip(handle: DictationHandle, label: string, generation: num
         publish()
       }
       if (generation !== generationOf(key)) return
-      if (Date.now() - startedAt < minRecordingMs) {
+      if (Date.now() - startedAt < minRecordingMs || chunks.length === 0) {
         transcribing.delete(key)
         publish()
         return

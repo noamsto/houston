@@ -119,11 +119,12 @@ describe('a recording too short to be speech', () => {
 describe('an empty recording', () => {
   it('leaves no pending clip', async () => {
     FakeRecorder.emptyClip = true
-    await recordClip('chat:A')
+    const sink = await recordClip('chat:A')
 
     await vi.waitFor(() => expect(dictation.getSnapshot().transcribing).toEqual([]))
     expect(transcribeClip).not.toHaveBeenCalled()
     expect(dictation.getSnapshot().pending).toEqual([])
+    expect(sink.onError).not.toHaveBeenCalled()
   })
 })
 

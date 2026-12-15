@@ -167,7 +167,7 @@ describe('useVoiceInput recorded path', () => {
     await toggle(view)
     await toggle(view)
 
-    expect(view.onError).toHaveBeenCalledWith('no speech detected')
+    expect(view.onError).not.toHaveBeenCalled()
     expect(transcribeClip).not.toHaveBeenCalled()
     expect(view.result.current).toMatchObject({ listening: false, transcribing: false })
   })
