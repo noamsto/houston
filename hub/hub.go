@@ -340,13 +340,20 @@ func (h *Hub) seed(s hook.SessionState) {
 // Snapshot returns a slice view of every known session, suitable for the
 // initial SSE "hello" payload.
 func (h *Hub) Snapshot() []SessionView {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	out := make([]SessionView, 0, len(h.sessions))
 	for _, s := range h.sessions {
 		out = append(out, s.view)
 	}
 	linkHandoffs(out)
+	// A link is kept once found, so pruning the predecessor later cannot
+	// change the successor's lineage (and with it its draft key).
+	for _, v := range out {
+		if s := h.sessions[v.SessionID]; s != nil && v.Predecessor != "" {
+			s.view.Predecessor, s.view.Lineage = v.Predecessor, v.Lineage
+		}
+	}
 	return out
 }
 
@@ -361,7 +368,8 @@ const HandoffWindow = time.Minute
 // predecessor is the newest earlier session on the same pane (same tmux
 // server, when both name one) whose last write is at most HandoffWindow before
 // this one started: the old session may still be running or already ended.
-// Sessions with no pane, or no start time, link to nothing.
+// Sessions with no pane, or no start time, link to nothing; a view that is
+// already linked keeps its link.
 func linkHandoffs(views []SessionView) {
 	byPane := map[string][]int{}
 	for i, v := range views {
@@ -383,6 +391,9 @@ func linkHandoffs(views []SessionView) {
 		// Oldest first, so a predecessor's Lineage is final before its successor reads it.
 		for n, i := range idx {
 			v := &views[i]
+			if v.Predecessor != "" {
+				continue
+			}
 			for m := n - 1; m >= 0; m-- {
 				p := views[idx[m]]
 				if p.StartedAt >= v.StartedAt {

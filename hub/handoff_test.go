@@ -67,3 +67,17 @@ func TestLinkHandoffsNoSuccessorLeavesSessionAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkHandoffsKeepsAnExistingLink(t *testing.T) {
+	// "a" was pruned; b's stored link must survive and c still chains to it.
+	b := view("b", "%1", 205, 300)
+	b.Predecessor, b.Lineage = "a", "a"
+	vs := []SessionView{b, view("c", "%1", 310, 400)}
+	linkHandoffs(vs)
+	if got := byID(vs, "b"); got.Lineage != "a" {
+		t.Fatalf("b = %+v", got)
+	}
+	if got := byID(vs, "c"); got.Predecessor != "b" || got.Lineage != "a" {
+		t.Fatalf("c = %+v", got)
+	}
+}

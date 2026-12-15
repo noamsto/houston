@@ -59,6 +59,8 @@ export function useRunChat(runId: string, enabled: boolean, session = ''): UseRu
   updatesRef.current = updates
   const statusRef = useRef(status)
   statusRef.current = status
+  // True while the old thread is shown and the successor's first page is pending.
+  const handoffRef = useRef(false)
   const loadedRef = useRef<{ runId: string; session: string } | null>(null)
 
   const retry = useCallback(() => setRetryToken((t) => t + 1), [])
@@ -76,6 +78,7 @@ export function useRunChat(runId: string, enabled: boolean, session = ''): UseRu
     const handoff = loadedRef.current?.runId === runId && loadedRef.current.session !== session && statusRef.current === 'ready'
     loadedRef.current = { runId, session }
     let handoffTries = handoff ? HANDOFF_RETRIES : 0
+    handoffRef.current = handoff
     if (!handoff) {
       setStatus('loading')
       setUpdates([])
@@ -175,6 +178,7 @@ export function useRunChat(runId: string, enabled: boolean, session = ''): UseRu
         setMore(page.more)
         setStatus('ready')
         handoffTries = 0
+        handoffRef.current = false
         openStream(page.epoch, lastSeqOf(page.updates))
       } catch (e) {
         if (cancelled) return
@@ -210,7 +214,7 @@ export function useRunChat(runId: string, enabled: boolean, session = ''): UseRu
   }, [runId, enabled, retryToken, session])
 
   const loadEarlier = useCallback(async () => {
-    if (!enabled || earlierRef.current || !more) return
+    if (!enabled || earlierRef.current || !more || handoffRef.current) return
     const oldest = updatesRef.current[0]?.seq
     if (oldest === undefined) return
 
