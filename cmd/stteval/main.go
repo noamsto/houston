@@ -43,6 +43,8 @@ func main() {
 		err = runGenerate(ctx, os.Args[2:])
 	case "eval":
 		err = runEval(ctx, os.Args[2:])
+	case "report":
+		err = runReport(os.Args[2:])
 	default:
 		printUsage(os.Stderr)
 		os.Exit(2)
@@ -60,6 +62,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  list-models  list Gemini models supporting generateContent or bidiGenerateContent")
 	fmt.Fprintln(w, "  generate     synthesize a Hebrew dictation evaluation corpus")
 	fmt.Fprintln(w, "  eval         benchmark STT backends against a generated corpus")
+	fmt.Fprintln(w, "  report       render the round-3 noise report and per-clip files from eval JSON")
 }
 
 func runListModels(ctx context.Context, args []string) error {
@@ -108,6 +111,7 @@ func runGenerate(ctx context.Context, args []string) error {
 	ttsModel := fs.String("tts-model", "gemini-3.8-flash-lite-tts", "Gemini TTS model")
 	ttsVoice := fs.String("tts-voice", "Sulafat", "Gemini TTS voice")
 	snr := fs.Float64("snr", 10.0, "signal-to-noise ratio in dB for noisy clips")
+	matrix := fs.Bool("matrix", false, "write the noise matrix (clean + car/babble/wind at 10/5/0 dB for every prompt); ignores -snr")
 	timeout := fs.Duration("timeout", speech.DefaultTimeout, "per-request timeout")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -131,7 +135,12 @@ func runGenerate(ctx context.Context, args []string) error {
 	}
 
 	g := speech.NewGemini(*geminiURL, geminiKey, *timeout)
-	m, err := stteval.GenerateCorpus(ctx, *dir, g, *ttsModel, *ttsVoice, *snr)
+	var m *stteval.Manifest
+	if *matrix {
+		m, err = stteval.GenerateNoiseMatrix(ctx, *dir, g, *ttsModel, *ttsVoice)
+	} else {
+		m, err = stteval.GenerateCorpus(ctx, *dir, g, *ttsModel, *ttsVoice, *snr)
+	}
 	if err != nil {
 		return err
 	}
@@ -139,6 +148,39 @@ func runGenerate(ctx context.Context, args []string) error {
 	manifestPath := filepath.Join(*dir, "manifest.json")
 	fmt.Printf("%d clips written to %s\n", len(m.Clips), manifestPath)
 	return nil
+}
+
+func runReport(args []string) error {
+	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	fs.SetOutput(os.Stderr)
+	dir := fs.String("dir", "", "corpus directory containing manifest.json (required)")
+	summaryPath := fs.String("summary", "", "eval -json-out file (required)")
+	noiseOut := fs.String("noise-out", "", "path for the noise report Markdown (required)")
+	clipsOut := fs.String("clips-out", "", "path for the per-clip Markdown (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dir == "" || *summaryPath == "" || *noiseOut == "" || *clipsOut == "" {
+		return errors.New("-dir, -summary, -noise-out and -clips-out are required")
+	}
+
+	manifest, err := stteval.LoadManifest(filepath.Join(*dir, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(*summaryPath) //nolint:gosec // G304: CLI input path supplied directly by the operator
+	if err != nil {
+		return fmt.Errorf("read summary: %w", err)
+	}
+	var summaries []stteval.BackendSummary
+	if err := json.Unmarshal(data, &summaries); err != nil {
+		return fmt.Errorf("decode summary %s: %w", *summaryPath, err)
+	}
+
+	if err := os.WriteFile(*noiseOut, []byte(stteval.FormatNoiseReport(summaries)), 0o600); err != nil { //nolint:gosec // G703: CLI output path supplied directly by the operator
+		return err
+	}
+	return os.WriteFile(*clipsOut, []byte(stteval.FormatClipsReport(manifest, summaries)), 0o600) //nolint:gosec // G703: CLI output path supplied directly by the operator
 }
 
 type stringSliceFlag []string

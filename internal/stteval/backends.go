@@ -565,6 +565,8 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 				summary.Results = append(summary.Results, ClipResult{
 					ID:        clip.ID,
 					Noisy:     clip.Noisy,
+					Noise:     clip.Noise,
+					SNRdB:     clip.SNRdB,
 					Ref:       clip.Text,
 					TechTotal: len(clip.TechWords),
 					Err:       err.Error(),
@@ -584,6 +586,8 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 				summary.Results = append(summary.Results, ClipResult{
 					ID:        clip.ID,
 					Noisy:     clip.Noisy,
+					Noise:     clip.Noise,
+					SNRdB:     clip.SNRdB,
 					Ref:       clip.Text,
 					TechTotal: len(clip.TechWords),
 					Err:       err.Error(),
@@ -601,6 +605,8 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 			cEdits, cLen := CER(clip.Text, res.Text)
 			wEdits, wLen := WER(clip.Text, res.Text)
 			hits, missed := MatchTechWords(res.Text, clip.TechWords)
+			tolEdits, tolLen := CERTolerant(clip.Text, res.Text)
+			tolHits, _ := MatchTechWords(TolerantNormalize(res.Text), clip.TechWords)
 
 			totalCEREdits += cEdits
 			totalCERLen += cLen
@@ -620,21 +626,25 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 			summary.TechTotal += len(clip.TechWords)
 
 			summary.Results = append(summary.Results, ClipResult{
-				ID:         clip.ID,
-				Noisy:      clip.Noisy,
-				Ref:        clip.Text,
-				Hyp:        res.Text,
-				NormHyp:    NormalizeHebrew(res.Text),
-				Latency:    res.Total,
-				Encode:     res.Encode,
-				Upstream:   res.Upstream,
-				Setup:      res.Setup,
-				AfterStop:  res.AfterStop,
-				CER:        safeRatio(cEdits, cLen),
-				WER:        safeRatio(wEdits, wLen),
-				TechHits:   hits,
-				TechTotal:  len(clip.TechWords),
-				TechMissed: missed,
+				ID:          clip.ID,
+				Noisy:       clip.Noisy,
+				Ref:         clip.Text,
+				Hyp:         res.Text,
+				NormHyp:     NormalizeHebrew(res.Text),
+				Latency:     res.Total,
+				Encode:      res.Encode,
+				Upstream:    res.Upstream,
+				Setup:       res.Setup,
+				AfterStop:   res.AfterStop,
+				CER:         safeRatio(cEdits, cLen),
+				CERTol:      safeRatio(tolEdits, tolLen),
+				Noise:       clip.Noise,
+				SNRdB:       clip.SNRdB,
+				TechHitsTol: tolHits,
+				WER:         safeRatio(wEdits, wLen),
+				TechHits:    hits,
+				TechTotal:   len(clip.TechWords),
+				TechMissed:  missed,
 			})
 		}
 
