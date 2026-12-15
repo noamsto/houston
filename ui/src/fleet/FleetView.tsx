@@ -8,6 +8,7 @@ import { CrewViewNotice } from './CrewViewNotice'
 import { crewViewNotices } from './crewViewNotices'
 import { RunList } from './RunList'
 import { NotificationsControl } from './NotificationsControl'
+import { AppearanceControl } from './AppearanceControl'
 import { useGroupByProject } from '../hooks/useLayout'
 import './fleet.css'
 
@@ -59,6 +60,7 @@ export function FleetView({ runs, connected, now, mode, onOpen }: FleetViewProps
           )}
           <NotificationsControl />
         </div>
+        <AppearanceControl />
       </header>
 
       <CrewViewNotice notices={notices} />

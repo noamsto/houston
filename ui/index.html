@@ -10,6 +10,18 @@
     <meta name="apple-mobile-web-app-title" content="houston" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <script>
+      // Apply the stored appearance before first paint (mirrors theme/appearance.ts).
+      try {
+        var a = localStorage.getItem('houston.appearance')
+        var l = a === 'light' || (a !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches)
+        if (l) {
+          document.documentElement.classList.add('light')
+          document.documentElement.style.colorScheme = 'light'
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#eff1f5')
+        }
+      } catch (e) {}
+    </script>
     <title>houston</title>
   </head>
   <body>
