@@ -22,7 +22,7 @@ function MediaThumb({ item, runId, onOpen }: { item: MediaItem; runId: string; o
  * to show a full-screen image.
  */
 export function MediaStrip({ items, runId }: { items: MediaItem[]; runId: string }) {
-  const { index: openIndex, open, close, openAt } = useOpenMedia(items)
+  const { index: openIndex, stageKey, open, close, openAt } = useOpenMedia(items)
   if (items.length === 0) return null
   return (
     <>
@@ -35,6 +35,7 @@ export function MediaStrip({ items, runId }: { items: MediaItem[]; runId: string
         <MediaLightbox
           items={items}
           index={openIndex}
+          stageKey={stageKey}
           runId={runId}
           onClose={close}
           onIndex={openAt}

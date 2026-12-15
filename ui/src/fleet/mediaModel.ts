@@ -173,7 +173,7 @@ export function logicalKey(item: MediaItem): string {
 function newestWithKey(items: MediaItem[], key: string): MediaItem | undefined {
   let best: MediaItem | undefined
   for (const item of items) {
-    if (logicalKey(item) === key && (!best || item.ts >= best.ts)) best = item
+    if (logicalKey(item) === key && (!best || item.ts > best.ts || (item.ts === best.ts && item.id > best.id))) best = item
   }
   return best
 }
@@ -183,11 +183,15 @@ interface Open {
   key: string
   /** Opened on the newest version of its diagram, so a redraw replaces it. */
   follow: boolean
+  /** The id the viewer opened on; a followed redraw keeps it, so the stage stays. */
+  stageKey: string
 }
 
 export interface OpenMedia {
   /** Index of the open entry in `items`, or -1 when closed. */
   index: number
+  /** Changes whenever the viewer lands on another item, not on a followed redraw. */
+  stageKey: string
   open: (id: string) => void
   close: () => void
   /** Open the entry at `index` of `items` (a swipe). */
@@ -219,12 +223,12 @@ export function useOpenMedia(items: MediaItem[]): OpenMedia {
     (item: MediaItem | undefined) => {
       if (!item) return setCurrent(null)
       const key = logicalKey(item)
-      setCurrent({ id: item.id, key, follow: newestWithKey(items, key)?.id === item.id })
+      setCurrent({ id: item.id, key, follow: newestWithKey(items, key)?.id === item.id, stageKey: item.id })
     },
     [items],
   )
   const open = useCallback((id: string) => openItem(items.find((item) => item.id === id)), [items, openItem])
   const close = useCallback(() => setCurrent(null), [])
   const openAt = useCallback((i: number) => openItem(items[i]), [items, openItem])
-  return { index, open, close, openAt }
+  return { index, stageKey: current?.stageKey ?? '', open, close, openAt }
 }

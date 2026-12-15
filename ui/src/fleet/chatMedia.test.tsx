@@ -275,4 +275,23 @@ describe('MediaStrip', () => {
 
     expect(screen.getByRole('dialog').querySelector('img.media-lightbox-image')?.getAttribute('src')).toContain('/media/roster-v1/')
   })
+
+  it('starts a swipe to another version of the same diagram at fit', () => {
+    const v1 = media({ id: 'roster-v1', name: 'roster-a', ts: 1000 })
+    const v2 = media({ id: 'roster-v2', name: 'roster-a', ts: 2000 })
+    render(<MediaStrip items={[v1, v2]} runId="r1" />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open roster-a' })[1])
+    const stage = document.querySelector('.media-stage') as HTMLElement
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 0, clientY: 0 })
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 100, clientY: 0 })
+    fireEvent.pointerMove(stage, { pointerId: 2, clientX: 300, clientY: 0 })
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 0, clientY: 0 })
+    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 300, clientY: 0 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+
+    const img = screen.getByRole('dialog').querySelector('img.media-lightbox-image') as HTMLImageElement
+    expect(img.getAttribute('src')).toContain('/media/roster-v1/')
+    expect(img.style.transform).toContain('scale(1)')
+  })
 })

@@ -23,7 +23,7 @@ export function MediaTab({ run }: MediaTabProps) {
   const items = useMemo(() => newestFirst(media), [media])
   // Held by id (see useOpenMedia): the listing is live, so a newer entry
   // prepends and every index below it shifts.
-  const { index: openIndex, open, close, openAt } = useOpenMedia(items)
+  const { index: openIndex, stageKey, open, close, openAt } = useOpenMedia(items)
 
   // The error state is for "nothing to show": a failed background refetch of a
   // run whose gallery is already up keeps the tiles (and an open viewer) rather
@@ -80,6 +80,7 @@ export function MediaTab({ run }: MediaTabProps) {
         <MediaLightbox
           items={items}
           index={openIndex}
+          stageKey={stageKey}
           runId={run.id}
           onClose={close}
           onIndex={openAt}
