@@ -9,7 +9,8 @@ const now = 1_800_000_000_000 // fixed ms
 vi.mock('../api/ops', () => ({
   fetchOps: () => Promise.resolve({ generated_at: 1, hosts: [], crews: [], policies: [] }),
 }))
-vi.mock('../hooks/useMode', () => ({ useMode: () => 'dispatcher' }))
+const modeRef = vi.hoisted(() => ({ value: 'dispatcher' as 'dispatcher' | 'tmux' }))
+vi.mock('../hooks/useMode', () => ({ useMode: () => modeRef.value }))
 // DispatchView is kept mounted like Fleet in both shells, so it
 // fetches on mount — never a real fetch in tests.
 vi.mock('../api/dispatch', () => ({
@@ -55,6 +56,8 @@ function flip(matches: boolean): void {
 
 afterEach(() => {
   cleanup()
+  modeRef.value = 'dispatcher'
+  window.location.hash = ''
   window.matchMedia = originalMatchMedia
   handler = undefined
 })
@@ -119,5 +122,76 @@ describe('Shell layout selection', () => {
     } finally {
       events.uninstall()
     }
+  })
+})
+
+describe('Shell super-first launch', () => {
+  const sup = run({ id: 's', role: 'dispatcher', branch: 'main', crew: { name: '9-9', codename: 'nova', super: true }, caps: { terminal: true, reply: true, kill: true, chat: true } })
+  const other = run({ id: 'o', role: 'dispatcher', branch: 'repo', crew: { name: '1-1', codename: 'ada' } })
+
+  function mount(hash: string, matches = false) {
+    window.location.hash = hash
+    originalMatchMedia = window.matchMedia
+    stubMatchMedia(matches)
+    const events = installFakeEventSource()
+    render(<Shell />)
+    return events
+  }
+
+  it.each(['', '#/', '#/fleet'])('opens the super chat for a launch at %j', (hash) => {
+    const events = mount(hash)
+    act(() => { events.instances[0].emit('snapshot', [other, sup]) })
+    expect(window.location.hash).toBe('#/fleet/s/chat')
+    expect(screen.getByRole('tablist', { name: 'run tabs' })).toBeTruthy()
+    events.uninstall()
+  })
+
+  it('keeps the Fleet list with no super run, in tmux mode, and for a deep link or another tab', () => {
+    let events = mount('#/fleet')
+    act(() => { events.instances[0].emit('snapshot', [other]) })
+    expect(window.location.hash).toBe('#/fleet')
+    events.uninstall()
+    cleanup()
+
+    modeRef.value = 'tmux'
+    events = mount('#/fleet')
+    act(() => { events.instances[0].emit('snapshot', [other, sup]) })
+    expect(window.location.hash).toBe('#/fleet')
+    events.uninstall()
+    cleanup()
+
+    modeRef.value = 'dispatcher'
+    events = mount('#/fleet/o/chat')
+    act(() => { events.instances[0].emit('snapshot', [other, sup]) })
+    expect(window.location.hash).toBe('#/fleet/o/chat')
+    events.uninstall()
+    cleanup()
+
+    events = mount('#/usage')
+    act(() => { events.instances[0].emit('snapshot', [other, sup]) })
+    expect(window.location.hash).toBe('#/usage')
+    events.uninstall()
+  })
+
+  it('never yanks later: a super that appears after the first snapshot, or a layout flip', () => {
+    const events = mount('#/fleet')
+    act(() => { events.instances[0].emit('snapshot', [other]) })
+    act(() => { events.instances[0].emit('snapshot', [other, sup]) })
+    expect(window.location.hash).toBe('#/fleet')
+
+    flip(true)
+    flip(false)
+    expect(window.location.hash).toBe('#/fleet')
+    events.uninstall()
+  })
+
+  it('a layout flip after the decision does not redirect a desktop launch', () => {
+    const events = mount('#/fleet', true)
+    act(() => { events.instances[0].emit('snapshot', [other, sup]) })
+    expect(window.location.hash).toBe('#/fleet')
+
+    flip(false)
+    expect(window.location.hash).toBe('#/fleet')
+    events.uninstall()
   })
 })

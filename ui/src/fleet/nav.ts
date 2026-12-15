@@ -32,6 +32,27 @@ export function openRun(id: string, tab?: DetailTab): void {
   openPage(runHash(id, tab))
 }
 
+/** Opens a run from the phone's Fleet list. A Fleet list pushed over a run is a
+ *  switcher: picking a run takes its place, so Back still returns to the run
+ *  underneath, and picking that run itself pops back to it. Elsewhere it is `openRun`. */
+export function openRunFromList(id: string, tab?: DetailTab): void {
+  const current = navEntry()
+  const under = current && current.depth >= 1 && !parseDetailRoute(window.location.hash) ? parseDetailRoute(current.from) : null
+  if (!current || !under) {
+    openRun(id, tab)
+    return
+  }
+  if (under.id === id) back(current.root ?? current.from)
+  else go('replaceState', window.history.state, runHash(id, tab))
+}
+
+/** Pushes the Fleet list over the run shown as the stack's home (the super's chat at
+ *  launch): that run is the stack's root, so a hold-Back pop lands on it. */
+export function openFleetOverHome(): void {
+  const from = window.location.hash
+  go('pushState', { houston: { depth: 1, from, root: from } }, tabHash('fleet'))
+}
+
 /** Pushes `hash` one level above the entry shown, so Back pops it: a run
  *  detail, or a page of a shell tab (hand dispatch above Crew). */
 export function openPage(hash: string): void {
@@ -143,12 +164,18 @@ export function backLabel(entry: NavEntry | null, runs: Run[], tab: ShellTab): s
   const parent = entry && entry.depth >= 1 ? entry.from : null
   const parentRun = parent ? parseDetailRoute(parent) : null
   if (parentRun) {
-    const run = runs.find((r) => r.id === parentRun.id)
-    return run ? run.crew?.codename || run.branch || nameLabel(run) : 'Back'
+    return runLabel(runs, parentRun.id)
   }
   return TAB_LABEL[(parent && parseTabRoute(parent)) || tab]
 }
 
-export function rootLabel(entry: NavEntry | null, tab: ShellTab): string {
+export function rootLabel(entry: NavEntry | null, tab: ShellTab, runs: Run[] = []): string {
+  const rootRun = entry?.root ? parseDetailRoute(entry.root) : null
+  if (rootRun) return runLabel(runs, rootRun.id)
   return TAB_LABEL[(entry?.root && parseTabRoute(entry.root)) || tab]
+}
+
+function runLabel(runs: Run[], id: string): string {
+  const run = runs.find((r) => r.id === id)
+  return run ? run.crew?.codename || run.branch || nameLabel(run) : 'Back'
 }

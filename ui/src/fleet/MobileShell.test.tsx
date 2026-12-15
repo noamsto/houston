@@ -5,7 +5,7 @@ import { fetchDispatchOptions } from '../api/dispatch'
 import { fetchOps } from '../api/ops'
 import type { Run } from '../api/runs'
 import { installFakeHistory, settle, type FakeHistory } from '../testing/fakeHistory'
-import { openRun } from './nav'
+import { openRun, popToRoot } from './nav'
 import { dictation, resetDictationForTest } from '../components/dictation'
 import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from '../components/pendingClips'
 
@@ -657,5 +657,78 @@ describe('MobileShell saved dictation', () => {
 
     expect(screen.queryByText('Saved clips were cleared — a day old or storage full')).toBeNull()
     expect(dictation.getSnapshot().pendingNotice).toBeNull()
+  })
+})
+
+describe('MobileShell super-first landing', () => {
+  const nowSec = 1_800_000_000
+  const base = {
+    agent: 'claude', state: 'idle', activity: {}, tokens: { input: 0, output: 0 },
+    caps: { terminal: true, reply: true, kill: true, chat: true }, updated_at: nowSec,
+  }
+  const sup = { ...base, id: 's', role: 'dispatcher', branch: 'main', crew: { name: '9-9', codename: 'nova', super: true } } as Run
+  const other = { ...base, id: 'o', role: 'dispatcher', branch: 'repo', crew: { name: '1-1', codename: 'ada' } } as Run
+  let fake: FakeHistory
+  let uninstall: () => void
+
+  beforeEach(() => {
+    // The history's first entry is the super's chat, as after the launch landing.
+    window.location.hash = '#/fleet/s/chat'
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 404, json: async () => ({}), text: async () => '' } as Response)))
+    ;({ history: fake, uninstall } = installFakeHistory())
+  })
+  afterEach(() => {
+    cleanup()
+    uninstall()
+  })
+
+  const shell = (runs: Run[], mode: 'dispatcher' | 'tmux' = 'dispatcher', hasSnapshot = true) => (
+    <MobileShell runs={runs} connected hasSnapshot={hasSnapshot} now={nowSec * 1000} mode={mode} />
+  )
+  const settled = () => act(async () => { await settle() })
+  it('reaches the Fleet list from the super with one tap, and Back returns to the super', async () => {
+    render(shell([sup, other]))
+    const hatch = document.querySelector('.run-tabs-back') as HTMLElement
+    expect(hatch.getAttribute('aria-label')).toBe('Back to Fleet')
+
+    fireEvent.click(hatch)
+    expect(window.location.hash).toBe('#/fleet')
+    expect(screen.getByRole('navigation', { name: 'sections' })).toBeTruthy()
+    expect(fake.entries[fake.index].state).toMatchObject({ houston: { depth: 1, from: '#/fleet/s/chat', root: '#/fleet/s/chat' } })
+
+    // Crew and Usage sit behind the Fleet list, with the super's own item to return.
+    const labels = within(screen.getByRole('navigation', { name: 'sections' })).getAllByRole('button').map((b) => b.textContent)
+    expect(labels).toEqual(['Super', 'Fleet', 'Crew', 'Usage'])
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'sections' })).getByRole('button', { name: /super chat/i }))
+    await settled()
+    expect(window.location.hash).toBe('#/fleet/s/chat')
+  })
+
+  it('opening a run from that Fleet list replaces it, so Back returns to the super', async () => {
+    render(shell([sup, other]))
+    fireEvent.click(document.querySelector('.run-tabs-back') as HTMLElement)
+    const length = fake.length
+
+    fireEvent.click(screen.getByRole('button', { name: /^unknown repo/ }))
+    expect(window.location.hash).toBe('#/fleet/o')
+    expect(fake.length).toBe(length)
+
+    expect(document.querySelector('.run-tabs-back')?.getAttribute('aria-label')).toBe('Back to nova')
+    fireEvent.click(document.querySelector('.run-tabs-back') as HTMLElement)
+    await settled()
+    expect(window.location.hash).toBe('#/fleet/s/chat')
+  })
+
+  it('a deep stack above the super pops to the super, named in the root button', async () => {
+    render(shell([sup, other]))
+    fireEvent.click(document.querySelector('.run-tabs-back') as HTMLElement)
+    act(() => { openRun('o') })
+    act(() => { openRun('w') })
+    expect(document.querySelector('.run-detail-root')?.getAttribute('aria-label')).toBe('Back to nova')
+
+    act(() => { popToRoot('#/fleet') })
+    await settled()
+    expect(window.location.hash).toBe('#/fleet/s/chat')
   })
 })

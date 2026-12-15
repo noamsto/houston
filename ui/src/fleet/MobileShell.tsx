@@ -6,11 +6,13 @@ import { FleetView } from './FleetView'
 import { CrewView } from './CrewView'
 import { UsageView } from './UsageView'
 import { RunDetail } from './RunDetail'
-import { parseDispatchRoute, tabHash, tabsFor, useDetailRoute, useShellTab, type ShellTab } from './routes'
-import { back, backLabel, openRun, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
+import { parseDetailRoute, parseDispatchRoute, tabHash, tabsFor, TAB_LABEL, useDetailRoute, useShellTab, type ShellTab } from './routes'
+import { back, backLabel, openFleetOverHome, openRun, openRunFromList, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
+import { findSuperRun } from './superHome'
 import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
 import { useComposerFocus } from '../hooks/useComposerFocus'
+import { useSuperName } from '../hooks/useSuperName'
 import { RecordingElsewhere, SavedClipNote, PendingNotice } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
 import { BackIcon, ChatIcon, CrewIcon, FleetIcon, MediaIcon, TerminalIcon, UsageIcon } from './TabIcons'
@@ -71,14 +73,25 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
   const showTabs = tabsFor(mode).length > 1
   const attention = runs.some((r) => needsYou(r, now))
 
-  const open = useCallback((r: Run) => openRun(r.id), [])
+  const open = useCallback((r: Run) => openRunFromList(r.id), [])
+  const superRun = dispatcherMode ? findSuperRun(runs) : undefined
+  const superName = useSuperName()
 
   const detail = useDetailRoute()
   const entry = useNavEntry()
-  const goBack = useCallback(() => back(tabHash(tab)), [tab])
-  const goRoot = useCallback(() => popToRoot(tabHash(tab)), [tab])
-  const parentLabel = backLabel(entry, runs, tab)
-  const root = rootLabel(entry, tab)
+  // The super's chat with nothing of houston's underneath (the launch landing, a deep link):
+  // its Back opens the Fleet list on top, so Back from there returns to the super.
+  const superIsHome = Boolean(detail && superRun?.id === detail.id && !(entry && entry.depth >= 1))
+  const goBack = useCallback(() => (superIsHome ? openFleetOverHome() : back(tabHash(tab))), [tab, superIsHome])
+  const goRoot = useCallback(() => (superIsHome ? openFleetOverHome() : popToRoot(tabHash(tab))), [tab, superIsHome])
+  const goSuper = useCallback(() => {
+    if (!superRun) return
+    const under = entry && entry.depth >= 1 ? parseDetailRoute(entry.from) : null
+    if (under?.id === superRun.id && !detail) back(tabHash('fleet'))
+    else openRun(superRun.id, 'chat')
+  }, [superRun, entry, detail])
+  const parentLabel = superIsHome ? TAB_LABEL.fleet : backLabel(entry, runs, tab)
+  const root = superIsHome ? TAB_LABEL.fleet : rootLabel(entry, tab, runs)
   const bodyRef = useRef<HTMLDivElement>(null)
   const selectTab = (next: ShellTab) => {
     // iOS convention: re-tapping the tab you are on scrolls its list to the top
@@ -190,6 +203,12 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
         </div>
       ) : showTabs && (
       <nav className="shell-tabs" aria-label="sections">
+        {superRun && (
+          <button onClick={goSuper} aria-label={`${superName} chat`}>
+            <ChatIcon />
+            <span className="run-tabs-back-label">{superName}</span>
+          </button>
+        )}
         <button className={tab === 'fleet' ? 'on' : ''} aria-current={tab === 'fleet' ? 'true' : undefined} onClick={() => selectTab('fleet')}>
           <FleetIcon />
           Fleet

@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Run } from '../api/runs'
 import { installFakeHistory, settle, type FakeHistory } from '../testing/fakeHistory'
-import { back, backLabel, navEntry, openRun, popToRoot, rootLabel, selectRun, switchRunTab } from './nav'
+import { back, backLabel, navEntry, openPage, openRun, openRunFromList, popToRoot, rootLabel, selectRun, switchRunTab } from './nav'
 import { useDispatchRoute, useShellTab, navigateHash } from './routes'
 
 let fake: FakeHistory
@@ -210,5 +210,34 @@ describe('labels', () => {
   it('names the root by its shell tab', () => {
     expect(rootLabel({ depth: 2, from: '#/fleet/d', root: '#/usage' }, 'fleet')).toBe('Usage')
     expect(rootLabel(null, 'fleet')).toBe('Fleet')
+  })
+})
+
+describe('openRunFromList', () => {
+  it('pushes from a plain Fleet root', () => {
+    const before = fake.length
+    openRunFromList('r')
+    expect(fake.length).toBe(before + 1)
+    expect(navEntry()?.depth).toBe(1)
+  })
+
+  it('replaces a Fleet list pushed over a run, keeping Back on that run', async () => {
+    window.history.replaceState(null, '', '#/fleet/s/chat')
+    openPage('#/fleet')
+    const before = fake.length
+    openRunFromList('o')
+    expect(fake.length).toBe(before)
+    expect(window.location.hash).toBe('#/fleet/o')
+    expect(navEntry()).toMatchObject({ depth: 1, from: '#/fleet/s/chat' })
+
+    await pop(() => back('#/fleet'))
+    expect(window.location.hash).toBe('#/fleet/s/chat')
+  })
+
+  it('pops back when the run picked is the one underneath', async () => {
+    window.history.replaceState(null, '', '#/fleet/s/chat')
+    openPage('#/fleet')
+    await pop(() => openRunFromList('s'))
+    expect(window.location.hash).toBe('#/fleet/s/chat')
   })
 })
