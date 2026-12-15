@@ -28,12 +28,16 @@ function lastSeqOf(updates: ChatUpdate[]): number {
   return updates.length ? updates[updates.length - 1].seq : 0
 }
 
+const HANDOFF_RETRIES = 10
+const HANDOFF_RETRY_MS = 2000
+
 /**
  * Loads the newest chat page for a run, then follows it live over SSE.
  * `enabled` gates everything — flipping it off (or unmounting) closes the
- * stream and drops in-flight fetches on the floor.
+ * stream and drops in-flight fetches on the floor. `session` names the session
+ * behind the run: a change (a same-pane handoff) reloads the thread.
  */
-export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
+export function useRunChat(runId: string, enabled: boolean, session = ''): UseRunChatResult {
   const [status, setStatus] = useState<ChatStatus>('loading')
   const [epoch, setEpoch] = useState<string | null>(null)
   const [updates, setUpdates] = useState<ChatUpdate[]>([])
@@ -53,6 +57,11 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
   const connRef = useRef<{ openStream: (epoch: string, seq: number) => void } | null>(null)
 
   updatesRef.current = updates
+  const statusRef = useRef(status)
+  statusRef.current = status
+  // True while the old thread is shown and the successor's first page is pending.
+  const handoffRef = useRef(false)
+  const loadedRef = useRef<{ runId: string; session: string } | null>(null)
 
   const retry = useCallback(() => setRetryToken((t) => t + 1), [])
 
@@ -63,12 +72,21 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
     const controller = new AbortController()
     let retryTimer: ReturnType<typeof setTimeout> | undefined
 
-    setStatus('loading')
-    setUpdates([])
-    setLiveIds(new Set())
-    setMore(false)
-    epochRef.current = null
-    setEpoch(null)
+    // A same-pane handoff swaps the session under an open, ready thread. It keeps
+    // showing the old thread (so the composer beside it is not replaced by a
+    // loading screen) until the successor's first page lands.
+    const handoff = loadedRef.current?.runId === runId && loadedRef.current.session !== session && statusRef.current === 'ready'
+    loadedRef.current = { runId, session }
+    let handoffTries = handoff ? HANDOFF_RETRIES : 0
+    handoffRef.current = handoff
+    if (!handoff) {
+      setStatus('loading')
+      setUpdates([])
+      setLiveIds(new Set())
+      setMore(false)
+      epochRef.current = null
+      setEpoch(null)
+    }
 
     function newGeneration() {
       generationRef.current++
@@ -159,9 +177,19 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
         setLiveIds(new Set())
         setMore(page.more)
         setStatus('ready')
+        handoffTries = 0
+        handoffRef.current = false
         openStream(page.epoch, lastSeqOf(page.updates))
       } catch (e) {
         if (cancelled) return
+        // The successor's transcript may not exist yet; try again before giving up the old thread.
+        if (handoffTries > 0) {
+          handoffTries--
+          retryTimer = setTimeout(() => {
+            if (!cancelled) void loadNewest()
+          }, HANDOFF_RETRY_MS)
+          return
+        }
         if (e instanceof ChatUnavailable) {
           closeStream()
           setStatus('unavailable')
@@ -183,10 +211,10 @@ export function useRunChat(runId: string, enabled: boolean): UseRunChatResult {
       closeStream()
       connRef.current = null
     }
-  }, [runId, enabled, retryToken])
+  }, [runId, enabled, retryToken, session])
 
   const loadEarlier = useCallback(async () => {
-    if (!enabled || earlierRef.current || !more) return
+    if (!enabled || earlierRef.current || !more || handoffRef.current) return
     const oldest = updatesRef.current[0]?.seq
     if (oldest === undefined) return
 

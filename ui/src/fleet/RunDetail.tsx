@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import type { Run } from '../api/runs'
 import type { Mode } from '../api/mode'
 import { agoLabel, nameLabel } from './format'
+import { useHandoffPin } from './handoffPin'
 import { projectOf } from './fleetList'
 import { TerminalPane } from '../components/TerminalPane'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
@@ -120,7 +121,8 @@ export function RunDetail({ runs, hasSnapshot, streamConnected, now, id, tab, mo
   )
 }
 
-function RunDetailBody({ run, runs, tab, mode, streamConnected, now, onBack, tabsInBar }: { run: Run; runs: Run[]; tab?: DetailTab; mode: Mode | null; streamConnected: boolean; now: number; onBack: () => void; tabsInBar: boolean }) {
+function RunDetailBody({ run: current, runs, tab, mode, streamConnected, now, onBack, tabsInBar }: { run: Run; runs: Run[]; tab?: DetailTab; mode: Mode | null; streamConnected: boolean; now: number; onBack: () => void; tabsInBar: boolean }) {
+  const run = useHandoffPin(current)
   const capable = run.caps.terminal && terminalTarget(run)
   const chatOffered = Boolean(run.caps.chat)
   const routeTab = tab ?? superDefaultTab(run)

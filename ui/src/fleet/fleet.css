@@ -1735,6 +1735,15 @@ button.drive-transcript { width: 100%; }
   .chat-driving-icon { display: inline; font-size: 20px; line-height: 1; }
 }
 
+.chat-continued {
+  display: block;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  text-align: center;
+  text-decoration: none;
+}
+
 /* Appearance: System / Light / Dark, a segmented control in the header's action row. */
 .fleet-appearance { flex: 0 0 100%; display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .fleet-appearance button {

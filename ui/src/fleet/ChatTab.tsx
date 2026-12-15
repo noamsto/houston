@@ -23,6 +23,7 @@ import { previewText } from './chatPreview'
 import { DrivingView } from './DrivingView'
 import { loadDriving, saveDriving, answerBlocksTalk } from './driving'
 import { nameLabel } from './format'
+import { runHash } from './routes'
 import { stripVoiceMarker, textDir } from './textDir'
 import type { NarrationState } from './narration'
 import { ChatMarkdownLazy, ChatPlainText } from './chatMarkdownLazy'
@@ -562,7 +563,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
 }
 
 export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: number; streamConnected?: boolean }) {
-  const { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry } = useRunChat(run.id, true)
+  const { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry } = useRunChat(run.id, true, run.continued_from)
   const items = useMemo(() => buildItems(updates), [updates])
   const { media } = useRunMedia(run)
   // Entries anchored to a row render under it; the rest belong after the last
@@ -826,6 +827,11 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
         <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} />
       ) : (
         <>
+          {run.continued_from && (
+            <a className="chat-continued" href={runHash(run.continued_from, 'chat')}>
+              Continued from previous session
+            </a>
+          )}
           <div className="chat-timeline-wrap">
             <div className="chat-timeline" ref={scroller} onScroll={onScroll}>
               {more && (

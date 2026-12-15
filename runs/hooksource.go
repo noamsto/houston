@@ -463,6 +463,7 @@ func runFromSessionView(v hub.SessionView, project string) (string, Run) {
 		Project:   project,
 		Worktree:  v.CWD,
 		Session:   v.SessionID,
+		Lineage:   v.Lineage,
 		UpdatedAt: v.UpdatedAt,
 		Since:     v.Since,
 		StartedAt: v.StartedAt,
@@ -488,6 +489,10 @@ func runFromSessionView(v hub.SessionView, project string) (string, Run) {
 		for _, t := range v.Background {
 			r.Background = append(r.Background, BackgroundTask(t))
 		}
+	}
+
+	if v.Predecessor != "" {
+		r.ContinuedFrom = idFor("claude/" + v.Predecessor)
 	}
 
 	key := sessionKey(v)
