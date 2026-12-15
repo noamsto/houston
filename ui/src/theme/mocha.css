@@ -68,3 +68,34 @@
 
   --tap: 44px; /* minimum touch target */
 }
+
+/*
+ * Catppuccin Latte, applied when <html> carries .light (see appearance.ts).
+ * Only the raw palette is redefined: the semantic aliases above resolve
+ * through var() on the same element, so they follow without being repeated.
+ * Latte's own green/yellow/peach/teal are too pale to read as text on its
+ * base (they measure 2-3:1), and the state colours are used as text, so those
+ * are darkened to clear AA (4.5:1) on --bg, --bg-raised and --bg-sunken.
+ * --ctp-overlay2 is likewise stepped to subtext0 for --text-faint.
+ */
+.light .mocha {
+  --ctp-base: #eff1f5;
+  --ctp-mantle: #e6e9ef;
+  --ctp-crust: #dce0e8;
+  --ctp-surface0: #ccd0da;
+  --ctp-surface1: #bcc0cc;
+  --ctp-surface2: #acb0be;
+  --ctp-overlay0: #5f6277;
+  --ctp-overlay1: #595c72;
+  --ctp-overlay2: #565970;
+  --ctp-subtext0: #4f5269;
+  --ctp-subtext1: #444760;
+  --ctp-text: #2f3149;
+  --ctp-green: #1f6d10;
+  --ctp-red: #c40d33;
+  --ctp-yellow: #8a5200;
+  --ctp-peach: #a83305;
+  --ctp-blue: #1853d0;
+  --ctp-mauve: #7a2fe0;
+  --ctp-teal: #0b6368;
+}
