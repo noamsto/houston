@@ -341,8 +341,8 @@ func TestLiveBackendTranscribe(t *testing.T) {
 			t.Errorf("chunk[%d] mimeType = %q, want %q", i, mt, "audio/pcm;rate=16000")
 		}
 	}
-	if len(gotReceivedPCM) != len(wantPCM) {
-		t.Errorf("received PCM length = %d bytes, want %d bytes", len(gotReceivedPCM), len(wantPCM))
+	if !bytes.Equal(gotReceivedPCM, wantPCM) {
+		t.Errorf("received PCM mismatch (got %d bytes, want %d bytes)", len(gotReceivedPCM), len(wantPCM))
 	}
 }
 
@@ -612,7 +612,7 @@ func TestLiveBackendPostStopIdleAfterPriorTurnComplete(t *testing.T) {
 		t.Fatalf("NewLiveBackend error = %v", err)
 	}
 	b.chunkDuration = 2 * time.Millisecond
-	b.postStopIdle = 50 * time.Millisecond
+	b.postStopIdle = 150 * time.Millisecond
 
 	start := time.Now()
 	res, err := b.Transcribe(context.Background(), wav24k, "audio/wav")
@@ -689,7 +689,7 @@ func TestLiveBackendPostStopIdleWithoutTurnComplete(t *testing.T) {
 		t.Fatalf("NewLiveBackend error = %v", err)
 	}
 	b.chunkDuration = 2 * time.Millisecond
-	b.postStopIdle = 50 * time.Millisecond
+	b.postStopIdle = 150 * time.Millisecond
 
 	start := time.Now()
 	res, err := b.Transcribe(context.Background(), wav24k, "audio/wav")
@@ -774,4 +774,173 @@ func TestLiveBackendErrors(t *testing.T) {
 			t.Fatal("expected error when server closes mid-session")
 		}
 	})
+}
+
+func TestLiveBackendPostStopClose(t *testing.T) {
+	wav24k := buildTestWAV(24000, 2400, func(i int) int16 { return int16(i) })
+
+	cases := []struct {
+		name       string
+		transcript string
+		closeCode  int
+		wantErr    bool
+		wantText   string
+	}{
+		{
+			name:       "normal closure with prior content succeeds",
+			transcript: "שלום",
+			closeCode:  websocket.CloseNormalClosure,
+			wantText:   "שלום",
+		},
+		{
+			name:      "normal closure without content returns error",
+			closeCode: websocket.CloseNormalClosure,
+			wantErr:   true,
+		},
+		{
+			name:       "going away with prior content returns error",
+			transcript: "שלום",
+			closeCode:  websocket.CloseGoingAway,
+			wantErr:    true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					t.Errorf("upgrade error: %v", err)
+					return
+				}
+				defer conn.Close()
+
+				var setupMsg fakeLiveClientMsg
+				if err := conn.ReadJSON(&setupMsg); err != nil {
+					t.Errorf("read setup: %v", err)
+					return
+				}
+				if err := conn.WriteJSON(map[string]any{"setupComplete": map[string]any{}}); err != nil {
+					t.Errorf("write setupComplete: %v", err)
+					return
+				}
+
+				for {
+					var msg fakeLiveClientMsg
+					if err := conn.ReadJSON(&msg); err != nil {
+						t.Errorf("read realtimeInput: %v", err)
+						return
+					}
+					if msg.RealtimeInput != nil && msg.RealtimeInput.AudioStreamEnd {
+						break
+					}
+				}
+
+				if tc.transcript != "" {
+					if err := conn.WriteJSON(map[string]any{
+						"serverContent": map[string]any{
+							"inputTranscription": map[string]any{"text": tc.transcript},
+						},
+					}); err != nil {
+						t.Errorf("write inputTranscription: %v", err)
+						return
+					}
+				}
+
+				closeMsg := websocket.FormatCloseMessage(tc.closeCode, "")
+				_ = conn.WriteControl(websocket.CloseMessage, closeMsg, time.Now().Add(time.Second))
+				for {
+					if _, _, err := conn.ReadMessage(); err != nil {
+						break
+					}
+				}
+			}))
+			defer srv.Close()
+
+			b, err := NewLiveBackend(wsTestURL(srv.URL), "key", "test-live-model", "", 5*time.Second)
+			if err != nil {
+				t.Fatalf("NewLiveBackend error = %v", err)
+			}
+			b.chunkDuration = 2 * time.Millisecond
+			b.postStopIdle = 200 * time.Millisecond
+
+			res, err := b.Transcribe(context.Background(), wav24k, "audio/wav")
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got result %+v", res)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Transcribe error = %v", err)
+			}
+			if res.Text != tc.wantText {
+				t.Errorf("res.Text = %q, want %q", res.Text, tc.wantText)
+			}
+		})
+	}
+}
+
+func TestLiveBackendDoubleSetupFailureDoesNotLatchAudio(t *testing.T) {
+	wav24k := buildTestWAV(24000, 2400, func(i int) int16 { return int16(i) })
+
+	var (
+		mu            sync.Mutex
+		connCount     atomic.Int32
+		sawModalities [][]string
+	)
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade error: %v", err)
+			return
+		}
+		defer conn.Close()
+
+		n := connCount.Add(1)
+		var setupMsg fakeLiveClientMsg
+		if err := conn.ReadJSON(&setupMsg); err != nil {
+			t.Errorf("conn %d read setup: %v", n, err)
+			return
+		}
+		var mods []string
+		if setupMsg.Setup != nil && setupMsg.Setup.GenerationConfig != nil {
+			mods = slices.Clone(setupMsg.Setup.GenerationConfig.ResponseModalities)
+		}
+		mu.Lock()
+		sawModalities = append(sawModalities, mods)
+		mu.Unlock()
+
+		closeMsg := websocket.FormatCloseMessage(1007, "setup rejected")
+		_ = conn.WriteControl(websocket.CloseMessage, closeMsg, time.Now().Add(time.Second))
+	}))
+	defer srv.Close()
+
+	b, err := NewLiveBackend(wsTestURL(srv.URL), "key", "test-live-model", "", 5*time.Second)
+	if err != nil {
+		t.Fatalf("NewLiveBackend error = %v", err)
+	}
+	b.chunkDuration = 2 * time.Millisecond
+	b.postStopIdle = 200 * time.Millisecond
+
+	if _, err := b.Transcribe(context.Background(), wav24k, "audio/wav"); err == nil {
+		t.Fatal("expected error when both TEXT and AUDIO setup fail")
+	}
+	if b.useAudioModality.Load() {
+		t.Error("useAudioModality.Load() = true, want false after failed AUDIO retry")
+	}
+	if got := connCount.Load(); got != 2 {
+		t.Errorf("connections = %d, want 2", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sawModalities) != 2 ||
+		!slices.Equal(sawModalities[0], []string{"TEXT"}) ||
+		!slices.Equal(sawModalities[1], []string{"AUDIO"}) {
+		t.Errorf("observed modalities = %v, want [[TEXT] [AUDIO]]", sawModalities)
+	}
 }

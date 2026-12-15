@@ -240,8 +240,10 @@ func (b *LiveBackend) Transcribe(ctx context.Context, clip []byte, _ string) (Tr
 	res, err := b.transcribeOnce(reqCtx, pcm, useAudio)
 	var setupErr *setupCloseError
 	if !useAudio && errors.As(err, &setupErr) && reqCtx.Err() == nil {
-		b.useAudioModality.Store(true)
 		res, err = b.transcribeOnce(reqCtx, pcm, true)
+		if err == nil {
+			b.useAudioModality.Store(true)
+		}
 	}
 	if err != nil {
 		return TranscribeResult{}, err
@@ -321,7 +323,7 @@ func (b *LiveBackend) transcribeOnce(reqCtx context.Context, pcm []byte, useAudi
 				if ended && hasContent && errors.As(readErr, &netErr) && netErr.Timeout() {
 					return
 				}
-				if ended && websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+				if ended && hasContent && websocket.IsCloseError(readErr, websocket.CloseNormalClosure) {
 					return
 				}
 				if reqCtx.Err() != nil {
