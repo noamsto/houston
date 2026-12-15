@@ -98,8 +98,8 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       for (let next = queue.current.shift(); next; next = holdRef.current ? undefined : queue.current.shift()) {
         setWaiting(queue.current.length)
         await player.play({ id: next.id, epoch: ep, seq: next.seq })
-        quietSince.current = Date.now()
         if (gen !== generation.current) return
+        if (player.getState().phase !== 'error') quietSince.current = Date.now()
       }
       pumping.current = false
     },
@@ -139,7 +139,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
 
   useEffect(() => {
     if (listening) quietSince.current = Date.now()
-  }, [listening])
+  }, [listening, epoch])
 
   useEffect(() => {
     const working = WORKING_STATES.has(runState ?? '')
