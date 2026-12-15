@@ -314,4 +314,10 @@ describe('ChatMarkdown list direction', () => {
     expect(lists).toHaveLength(2)
     for (const l of lists) expect(l.getAttribute('dir')).toBe('auto')
   })
+
+  it('directs both list kinds themselves, not through the bubble', () => {
+    const { container } = render(<ChatMarkdown text={'- הטסט נכשל\n\n1. למזג'} />)
+    expect(container.querySelector('ul')?.getAttribute('dir')).toBe('auto')
+    expect(container.querySelector('ol')?.getAttribute('dir')).toBe('auto')
+  })
 })

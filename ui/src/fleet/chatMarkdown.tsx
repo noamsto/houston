@@ -95,8 +95,8 @@ const components: Components = {
     )
   },
   p: directed('p', 'auto'),
-  // Direction is the list's, not each item's: an item that starts with Latin text
-  // would otherwise flip its own marker to the other side of a Hebrew list.
+  // The list carries the direction (items inherit it) so every marker shares a side. dir="auto"
+  // on the bubble skips children with their own dir, so the list can't rely on it.
   ul: directed('ul', 'auto'),
   ol: directed('ol', 'auto'),
   h1: directed('h1', 'auto'),
