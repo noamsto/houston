@@ -697,6 +697,9 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+      // Option+arrows move the caret in a text field.
+      const t = e.target
+      if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
       e.preventDefault()
       jumpOwner(e.key === 'ArrowDown' ? 'next' : e.shiftKey ? 'latest' : 'prev')
     }
