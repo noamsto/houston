@@ -3051,6 +3051,8 @@ describe('narration', () => {
       const view = await renderReady(superRun, { page: page('e1', turn) })
       const toggle = () => screen.getByRole('button', { name: 'Driving' }) as HTMLButtonElement
 
+      // Dictation support resolves from an async capability check; a click before it lands is a no-op.
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Talk/ }).hasAttribute('data-unavailable')).toBe(false))
       fireEvent.click(screen.getByRole('button', { name: /^Talk/ }))
       fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
 
