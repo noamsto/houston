@@ -56,10 +56,12 @@ func (n *Narrator) SetLexicon(l *Lexicon) {
 	n.lex = l
 }
 
-// partRamp caps the leading served parts. The first clip cannot play until the
-// model has generated all of it, while a later part's synthesis hides behind
-// the previous part's playback, so each cap may be larger than the last. A part
-// may hold MaxPartRunes, about forty seconds of speech.
+// partRamp sets the target sizes for the leading served parts. The first clip
+// cannot play until the model has generated all of it, while a later part's
+// synthesis hides behind the previous part's playback, so each target may be
+// larger than the last. splitFirstPart may extend partRamp[0] up to
+// maxFirstSentenceRunes to keep a whole sentence or clause intact. A part may
+// hold MaxPartRunes, about forty seconds of speech.
 var partRamp = []int{180, 300}
 
 const (
