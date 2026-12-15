@@ -1001,7 +1001,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS ותבדוק שהשירות של houston עולה
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 0.0%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 3.6%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-car-10db (car 10dB)
@@ -1012,7 +1012,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS ותבדוק שהשירות של Houston עולה
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 0.0%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 3.6%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-car-5db (car 5dB)
@@ -1023,7 +1023,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 0.0%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 3.6%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-car-0db (car 0dB)
@@ -1034,7 +1034,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS ותבדוק שהשירות של houston עולה
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 0.0%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 3.6%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-babble-10db (babble 10dB)
@@ -1045,7 +1045,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS ותבדוק שהשירות של houston עולה
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 0.0%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 3.6%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-babble-5db (babble 5dB)
@@ -1078,7 +1078,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS ותבדוק שהשירות של houston עולה
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 0.0%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 23.2%, tol 3.6%):  תעדכן את הפלייק על NixOS ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-wind-5db (wind 5dB)
@@ -1089,7 +1089,7 @@ Reference: תעדכן את ה-flake על NixOS ותבדוק שהשירות של 
 - `gemini:gemini-4-hydrogen:minimal` (CER 10.7%, tol 0.0%): תעדכן את הפלייק על NixOS ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תעדכן את ה-flake על NixOS, ותבדוק שהשירות של houston עולה.
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 39.3%, tol 26.8%):  תעדכן את הפלייקה מיקס-או-אס ותבדוק שהשירות של הוסטון עולה.
+- `openai:Whisper-Large-v3-Turbo` (CER 39.3%, tol 30.4%):  תעדכן את הפלייקה מיקס-או-אס ותבדוק שהשירות של הוסטון עולה.
 
 
 ## p10-wind-0db (wind 0dB)
@@ -1438,10 +1438,10 @@ Reference: תחכה שה-CI יסיים לרוץ ואז תעשה merge ו-deploy 
 Reference: תבדוק ב-Houston איזה worker תקוע ותאתחל לו את ה-tmux
 
 - `gemini:gemini-4-hydrogen:low` (CER 26.9%, tol 0.0%): תבדוק ביוסטון איזה וורקר תקוע ותאתחל לו את ה-tmux.
-- `gemini:gemini-4-hydrogen:minimal` (CER 11.5%, tol 3.8%): תבדוק ב-houston איזה וורקר תקוע ותאתחל לו את ה-tmux.
+- `gemini:gemini-4-hydrogen:minimal` (CER 11.5%, tol 0.0%): תבדוק ב-houston איזה וורקר תקוע ותאתחל לו את ה-tmux.
 - `gemini:gemini-3.8-flash` (CER 0.0%, tol 0.0%): תבדוק ב-houston איזה worker תקוע ותאתחל לו את ה-tmux.
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 34.6%, tol 11.5%):  תבדוק ביוסטון איזה וורקר תקוע ותתחלו את ה-TMX.
+- `openai:Whisper-Large-v3-Turbo` (CER 34.6%, tol 7.7%):  תבדוק ביוסטון איזה וורקר תקוע ותתחלו את ה-TMX.
 
 
 ## p14-car-10db (car 10dB)
@@ -1449,7 +1449,7 @@ Reference: תבדוק ב-Houston איזה worker תקוע ותאתחל לו את
 Reference: תבדוק ב-Houston איזה worker תקוע ותאתחל לו את ה-tmux
 
 - `gemini:gemini-4-hydrogen:low` (CER 11.5%, tol 0.0%): תבדוק ב-houston איזה וורקר תקוע ותאתחל לו את ה-tmux.
-- `gemini:gemini-4-hydrogen:minimal` (CER 11.5%, tol 3.8%): תבדוק ב-houston איזה וורקר תקוע ותאתחל לו את ה-tmux.
+- `gemini:gemini-4-hydrogen:minimal` (CER 11.5%, tol 0.0%): תבדוק ב-houston איזה וורקר תקוע ותאתחל לו את ה-tmux.
 - `gemini:gemini-3.8-flash` (CER 15.4%, tol 0.0%): תבדוק ביוסטון איזה worker תקוע, ותאתחל לו את ה-tmux.
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
 - `openai:Whisper-Large-v3-Turbo` (CER 34.6%, tol 19.2%):  תבדוק ביוסטון איזה ווקר תקוע ותתחלו את ה-TMX.
@@ -1516,9 +1516,9 @@ Reference: תבדוק ב-Houston איזה worker תקוע ותאתחל לו את
 
 - `gemini:gemini-4-hydrogen:low` (CER 0.0%, tol 0.0%): תבדוק ב-houston איזה worker תקוע ותאתחל לו את ה-tmux.
 - `gemini:gemini-4-hydrogen:minimal` (CER 0.0%, tol 0.0%): תבדוק ב-houston איזה worker תקוע ותאתחל לו את ה-tmux.
-- `gemini:gemini-3.8-flash` (CER 17.3%, tol 9.6%): תבדוק ב-Houston איזה וורקר תקוע ותאתחל את ה-tmux.
+- `gemini:gemini-3.8-flash` (CER 17.3%, tol 5.8%): תבדוק ב-Houston איזה וורקר תקוע ותאתחל את ה-tmux.
 - `gemini:gemini-3.5-transcribe`: error: speech endpoint returned HTTP 400: Developer instruction is not enabled for this model
-- `openai:Whisper-Large-v3-Turbo` (CER 36.5%, tol 13.5%):  תבדוק ביוסטון איזה וורקר תקוע ותתחלו את ה-TMS.
+- `openai:Whisper-Large-v3-Turbo` (CER 36.5%, tol 9.6%):  תבדוק ביוסטון איזה וורקר תקוע ותתחלו את ה-TMS.
 
 
 ## p14-wind-5db (wind 5dB)

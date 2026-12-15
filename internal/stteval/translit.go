@@ -14,7 +14,7 @@ var translitVariants = map[string][]string{
 	"merge":    {"מרג", "מרז", "מרג׳", "מרגי", "מירג"},
 	"CI":       {"סי איי", "סיאיי", "סי אי", "סיי איי"},
 	"tmux":     {"טי מקס", "טימקס", "טמוקס", "טי מאקס", "טיי מקס"},
-	"Houston":  {"יוסטון", "הוסטון", "האוסטון", "יוסטן", "יוסטון׳"},
+	"Houston":  {"יוסטון", "וסטון", "אוסטון", "יוסטן"},
 	"branch":   {"בראנץ", "ברנץ", "בראנץ׳", "בראנש"},
 	"rebase":   {"ריבייס", "רביס", "ריביס", "ריבייז", "רי בייס"},
 	"main":     {"מיין", "מאין", "מיין׳"},
@@ -50,12 +50,16 @@ func TolerantNormalize(hyp string) string {
 			}
 		}
 	}
-	// Longest sequences first so "פי אר" wins over a shorter overlap.
+	// Longest sequences first so "פי אר" wins over a shorter overlap; the full
+	// tiebreak keeps the result independent of map iteration order.
 	slices.SortFunc(entries, func(a, b entry) int {
 		if d := len(b.seq) - len(a.seq); d != 0 {
 			return d
 		}
-		return strings.Compare(a.term, b.term)
+		if d := strings.Compare(a.term, b.term); d != 0 {
+			return d
+		}
+		return slices.Compare(a.seq, b.seq)
 	})
 
 	var out []string

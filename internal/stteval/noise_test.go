@@ -191,3 +191,16 @@ func TestFormatNoiseReport(t *testing.T) {
 		}
 	}
 }
+
+func TestTolerantNormalizeStable(t *testing.T) {
+	hyp := "תבדוק את הוסטון ולוגים של הדיפלוי עם מרג׳ ופי אר"
+	first := TolerantNormalize(hyp)
+	for range 50 {
+		if got := TolerantNormalize(hyp); got != first {
+			t.Fatalf("TolerantNormalize not stable: %q vs %q", got, first)
+		}
+	}
+	if !strings.Contains(first, "ה houston") {
+		t.Errorf("clitic ה lost: %q", first)
+	}
+}

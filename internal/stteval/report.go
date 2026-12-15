@@ -34,12 +34,13 @@ func matrixConditions() []condition {
 type cell struct {
 	edits, tolEdits, refLen int
 	hits, tolHits, total    int
-	n                       int
+	n, errs                 int
 	lat                     []time.Duration
 }
 
 func (c *cell) add(r ClipResult) {
 	if r.Err != "" {
+		c.errs++
 		return
 	}
 	e, n := CER(r.Ref, r.Hyp)
@@ -61,8 +62,16 @@ func pct(num, den int) string {
 	return fmt.Sprintf("%.1f%%", float64(num)/float64(den)*100)
 }
 
-func (c *cell) cer() string    { return pct(c.edits, c.refLen) }
-func (c *cell) tolCER() string { return pct(c.tolEdits, c.refLen) }
+// flag marks a value built from fewer clips because some requests failed.
+func (c *cell) flag(v string) string {
+	if c.errs == 0 {
+		return v
+	}
+	return fmt.Sprintf("%s (%d failed)", v, c.errs)
+}
+
+func (c *cell) cer() string    { return c.flag(pct(c.edits, c.refLen)) }
+func (c *cell) tolCER() string { return c.flag(pct(c.tolEdits, c.refLen)) }
 func (c *cell) hitStr(tol bool) string {
 	if c.total == 0 {
 		return "—"
@@ -71,13 +80,13 @@ func (c *cell) hitStr(tol bool) string {
 	if tol {
 		h = c.tolHits
 	}
-	return fmt.Sprintf("%d/%d", h, c.total)
+	return c.flag(fmt.Sprintf("%d/%d", h, c.total))
 }
 func (c *cell) p50() string {
 	if len(c.lat) == 0 {
 		return "—"
 	}
-	return Percentile(c.lat, 50).Round(10 * time.Millisecond).String()
+	return c.flag(Percentile(c.lat, 50).Round(10 * time.Millisecond).String())
 }
 
 func cellFor(s BackendSummary, keep func(ClipResult) bool) *cell {
@@ -133,7 +142,7 @@ func FormatNoiseReport(summaries []BackendSummary) string {
 
 	var b strings.Builder
 	b.WriteString("# Voice STT eval, round 3: noise robustness\n\n")
-	b.WriteString("Each backend transcribed the same 150 clips: 15 Hebrew/English developer prompts, clean plus car, babble and wind noise at 10, 5 and 0 dB SNR. CER is character edit distance over reference characters, pooled across the 15 prompts of a column (lower is better).\n\n")
+	b.WriteString("Each backend transcribed the same 150 clips: 15 Hebrew/English developer prompts, clean plus car, babble and wind noise at 10, 5 and 0 dB SNR. CER is character edit distance over reference characters, pooled across the 15 prompts of a column (lower is better). A request that failed is left out of its cell and noted as \"(N failed)\", so that cell covers fewer than 15 clips.\n\n")
 	if len(skipped) > 0 {
 		b.WriteString("Backends that returned no usable transcript for any clip and are excluded below:\n\n")
 		for _, s := range skipped {
@@ -231,4 +240,25 @@ func FormatClipsReport(m *Manifest, summaries []BackendSummary) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// Rescore recomputes the transliteration-tolerant fields of every result from
+// its raw hypothesis, so a summary stays consistent with the current table in
+// translit.go.
+func Rescore(m *Manifest, summaries []BackendSummary) {
+	words := make(map[string][]string, len(m.Clips))
+	for _, c := range m.Clips {
+		words[c.ID] = c.TechWords
+	}
+	for i := range summaries {
+		for j := range summaries[i].Results {
+			r := &summaries[i].Results[j]
+			if r.Err != "" {
+				continue
+			}
+			e, n := CERTolerant(r.Ref, r.Hyp)
+			r.CERTol = safeRatio(e, n)
+			r.TechHitsTol, _ = MatchTechWords(TolerantNormalize(r.Hyp), words[r.ID])
+		}
+	}
 }

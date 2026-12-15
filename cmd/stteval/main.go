@@ -157,6 +157,7 @@ func runReport(args []string) error {
 	summaryPath := fs.String("summary", "", "eval -json-out file (required)")
 	noiseOut := fs.String("noise-out", "", "path for the noise report Markdown (required)")
 	clipsOut := fs.String("clips-out", "", "path for the per-clip Markdown (required)")
+	jsonOut := fs.String("json-out", "", "optional path to write the rescored summary JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -175,6 +176,17 @@ func runReport(args []string) error {
 	var summaries []stteval.BackendSummary
 	if err := json.Unmarshal(data, &summaries); err != nil {
 		return fmt.Errorf("decode summary %s: %w", *summaryPath, err)
+	}
+
+	stteval.Rescore(manifest, summaries)
+	if *jsonOut != "" {
+		out, err := json.MarshalIndent(summaries, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal summaries: %w", err)
+		}
+		if err := os.WriteFile(*jsonOut, append(out, '\n'), 0o600); err != nil { //nolint:gosec // G703: CLI output path supplied directly by the operator
+			return err
+		}
 	}
 
 	if err := os.WriteFile(*noiseOut, []byte(stteval.FormatNoiseReport(summaries)), 0o600); err != nil { //nolint:gosec // G703: CLI output path supplied directly by the operator
