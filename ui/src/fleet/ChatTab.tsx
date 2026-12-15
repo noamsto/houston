@@ -5,7 +5,7 @@ import type { ChatToolDetail } from '../api/chat'
 import { fetchPendingInput, sendImages, sendKey, sendText, type SendOpts } from '../api/terminal'
 import type { TerminalAddress } from '../api/terminal'
 import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from '../components/ComposerControls'
-import { COMPOSER_TAP_PX, autoGrow, useVoiceInput } from '../components/composerHooks'
+import { COMPOSER_TAP_PX, autoGrow, blurOnTouch, useVoiceInput } from '../components/composerHooks'
 import { QuickCommands } from '../components/QuickCommands'
 import { StagedImageChip } from '../components/StagedImageChip'
 import { isClaudeAgent, suggestedCommand } from '../components/quickCommands'
@@ -424,11 +424,12 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
     }
   }
 
-  const handleSend = () => {
+  const handleSend = (closeKeyboard = false) => {
     if (stagePending()) return
     const trimmed = text.trim()
     const opts = clearFirst && typedInTerminal ? { clearFirst: true } : undefined
     if (staged.length > 0) {
+      if (closeKeyboard) blurOnTouch(textareaRef.current)
       const files = staged.map((s) => s.file)
       void attempt(async () => {
         let images: { name: string; type: string; data: string }[]
@@ -442,6 +443,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
       return
     }
     if (!trimmed) return
+    if (closeKeyboard) blurOnTouch(textareaRef.current)
     void attempt(() => onSend(trimmed, opts), text)
   }
 
@@ -562,7 +564,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
               {talk?.listen}
               <div className="composer-spacer" />
               {talk?.talk}
-              <SendButton disabled={disabled || sending || staging} onClick={handleSend} />
+              <SendButton disabled={disabled || sending || staging} onClick={() => handleSend(true)} />
             </div>
           </>
         )}

@@ -708,3 +708,38 @@ describe('MobileInputBar question panel and choices', () => {
     expect(screen.getByPlaceholderText('Type something.')).toBeTruthy()
   })
 })
+
+describe('MobileInputBar send button on touch', () => {
+  const field = () => screen.getByPlaceholderText('Send a message...') as HTMLTextAreaElement
+  const pointer = (coarse: boolean) =>
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: coarse && q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+
+  it('default-prevents pointerdown and mousedown so the textarea keeps focus', () => {
+    render(<MobileInputBar address={runAddress} />)
+    const send = screen.getByRole('button', { name: 'Send' })
+    expect(fireEvent.pointerDown(send)).toBe(false)
+    expect(fireEvent.mouseDown(send)).toBe(false)
+  })
+
+  it('sends on the first tap after a focus change, and a coarse pointer closes the keyboard', async () => {
+    pointer(true)
+    render(<MobileInputBar address={runAddress} />)
+    field().focus()
+    fireEvent.change(field(), { target: { value: 'hello' } })
+    field().blur()
+    field().focus()
+    await click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(lastJSONRequest().body).toMatchObject({ text: 'hello' }))
+    expect(document.activeElement).not.toBe(field())
+  })
+
+  it('keeps focus in the textarea after a send on a fine pointer', async () => {
+    pointer(false)
+    render(<MobileInputBar address={runAddress} />)
+    field().focus()
+    fireEvent.change(field(), { target: { value: 'hello' } })
+    await click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(lastJSONRequest().body).toMatchObject({ text: 'hello' }))
+    expect(document.activeElement).toBe(field())
+  })
+})

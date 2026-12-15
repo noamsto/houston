@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendImages, sendKey, sendText, terminalKey, type TerminalAddress } from '../api/terminal'
 import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from './ComposerControls'
-import { autoGrow, useVoiceInput } from './composerHooks'
+import { autoGrow, blurOnTouch, useVoiceInput } from './composerHooks'
 import type { ToolCall } from '../fleet/chatModel'
 import { QuickCommands } from './QuickCommands'
 import { StagedImageChip } from './StagedImageChip'
@@ -84,13 +84,14 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const handleSend = async () => {
+  const handleSend = async (closeKeyboard = false) => {
     if (sendingRef.current || stagePending()) return
     const sent = text
     const line = sent.trim()
     sendingRef.current = true
     setSending(true)
     setSendError(null)
+    if (closeKeyboard) blurOnTouch(textareaRef.current)
     const err = staged.length > 0
       ? await Promise.all(staged.map(async ({ file }) => ({ name: file.name, type: file.type, data: await readBase64(file) }))).then(
           (images) => sendImages(address, line, images),
@@ -323,7 +324,7 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
                 {voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} onClick={voice.toggle} />}
                 {commandsToggle}
                 <div className="composer-spacer" />
-                <SendButton onClick={() => void handleSend()} disabled={sending || staging} />
+                <SendButton onClick={() => void handleSend(true)} disabled={sending || staging} />
               </div>
             </>
           )}

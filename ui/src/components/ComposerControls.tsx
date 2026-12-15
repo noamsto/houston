@@ -101,9 +101,23 @@ export function PendingNotice({ message, onDismiss }: { message: string; onDismi
   )
 }
 
+// iOS blurs the textarea on a tap, and the keyboard's resize then moves the button before `click`
+// lands, so the first tap is lost. Cancelling the press keeps focus and layout still.
+const keepFocus = (e: React.SyntheticEvent) => e.preventDefault()
+
 export function SendButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" className="composer-btn composer-btn--send" style={tapSize} title="Send" aria-label="Send" disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      className="composer-btn composer-btn--send"
+      style={tapSize}
+      title="Send"
+      aria-label="Send"
+      disabled={disabled}
+      onPointerDown={keepFocus}
+      onMouseDown={keepFocus}
+      onClick={onClick}
+    >
       <span className="composer-send-label">Send</span>
       <span className="composer-send-icon" aria-hidden="true">↑</span>
     </button>
