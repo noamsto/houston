@@ -11,6 +11,31 @@ import (
 	"testing"
 )
 
+// runGit runs a git command in dir and fails the test on error, mirroring
+// the setup shape tmux/client_test.go's own worktree fixtures use. HOME and
+// XDG_CONFIG_HOME are both pinned to an empty per-test dir — git reads
+// global config from $XDG_CONFIG_HOME/git/config when that's set, so a HOME
+// override alone doesn't isolate it — and the commit identity is injected
+// via env, leaving the commit with no dependency on ambient gitconfig.
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	home := t.TempDir()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"XDG_CONFIG_HOME="+home,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
 // realTempDir resolves t.TempDir() because /tmp is a symlink on some systems,
 // and the registry stores and compares resolved paths only.
 func realTempDir(t *testing.T) string {

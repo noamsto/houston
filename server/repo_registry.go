@@ -11,7 +11,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/noamsto/houston/runs"
 )
+
+func gitCommonDir(root string) (string, error) { return runs.GitCommonDir(root) }
 
 // registryCap and pickerResultCap are vars only so tests can lower them.
 var (

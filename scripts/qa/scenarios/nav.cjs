@@ -187,12 +187,12 @@ async function run(ctx) {
       await expectLabel('from the dispatcher', ids.label)
       shot = await ctx.shot(page, 'nav-back-label-mobile')
       await page.locator('.shell-tabs.run-tabs').waitFor()
-      await page.goto(ctx.url('#/workspace'))
+      await page.goto(ctx.url('#/crew'))
       await page.reload()
-      await page.waitForSelector('.ws-pane.agent', { timeout: 15000 })
-      await page.locator('.ws-pane.agent').first().click()
+      await page.waitForSelector('.ops-worker', { timeout: 15000 })
+      await page.locator('.ops-worker').first().click()
       await page.waitForSelector('.run-tabs-back')
-      await expectLabel('from Workspace', 'Workspace')
+      await expectLabel('from Crew', 'Crew')
     } finally {
       await context.close()
     }

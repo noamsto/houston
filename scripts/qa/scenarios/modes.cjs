@@ -49,12 +49,12 @@ async function run(ctx) {
           await page.goto(ctx.url('#/fleet'), { waitUntil: 'domcontentloaded' })
           await modeResp
           await ctx.sleep(800)
+          // Fleet is tmux mode's only tab: the phone has no tab bar, the rail no Views.
+          await page.waitForSelector(kind === 'mobile' ? '[data-shell-tab="fleet"]' : '.console-rail-item', { timeout: 15000 })
           const sel = kind === 'mobile' ? 'nav[aria-label="sections"] button' : '.console-rail-item'
-          await page.waitForSelector(sel, { timeout: 15000 })
           const labels = (await page.locator(sel).allInnerTexts()).map((t) => t.replace(/[^A-Za-z ]/g, '').trim())
-          if (!labels.some((l) => /Workspace/.test(l))) throw new Error(`${kind}: no Workspace entry, so the shell did not render (${labels})`)
-          if (labels.some((l) => /^Dispatch/.test(l))) throw new Error(`${kind}: a Dispatch tab is present in tmux mode (${labels})`)
-          notes.push(`${kind}: ${labels.filter((l) => /^(Fleet|Workspace|Dispatch)/.test(l)).join('/')}`)
+          if (labels.some((l) => /^(Crew|Usage|Dispatch)$/.test(l))) throw new Error(`${kind}: a dispatcher-only tab is present in tmux mode (${labels})`)
+          notes.push(`${kind}: ${labels.length ? labels.join('/') : 'no tab bar'}`)
           shot = await ctx.shot(page, `modes-tmux-${kind}`)
         } finally {
           await context.close()
@@ -66,7 +66,10 @@ async function run(ctx) {
     // ---- rewrite-dispatch / rewrite-crews ---------------------------------
     for (const [id, hash] of [
       ['rewrite-dispatch', '#/dispatch?repo=x'],
+      ['rewrite-crew', '#/crew'],
+      ['rewrite-usage', '#/usage'],
       ['rewrite-crews', '#/crews?x=1'],
+      ['rewrite-workspace', '#/workspace'],
     ]) {
       await ctx.expect(AREA, id, async () => {
         const { context, page } = await ctx.newPage(ctx.browser, 'mobile')
@@ -98,7 +101,7 @@ async function run(ctx) {
         // A handler's own 404 ("no such run", "no crew") would mean the route is registered.
         if (r.status !== 404 || /no such run|no crew|no registry/i.test(r.text)) bad.push(`${label}: ${r.status} ${r.text.trim().slice(0, 60)}`)
       }
-      for (const p of ['/api/dispatch/options', '/api/repos', '/api/repos/candidates', `/api/runs/${id}/crew/feed`, `/api/runs/${id}/crew/feed/stream`]) {
+      for (const p of ['/api/dispatch/options', '/api/ops', '/api/repos', '/api/repos/candidates', `/api/runs/${id}/crew/feed`, `/api/runs/${id}/crew/feed/stream`]) {
         note(`GET ${p.replace(id, '<id>')}`, await ctx.api(p))
       }
       for (const p of ['/api/dispatch', '/api/dispatch/dispatcher', `/api/runs/${id}/reply`]) {
@@ -118,8 +121,6 @@ async function run(ctx) {
       const runs = (await ctx.api('/api/runs')).json
       const withCrew = runs.filter((r) => r.role || (r.crew && (r.crew.name || r.crew.codename || r.crew.color)))
       if (withCrew.length) throw new Error(`${withCrew.length} runs carry role/crew in tmux mode, e.g. ${JSON.stringify({ id: withCrew[0].id, role: withCrew[0].role, crew: withCrew[0].crew })}`)
-      const ws = await ctx.api('/api/workspace')
-      if (/crew_codename/.test(ws.text)) throw new Error('/api/workspace carries crew_codename in tmux mode')
       const { context, page } = await ctx.newPage(ctx.browser, 'desktop')
       try {
         await page.goto(ctx.url('#/fleet'), { waitUntil: 'domcontentloaded' })
@@ -135,7 +136,7 @@ async function run(ctx) {
         const shot = await ctx.shot(page, 'modes-tmux-fleet')
         const nonzero = Object.entries(counts).filter(([, n]) => n)
         if (nonzero.length) throw new Error(`crew UI in tmux mode: ${JSON.stringify(Object.fromEntries(nonzero))} (shot ${shot})`)
-        return { note: `${runs.length} runs, none with role/crew; no worker rows, groups, role badges, codename chips or Crews rail; workspace has no crew_codename`, shot }
+        return { note: `${runs.length} runs, none with role/crew; no worker rows, groups, role badges, codename chips or Crews rail`, shot }
       } finally {
         await context.close()
       }

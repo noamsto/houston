@@ -145,12 +145,11 @@ type Server struct {
 	// mode); Close stops its streams.
 	crewViewManager *crewview.Manager
 	crewRunner      func(ctx context.Context, crewPath string, x crewExec) crewResult
+	// ops caches the Crew and Usage tabs' crew reads (handleOps).
+	ops opsCache
 
-	// wsRepos classifies a @git_root as a main checkout or a linked
-	// worktree for the Workspace tab's bucketing.
-	wsRepos mainCheckoutChecker
-	// wsTmux lists the raw window/pane options the Workspace tab joins
-	// against a run snapshot. Narrow enough to fake in tests.
+	// wsTmux lists the raw window/pane options the dispatch repo picker and
+	// the dispatcher launcher read. Narrow enough to fake in tests.
 	wsTmux workspaceLister
 
 	// dispatchRunner launches a worker via the dispatch CLI. A field, like
@@ -277,8 +276,8 @@ type Server struct {
 // are mid-exec (tmux, git) and only notice cancellation when the call returns.
 const closeTimeout = 10 * time.Second
 
-// workspaceLister is the tmux surface handleWorkspace needs — narrow enough
-// to fake in tests without shelling out to a real tmux server.
+// workspaceLister is the tmux window/pane surface dispatch reads — narrow
+// enough to fake in tests without shelling out to a real tmux server.
 type workspaceLister interface {
 	ListWindowOptions() ([]tmux.WindowOptions, error)
 	ListPaneOptions() ([]tmux.PaneOptions, error)
@@ -445,7 +444,6 @@ func New(cfg Config) (*Server, error) {
 		crewPath:        crewPath,
 		crewCLI:         crewCLIFor(cfg.Mode, crewPath),
 		crewRunner:      runCrew,
-		wsRepos:         newRepoClassifier(),
 		wsTmux:          tmuxClient,
 		runPanes:        tmuxClient,
 		dispatchRunner:  execDispatch,
@@ -685,7 +683,6 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/runs/{id}/chat/tool/{callId}", s.peerOr(fwdChatTool, s.handleRunChatTool))
 	apiMux.HandleFunc("GET /api/runs/{id}/media", s.peerOr(fwdMedia, s.handleRunMedia))
 	apiMux.HandleFunc("GET /api/runs/{id}/media/{mediaId}/{variant}", s.peerOr(fwdMediaFile, s.handleRunMediaFile))
-	apiMux.HandleFunc("GET /api/workspace", s.handleWorkspace)
 	apiMux.HandleFunc("GET /api/mode", s.handleMode)
 	apiMux.HandleFunc("GET /api/hosts", s.handleHosts)
 	apiMux.HandleFunc("GET /api/transcribe", s.handleTranscribeInfo)
@@ -716,6 +713,8 @@ func (s *Server) Handler() http.Handler {
 		apiMux.HandleFunc("POST /api/repos", s.handleReposAdd)
 		apiMux.HandleFunc("DELETE /api/repos", s.handleReposRemove)
 		apiMux.HandleFunc("GET /api/repos/candidates", s.handleRepoCandidates)
+		// Local only: quota, capacity and policies are this machine's.
+		apiMux.HandleFunc("GET /api/ops", s.handleOps)
 		// Forwarded to that peer; a path prefix rather than ?host= so a route
 		// left unwired 404s instead of acting on this machine.
 		apiMux.HandleFunc("GET /api/hosts/{host}/dispatch/options", s.forwardHost(fwdHostOptions))

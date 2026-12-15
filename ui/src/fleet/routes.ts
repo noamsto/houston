@@ -92,22 +92,25 @@ export function useDispatchRoute(): DispatchRoute | null {
   return route
 }
 
-export type ShellTab = 'fleet' | 'workspace' | 'dispatch'
+export type ShellTab = 'fleet' | 'crew' | 'usage'
 
 export const TAB_LABEL: Record<ShellTab, string> = {
   fleet: 'Fleet',
-  workspace: 'Workspace',
-  dispatch: 'Dispatch',
+  crew: 'Crew',
+  usage: 'Usage',
 }
 
-const CREWS_HASH = /^#\/crews(?:\?.*)?$/
+// Retired hashes, rewritten to `#/fleet` in every mode: `#/crews` (any query)
+// and the removed Workspace tab's `#/workspace`.
+const RETIRED_HASH = /^#\/(?:crews(?:\?.*)?|workspace)$/
 
 export function parseTabRoute(hash: string): ShellTab | null {
   if (hash === '' || hash === '#' || hash === '#/' || hash === '#/fleet') return 'fleet'
-  // Retired `#/crews` hash: old bookmarks land on Fleet.
-  if (CREWS_HASH.test(hash)) return 'fleet'
-  if (hash === '#/workspace') return 'workspace'
-  if (parseDispatchRoute(hash)) return 'dispatch'
+  if (RETIRED_HASH.test(hash)) return 'fleet'
+  if (hash === '#/crew') return 'crew'
+  if (hash === '#/usage') return 'usage'
+  // Hand dispatch is a page of the Crew tab, not a tab of its own.
+  if (parseDispatchRoute(hash)) return 'crew'
   return null
 }
 
@@ -116,7 +119,7 @@ export function tabHash(tab: ShellTab): string {
 }
 
 export function tabsFor(mode: Mode | null): ShellTab[] {
-  return mode === 'dispatcher' ? ['fleet', 'workspace', 'dispatch'] : ['fleet', 'workspace']
+  return mode === 'dispatcher' ? ['fleet', 'crew', 'usage'] : ['fleet']
 }
 
 /** A detail or other non-tab hash leaves the tab as it was, so the tab under
@@ -124,8 +127,8 @@ export function tabsFor(mode: Mode | null): ShellTab[] {
  *  mobile overlay, which a tab tap must dismiss; the desktop detail is a
  *  persistent pane, so with a run selected a tab switch is state-only.
  *  A tab the mode lacks reads as Fleet and its hash is rewritten in place,
- *  once the mode is known. The retired `#/crews` hash is rewritten at once in
- *  every mode, known or not. */
+ *  once the mode is known. A retired hash is rewritten at once in every mode,
+ *  known or not. Selecting Crew from its hand-dispatch page leaves the page. */
 export function useShellTab(mode: Mode | null): [ShellTab, (tab: ShellTab, closeDetail?: boolean) => void] {
   const [tab, setTab] = useState<ShellTab>(() => parseTabRoute(window.location.hash) ?? 'fleet')
   useEffect(() => {
@@ -133,7 +136,7 @@ export function useShellTab(mode: Mode | null): [ShellTab, (tab: ShellTab, close
     const onHash = () => {
       const hash = window.location.hash
       const next = parseTabRoute(hash)
-      if (CREWS_HASH.test(hash) || (next && mode !== null && !tabsFor(mode).includes(next))) {
+      if (RETIRED_HASH.test(hash) || (next && mode !== null && !tabsFor(mode).includes(next))) {
         redirectToFleet()
         setTab('fleet')
       } else if (next) {
@@ -141,7 +144,7 @@ export function useShellTab(mode: Mode | null): [ShellTab, (tab: ShellTab, close
       }
     }
     const current = window.location.hash
-    if (CREWS_HASH.test(current)) {
+    if (RETIRED_HASH.test(current)) {
       redirectToFleet()
     } else if (mode !== null) {
       const tabNow = parseTabRoute(current)
@@ -154,7 +157,7 @@ export function useShellTab(mode: Mode | null): [ShellTab, (tab: ShellTab, close
     setTab(next)
     const hash = window.location.hash
     // Re-selecting the tab already shown adds no entry.
-    const write = parseDetailRoute(hash) === null ? parseTabRoute(hash) !== next : closeDetail
+    const write = parseDetailRoute(hash) === null ? parseTabRoute(hash) !== next || parseDispatchRoute(hash) !== null : closeDetail
     if (write) navigateHash('pushState', null, tabHash(next))
   }, [])
   const shown = mode !== null && !tabsFor(mode).includes(tab) ? 'fleet' : tab

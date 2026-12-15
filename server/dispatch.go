@@ -216,7 +216,7 @@ func dispatchHasASCIIAlnum(s string) bool {
 }
 
 // listDispatchRepos computes the known-repo set fresh per request: every
-// distinct tmux @git_root (the same snapshot /api/workspace rolls up) plus the
+// distinct tmux @git_root plus the
 // registry's paths. A tmux root is resolved to its git common dir so a repo's
 // worktrees collapse to one entry, and symlink-resolved so a window opened
 // through a symlink dedupes against the registry's resolved entry. Registry

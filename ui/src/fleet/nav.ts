@@ -25,14 +25,20 @@ export function navEntry(): NavEntry | null {
 }
 
 export function openRun(id: string, tab?: DetailTab): void {
-  const from = window.location.hash
-  if (parseDetailRoute(from)?.id === id) {
+  if (parseDetailRoute(window.location.hash)?.id === id) {
     go('replaceState', window.history.state, runHash(id, tab))
     return
   }
+  openPage(runHash(id, tab))
+}
+
+/** Pushes `hash` one level above the entry shown, so Back pops it: a run
+ *  detail, or a page of a shell tab (hand dispatch above Crew). */
+export function openPage(hash: string): void {
+  const from = window.location.hash
   const current = navEntry()
   const root = current ? current.root : parseDetailRoute(from) ? null : tabHash(parseTabRoute(from) ?? 'fleet')
-  go('pushState', { houston: { depth: (current?.depth ?? 0) + 1, from, root } }, runHash(id, tab))
+  go('pushState', { houston: { depth: (current?.depth ?? 0) + 1, from, root } }, hash)
 }
 
 /** A lateral move between one run's tabs: it replaces, so it adds no entry. */
@@ -40,7 +46,7 @@ export function switchRunTab(id: string, tab: DetailTab): void {
   go('replaceState', window.history.state, runHash(id, tab))
 }
 
-/** Desktop list/Workspace pick: the detail is a persistent pane, so choosing a
+/** Desktop list or Crew pick: the detail is a persistent pane, so choosing a
  *  sibling run while one is shown replaces instead of pushing; selecting the run
  *  its `from` names (the on-screen parent) collapses the stack with `back()`. */
 export function selectRun(id: string): void {

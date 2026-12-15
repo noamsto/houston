@@ -39,6 +39,7 @@ import { RepoPicker } from './RepoPicker'
 import { runHash, useDispatchRoute } from './routes'
 import { onAppLink, openRun } from './nav'
 import { useNow } from './useNow'
+import { BackIcon } from './TabIcons'
 import './fleet.css'
 
 const UNKNOWN_REPO_NOTICE = "Linked repo isn't one houston knows — pick one below."
@@ -60,7 +61,7 @@ function autoGrow(el: HTMLTextAreaElement): void {
   el.style.overflowY = el.scrollHeight > cap ? 'auto' : 'hidden'
 }
 
-export function DispatchView({ runs }: { runs: Run[] }) {
+export function DispatchView({ runs, onBack }: { runs: Run[]; onBack?: () => void }) {
   const [options, setOptions] = useState<DispatchOptions | null>(null)
   const [optionsError, setOptionsError] = useState<string | null>(null)
   const [loadingOptions, setLoadingOptions] = useState(true)
@@ -418,7 +419,12 @@ export function DispatchView({ runs }: { runs: Run[] }) {
   return (
     <div className="dispatch mocha">
       <header className="fleet-nav">
-        <h1>Dispatch</h1>
+        {onBack && (
+          <button type="button" className="ops-back" aria-label="Back to Crew" onClick={onBack}>
+            <BackIcon />Crew
+          </button>
+        )}
+        <h1>Dispatch by hand</h1>
       </header>
 
       {(peers.length > 0 || host !== 'local') && (

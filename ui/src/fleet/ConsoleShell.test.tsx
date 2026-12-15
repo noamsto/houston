@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ConsoleShell } from './ConsoleShell'
 import { fetchDispatchOptions } from '../api/dispatch'
+import { fetchOps } from '../api/ops'
 import type { Run } from '../api/runs'
 import { dictation, resetDictationForTest } from '../components/dictation'
 import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from '../components/pendingClips'
@@ -9,13 +10,13 @@ import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsB
 const now = 1_800_000_000_000 // fixed ms
 const nowSec = Math.floor(now / 1000)
 
-vi.mock('./useWorkspace', () => ({
-  useWorkspace: () => ({ workspace: null, error: null, loading: false }),
+vi.mock('../api/ops', () => ({
+  fetchOps: vi.fn(() => Promise.resolve({ generated_at: 1, hosts: [], crews: [], policies: [] })),
 }))
 vi.mock('../hooks/usePaneSocket', () => ({
   usePaneSocket: () => ({ connected: true, sendInput: vi.fn(), sendScroll: vi.fn(), sendResize: vi.fn() }),
 }))
-// DispatchView is kept mounted like Crews/Workspace, so it fetches on every
+// DispatchView is kept mounted inside the Crew section, so it fetches on every
 // render of this shell — never a real fetch in tests.
 vi.mock('../api/dispatch', () => ({
   NEW_CREW: 'new',
@@ -237,40 +238,41 @@ describe('ConsoleShell layout', () => {
     expect(within(list).queryByRole('button', { name: 'Clear crew filter' })).toBeNull()
   })
 
-  it('switches the list column between Fleet, Workspace and Dispatch', async () => {
+  it('switches the list column between Fleet, Crew and Usage', async () => {
     const runs = [run({ id: 'a' })]
     render(<ConsoleShell runs={runs} connected hasSnapshot now={now} mode="dispatcher" />)
 
     const rail = screen.getByLabelText('rail')
 
-    fireEvent.click(within(rail).getByRole('button', { name: 'Workspace' }))
-    expect(screen.getByRole('heading', { level: 1, name: 'Workspace' })).toBeTruthy()
+    fireEvent.click(within(rail).getByRole('button', { name: 'Usage' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Usage' })).toBeTruthy()
     expect(screen.queryByRole('heading', { level: 1, name: 'Active' })).toBeNull()
 
-    fireEvent.click(within(rail).getByRole('button', { name: 'Dispatch' }))
-    expect(await screen.findByLabelText('Title')).toBeTruthy()
+    fireEvent.click(within(rail).getByRole('button', { name: 'Crew' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Crew' })).toBeTruthy()
 
     fireEvent.click(within(rail).getByRole('button', { name: /^Active/ }))
     expect(screen.getByRole('heading', { level: 1, name: 'Active' })).toBeTruthy()
   })
 
-  it('opens on the Dispatch section for a dispatch link', () => {
+  it('opens the Crew section on its hand-dispatch page for a dispatch link', async () => {
     window.location.hash = '#/dispatch?repo=%2Frepo&crew=new'
     render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
 
     const rail = screen.getByLabelText('rail')
-    expect(within(rail).getByRole('button', { name: 'Dispatch' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(rail).getByRole('button', { name: 'Crew' }).getAttribute('aria-pressed')).toBe('true')
+    expect(await screen.findByLabelText('Title')).toBeTruthy()
   })
 
-  it('switches to Dispatch when the hash becomes a dispatch link', () => {
+  it('switches to Crew when the hash becomes a dispatch link', () => {
     render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
     const rail = screen.getByLabelText('rail')
-    expect(within(rail).getByRole('button', { name: 'Dispatch' }).getAttribute('aria-pressed')).toBe('false')
+    expect(within(rail).getByRole('button', { name: 'Crew' }).getAttribute('aria-pressed')).toBe('false')
 
     // happy-dom fires hashchange itself on a changing hash assignment.
     act(() => { window.location.hash = '#/dispatch?repo=%2Frepo' })
 
-    expect(within(rail).getByRole('button', { name: 'Dispatch' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(rail).getByRole('button', { name: 'Crew' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
 
@@ -381,36 +383,37 @@ describe('ConsoleShell tab routes', () => {
     expect(within(screen.getByLabelText('detail')).getByText('branch-b')).toBeTruthy()
   })
 
-  it('switches the list to Workspace while the detail stays open', () => {
+  it('switches the list to Usage while the detail stays open', () => {
     window.location.hash = '#/fleet/b'
     render(<ConsoleShell runs={runs} connected hasSnapshot now={now} mode="dispatcher" />)
 
-    const workspaceButton = within(screen.getByLabelText('rail')).getByRole('button', { name: 'Workspace' })
-    fireEvent.click(workspaceButton)
+    const usageButton = within(screen.getByLabelText('rail')).getByRole('button', { name: 'Usage' })
+    fireEvent.click(usageButton)
 
-    expect(workspaceButton.getAttribute('aria-pressed')).toBe('true')
+    expect(usageButton.getAttribute('aria-pressed')).toBe('true')
     expect(within(screen.getByLabelText('detail')).getByText('branch-b')).toBeTruthy()
   })
 
   it('the detail back button returns to the current section', () => {
     window.location.hash = '#/fleet/b'
     render(<ConsoleShell runs={runs} connected hasSnapshot now={now} mode="dispatcher" />)
-    fireEvent.click(within(screen.getByLabelText('rail')).getByRole('button', { name: 'Workspace' }))
+    fireEvent.click(within(screen.getByLabelText('rail')).getByRole('button', { name: 'Usage' }))
 
     fireEvent.click(
       within(screen.getByLabelText('detail').querySelector<HTMLElement>('.run-detail-header')!).getByRole('button', {
-        name: 'Back to Workspace',
+        name: 'Back to Usage',
       }),
     )
 
-    expect(window.location.hash).toBe('#/workspace')
+    expect(window.location.hash).toBe('#/usage')
   })
 
-  it('has no Crews view button in the rail and lands #/crews on Fleet', () => {
-    window.location.hash = '#/crews'
+  it.each(['#/crews', '#/workspace'])('has no retired view in the rail and lands %s on Fleet', (hash) => {
+    window.location.hash = hash
     render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="dispatcher" />)
 
     expect(within(screen.getByLabelText('rail')).queryByRole('button', { name: 'Crews' })).toBeNull()
+    expect(within(screen.getByLabelText('rail')).queryByRole('button', { name: 'Workspace' })).toBeNull()
     expect(window.location.hash).toBe('#/fleet')
     expect(screen.getByLabelText('fleet list').hasAttribute('hidden')).toBe(false)
   })
@@ -421,19 +424,21 @@ describe('ConsoleShell modes', () => {
     vi.mocked(fetchDispatchOptions).mockClear()
   })
 
-  it('tmux mode has no Crews or Dispatch and never loads dispatch options', async () => {
+  it('tmux mode has no Views and never loads dispatch options or ops', async () => {
+    vi.mocked(fetchOps).mockClear()
     render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="tmux" />)
     await act(async () => {})
 
     const rail = within(screen.getByLabelText('rail'))
-    expect(rail.queryByRole('button', { name: 'Crews' })).toBeNull()
-    expect(rail.queryByRole('button', { name: 'Dispatch' })).toBeNull()
+    expect(rail.queryByRole('heading', { name: 'Views' })).toBeNull()
+    expect(rail.queryByRole('button', { name: 'Crew' })).toBeNull()
+    expect(rail.queryByRole('button', { name: 'Usage' })).toBeNull()
     expect(rail.getByRole('button', { name: /^Active/ })).toBeTruthy()
-    expect(rail.getByRole('button', { name: 'Workspace' })).toBeTruthy()
     expect(fetchDispatchOptions).not.toHaveBeenCalled()
+    expect(fetchOps).not.toHaveBeenCalled()
   })
 
-  it.each(['#/dispatch', '#/dispatch?repo=/r&crew=new'])('tmux mode redirects %s to Fleet', (hash) => {
+  it.each(['#/dispatch', '#/dispatch?repo=/r&crew=new', '#/crew', '#/usage'])('tmux mode redirects %s to Fleet', (hash) => {
     window.location.hash = hash
     render(<ConsoleShell runs={[]} connected hasSnapshot now={now} mode="tmux" />)
 

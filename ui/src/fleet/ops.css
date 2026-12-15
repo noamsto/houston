@@ -1,0 +1,145 @@
+/* The Crew and Usage tabs. Colours come from the theme tokens only, so a
+   theme swap restyles them with the rest of the shell. */
+.ops {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--text-dim);
+  /* crew's text (policies, verdicts, ids) can hold long unbroken runs. */
+  overflow-wrap: anywhere;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  -webkit-tap-highlight-color: transparent;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.ops-dispatch[hidden] { display: none; }
+
+.ops-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 24px; }
+.ops-updated { font-size: 12px; color: var(--text-faint); }
+
+.ops-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--bg-raised); border: 1px solid var(--line);
+}
+.ops-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ops-card-head h2 {
+  margin: 0; min-width: 0; display: flex; align-items: baseline; gap: 6px;
+  font-size: 15px; font-weight: 600; color: var(--text);
+}
+.ops-plan { font-size: 12px; font-weight: 400; color: var(--text-faint); font-family: var(--font-mono); }
+.ops-engine.off { padding-top: 6px; padding-bottom: 6px; }
+.ops-engine.off h2 { color: var(--text-faint); }
+
+.ops-verdict {
+  flex: none; font: inherit; font-size: 11.5px; font-weight: 600;
+  padding: 3px 8px; border-radius: 999px; border: 0;
+  background: var(--fill); color: var(--text-strong);
+}
+.ops-verdict.ok { background: color-mix(in srgb, var(--state-running) 18%, transparent); color: var(--state-running); }
+.ops-verdict.over { background: color-mix(in srgb, var(--state-thinking) 20%, transparent); color: var(--state-thinking); }
+.ops-verdict.limit { background: color-mix(in srgb, var(--state-failed) 20%, transparent); color: var(--state-failed); }
+.ops-verdict.off,
+.ops-verdict.unknown { background: var(--bg-sunken); color: var(--text-faint); }
+.ops-verdict.neutral { background: var(--bg-sunken); color: var(--text-dim); }
+button.ops-verdict { min-height: 32px; cursor: pointer; }
+
+.ops-windows { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.ops-windows.two { grid-template-columns: 1fr 1fr; }
+.ops-window { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ops-window-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.ops-window-name { font-size: 12px; color: var(--text-faint); }
+.ops-used { font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.ops-window-foot {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px;
+  font-size: 11.5px; color: var(--text-faint);
+}
+.ops-verdict-text { font-size: 11.5px; color: var(--text-dim); }
+
+.ops-bar { position: relative; height: 8px; border-radius: 4px; background: var(--bg-sunken); }
+.ops-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--accent); }
+
+.ops-spend-lines { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-dim); }
+.ops-over { color: var(--state-failed); }
+.ops-ok { color: var(--state-running); }
+.ops-limit { font-size: 12px; color: var(--state-failed); }
+.ops-muted { font-size: 12px; color: var(--text-faint); }
+.ops-mono { font-family: var(--font-mono); font-size: 12px; }
+
+.ops-rows { display: flex; flex-direction: column; }
+.ops-rows + .ops-rows { border-top: 1px solid var(--line); padding-top: 6px; }
+.ops-row {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  padding: 6px 0; font-size: 13px; color: var(--text);
+}
+.ops-row > span:last-child { color: var(--text-dim); text-align: right; overflow-wrap: anywhere; }
+.ops-subhead { padding: 4px 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint); }
+.ops-group {
+  margin: 4px 4px -4px; font-size: 11px; font-weight: 600;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint);
+}
+.ops-counts { font-size: 12px; color: var(--text-dim); }
+
+.ops-worker {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: var(--tap); padding: 6px 4px; border: 0; border-top: 1px solid var(--line);
+  background: none; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+}
+.ops-worker:active { background: var(--fill); }
+.ops-worker-main, .ops-queued { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ops-queued { padding: 6px 0; border-top: 1px solid var(--line); }
+.ops-rows > .ops-queued:first-child { border-top: 0; }
+.ops-worker-title { font-size: 13.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-worker-title b { font-weight: 600; }
+.ops-worker-meta { font-size: 11.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-state {
+  flex: none; font-size: 11px; padding: 2px 7px; border-radius: 6px;
+  background: var(--fill); color: var(--text-strong);
+}
+.ops-state.working { color: var(--state-review); }
+.ops-state.needsYou { background: color-mix(in srgb, var(--state-blocked) 20%, transparent); color: var(--state-blocked); }
+.ops-state.stuck { color: var(--state-failed); }
+.ops-state.done { color: var(--state-running); }
+
+.ops-more, .ops-link {
+  align-self: flex-start; min-height: var(--tap); display: inline-flex; align-items: center;
+  padding: 0; border: 0; background: none; font: inherit; font-size: 13px;
+  color: var(--accent); text-decoration: none; cursor: pointer;
+}
+
+.ops-policy { border-top: 1px solid var(--line); }
+.ops-rows > .ops-subhead + .ops-policy { border-top: 0; }
+.ops-policy summary {
+  display: flex; justify-content: space-between; gap: 12px; align-items: center;
+  min-height: 40px; font-size: 13px; color: var(--text); cursor: pointer; list-style: none;
+}
+.ops-policy summary::-webkit-details-marker { display: none; }
+.ops-policy summary::after { content: '›'; color: var(--text-faint); transition: transform 0.15s; }
+.ops-policy[open] summary::after { transform: rotate(90deg); }
+.ops-policy summary > .ops-muted { margin-left: auto; }
+.ops-policy p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.4; color: var(--text-dim); white-space: pre-wrap; }
+
+.ops-banner {
+  margin: 8px 10px 0; padding: 8px 12px; border-radius: 8px; font-size: 12.5px;
+  background: var(--bg-sunken); border: 1px solid var(--line); color: var(--state-failed);
+}
+.ops-body > .ops-banner { margin: 0; }
+
+.ops-back {
+  display: inline-flex; align-items: center; gap: 2px; min-height: var(--tap);
+  margin-left: -6px; padding: 0 8px 0 0; border: 0; background: none;
+  font: inherit; font-size: 14px; color: var(--accent); cursor: pointer;
+}
+.fleet-nav .ops-back + h1 { margin-right: auto; margin-left: 4px; }
+
+.ops-worker:focus-visible,
+.ops-more:focus-visible,
+.ops-link:focus-visible,
+.ops-back:focus-visible,
+button.ops-verdict:focus-visible,
+.ops-policy summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

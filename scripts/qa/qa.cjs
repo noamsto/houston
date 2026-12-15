@@ -16,7 +16,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-const AREAS = ['fleet', 'nav', 'chat', 'answer', 'terminal', 'crew', 'workspace', 'dispatch', 'modes', 'liveness']
+const AREAS = ['fleet', 'nav', 'chat', 'answer', 'terminal', 'crew', 'dispatch', 'modes', 'liveness']
 
 async function main() {
   const lib = require('./lib.cjs').load()

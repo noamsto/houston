@@ -134,9 +134,11 @@ describe('parseTabRoute', () => {
     ['#/fleet', 'fleet'],
     ['#/crews', 'fleet'],
     ['#/crews?x=1', 'fleet'],
-    ['#/workspace', 'workspace'],
-    ['#/dispatch', 'dispatch'],
-    ['#/dispatch?repo=%2Frepo&crew=new', 'dispatch'],
+    ['#/workspace', 'fleet'],
+    ['#/crew', 'crew'],
+    ['#/usage', 'usage'],
+    ['#/dispatch', 'crew'],
+    ['#/dispatch?repo=%2Frepo&crew=new', 'crew'],
     ['#/fleet/pane-1/terminal', null],
     ['#/agents', null],
   ])('%s -> %j', (hash, expected) => {
@@ -145,19 +147,19 @@ describe('parseTabRoute', () => {
 })
 
 describe('tabsFor', () => {
-  it('lists Fleet, Workspace and Dispatch in dispatcher mode', () => {
-    expect(tabsFor('dispatcher')).toEqual(['fleet', 'workspace', 'dispatch'])
+  it('lists Fleet, Crew and Usage in dispatcher mode', () => {
+    expect(tabsFor('dispatcher')).toEqual(['fleet', 'crew', 'usage'])
   })
 
-  it.each(['tmux', null] as const)('lists only Fleet and Workspace for %s', (mode) => {
-    expect(tabsFor(mode)).toEqual(['fleet', 'workspace'])
+  it.each(['tmux', null] as const)('lists only Fleet for %s', (mode) => {
+    expect(tabsFor(mode)).toEqual(['fleet'])
   })
 })
 
 describe('tabHash', () => {
   it('builds the hash for a tab', () => {
     expect(tabHash('fleet')).toBe('#/fleet')
-    expect(tabHash('workspace')).toBe('#/workspace')
+    expect(tabHash('usage')).toBe('#/usage')
   })
 })
 
@@ -170,43 +172,51 @@ describe('runHash', () => {
 
 describe('useShellTab', () => {
   it('starts from the hash and follows hashchange', () => {
-    window.location.hash = '#/workspace'
+    window.location.hash = '#/usage'
     const { result } = renderHook(() => useShellTab('dispatcher'))
-    expect(result.current[0]).toBe('workspace')
+    expect(result.current[0]).toBe('usage')
 
     act(() => { window.location.hash = '#/dispatch' })
-    expect(result.current[0]).toBe('dispatch')
+    expect(result.current[0]).toBe('crew')
 
     act(() => { window.location.hash = '' })
     expect(result.current[0]).toBe('fleet')
   })
 
   it('keeps the tab across a detail hash', () => {
-    window.location.hash = '#/workspace'
+    window.location.hash = '#/usage'
     const { result } = renderHook(() => useShellTab('dispatcher'))
 
     act(() => { window.location.hash = '#/fleet/pane-1/activity' })
-    expect(result.current[0]).toBe('workspace')
+    expect(result.current[0]).toBe('usage')
   })
 
   it('goTab writes the hash when no detail is open', () => {
     const { result } = renderHook(() => useShellTab('dispatcher'))
-    act(() => result.current[1]('dispatch'))
-    expect(result.current[0]).toBe('dispatch')
-    expect(window.location.hash).toBe('#/dispatch')
+    act(() => result.current[1]('crew'))
+    expect(result.current[0]).toBe('crew')
+    expect(window.location.hash).toBe('#/crew')
+  })
+
+  it('goTab to Crew leaves its hand-dispatch page', () => {
+    window.location.hash = '#/dispatch?repo=%2Frepo'
+    const { result } = renderHook(() => useShellTab('dispatcher'))
+    expect(result.current[0]).toBe('crew')
+    act(() => result.current[1]('crew'))
+    expect(window.location.hash).toBe('#/crew')
   })
 
   it('goTab is state-only with a detail open unless closeDetail', () => {
     window.location.hash = '#/fleet/pane-1/activity'
     const { result } = renderHook(() => useShellTab('dispatcher'))
 
-    act(() => result.current[1]('dispatch'))
-    expect(result.current[0]).toBe('dispatch')
+    act(() => result.current[1]('crew'))
+    expect(result.current[0]).toBe('crew')
     expect(window.location.hash).toBe('#/fleet/pane-1/activity')
 
-    act(() => result.current[1]('workspace', true))
-    expect(result.current[0]).toBe('workspace')
-    expect(window.location.hash).toBe('#/workspace')
+    act(() => result.current[1]('usage', true))
+    expect(result.current[0]).toBe('usage')
+    expect(window.location.hash).toBe('#/usage')
   })
 
   it('reads a tab the mode lacks as Fleet and rewrites the hash', () => {
@@ -216,16 +226,16 @@ describe('useShellTab', () => {
     expect(window.location.hash).toBe('#/fleet')
   })
 
-  it('leaves a dispatcher-only hash alone while the mode is unknown', () => {
-    window.location.hash = '#/dispatch'
+  it.each(['#/dispatch', '#/usage'])('leaves the dispatcher-only hash %s alone while the mode is unknown', (hash) => {
+    window.location.hash = hash
     const { result } = renderHook(() => useShellTab(null))
-    expect(result.current[0]).toBe('dispatch')
-    expect(window.location.hash).toBe('#/dispatch')
+    expect(result.current[0]).toBe(parseTabRoute(hash))
+    expect(window.location.hash).toBe(hash)
   })
 
-  describe('retired #/crews hash', () => {
+  describe.each(['#/crews', '#/workspace'])('retired %s hash', (retired) => {
     it.each(['dispatcher', 'tmux', null] as const)('is rewritten to #/fleet on mount in mode %s', (mode) => {
-      window.location.hash = '#/crews'
+      window.location.hash = retired
       const { result } = renderHook(() => useShellTab(mode))
       expect(result.current[0]).toBe('fleet')
       expect(window.location.hash).toBe('#/fleet')
@@ -233,13 +243,13 @@ describe('useShellTab', () => {
 
     it.each(['dispatcher', 'tmux', null] as const)('is rewritten to #/fleet on hashchange in mode %s', (mode) => {
       const { result } = renderHook(() => useShellTab(mode))
-      act(() => { window.location.hash = '#/crews' })
+      act(() => { window.location.hash = retired })
       expect(result.current[0]).toBe('fleet')
       expect(window.location.hash).toBe('#/fleet')
     })
 
     it('replaces the history entry instead of pushing one', () => {
-      window.location.hash = '#/crews'
+      window.location.hash = retired
       const before = window.history.length
       renderHook(() => useShellTab('dispatcher'))
       expect(window.history.length).toBe(before)

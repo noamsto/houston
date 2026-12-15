@@ -2,16 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MobileShell } from './MobileShell'
 import { fetchDispatchOptions } from '../api/dispatch'
+import { fetchOps } from '../api/ops'
 import type { Run } from '../api/runs'
 import { installFakeHistory, settle, type FakeHistory } from '../testing/fakeHistory'
 import { openRun } from './nav'
 import { dictation, resetDictationForTest } from '../components/dictation'
 import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from '../components/pendingClips'
 
-vi.mock('./useWorkspace', () => ({
-  useWorkspace: () => ({ workspace: null, error: null, loading: false }),
+vi.mock('../api/ops', () => ({
+  fetchOps: vi.fn(() => Promise.resolve({ generated_at: 1, hosts: [], crews: [], policies: [] })),
 }))
-// DispatchView is kept mounted like Crews, so it fetches as soon as
+// DispatchView is kept mounted inside the Crew tab, so it fetches as soon as
 // MobileShell renders — never a real fetch in tests.
 vi.mock('../api/dispatch', () => ({
   NEW_CREW: 'new',
@@ -55,8 +56,8 @@ afterEach(() => {
   window.location.hash = ''
 })
 
-function dispatchTab(): HTMLElement {
-  return screen.getByRole('button', { name: /dispatch/i })
+function sectionTab(name: RegExp): HTMLElement {
+  return within(screen.getByRole('navigation', { name: 'sections' })).getByRole('button', { name })
 }
 
 describe('MobileShell on-screen keyboard', () => {
@@ -84,109 +85,131 @@ describe('MobileShell on-screen keyboard', () => {
 })
 
 describe('MobileShell tabs', () => {
-  it('shows the dispatch form on the Dispatch tab', async () => {
+  it('bars Fleet, Crew and Usage in dispatcher mode', () => {
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
-
-    fireEvent.click(dispatchTab())
-
-    expect(await screen.findByLabelText('Title')).toBeTruthy()
+    const labels = within(screen.getByRole('navigation', { name: 'sections' })).getAllByRole('button').map((b) => b.textContent)
+    expect(labels).toEqual(['Fleet', 'Crew', 'Usage'])
   })
 
-  it('opens on the Dispatch tab for a dispatch link', () => {
+  it('shows the Crew view on the Crew tab and reads ops only while it is on screen', async () => {
+    vi.mocked(fetchOps).mockClear()
+    render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
+    expect(fetchOps).not.toHaveBeenCalled()
+
+    fireEvent.click(sectionTab(/crew/i))
+
+    expect(await screen.findByRole('heading', { name: 'Crew' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Dispatch by hand…' }).getAttribute('href')).toBe('#/dispatch')
+    expect(fetchOps).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the Crew tab on its hand-dispatch page for a dispatch link', async () => {
     window.location.hash = '#/dispatch?repo=%2Frepo&crew=new'
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
 
-    expect(dispatchTab().getAttribute('aria-current')).toBe('true')
+    expect(sectionTab(/crew/i).getAttribute('aria-current')).toBe('true')
+    expect(await screen.findByLabelText('Title')).toBeTruthy()
   })
 
-  it('switches to the Dispatch tab when the hash becomes a dispatch link', () => {
+  it('switches to Crew when the hash becomes a dispatch link', () => {
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
-    expect(dispatchTab().getAttribute('aria-current')).toBeNull()
+    expect(sectionTab(/crew/i).getAttribute('aria-current')).toBeNull()
 
     // happy-dom fires hashchange itself on a changing hash assignment.
     act(() => { window.location.hash = '#/dispatch?repo=%2Frepo' })
 
-    expect(dispatchTab().getAttribute('aria-current')).toBe('true')
+    expect(sectionTab(/crew/i).getAttribute('aria-current')).toBe('true')
   })
 
   it('keeps a half-typed task across a switch to Fleet and back', async () => {
+    window.location.hash = '#/dispatch'
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
-    fireEvent.click(dispatchTab())
     fireEvent.change(await screen.findByLabelText('Task'), { target: { value: 'half a thought' } })
 
-    fireEvent.click(screen.getByRole('button', { name: /^.?Fleet/ }))
-    fireEvent.click(dispatchTab())
+    fireEvent.click(sectionTab(/fleet/i))
+    act(() => { window.location.hash = '#/dispatch' })
 
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('half a thought')
   })
 
+  it('leaves hand dispatch for the Crew view by Back or by re-tapping Crew', async () => {
+    window.location.hash = '#/dispatch'
+    render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
+    await screen.findByLabelText('Title')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Crew' }))
+    expect(window.location.hash).toBe('#/crew')
+    expect(await screen.findByRole('heading', { name: 'Crew' })).toBeTruthy()
+
+    act(() => { window.location.hash = '#/dispatch' })
+    fireEvent.click(sectionTab(/crew/i))
+    expect(window.location.hash).toBe('#/crew')
+  })
+
   it('follows Back to the empty hash and returns to Fleet', () => {
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
-    fireEvent.click(screen.getByRole('button', { name: /workspace/i }))
+    fireEvent.click(sectionTab(/usage/i))
     act(() => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
-    expect(window.location.hash).toBe('#/workspace')
+    expect(window.location.hash).toBe('#/usage')
 
     act(() => { window.location.hash = '' })
 
-    expect(screen.getByRole('button', { name: /^.?Fleet/ }).getAttribute('aria-current')).toBe('true')
+    expect(sectionTab(/fleet/i).getAttribute('aria-current')).toBe('true')
   })
 
   it('restores the tab from the hash on load', () => {
-    window.location.hash = '#/workspace'
+    window.location.hash = '#/usage'
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
 
-    expect(screen.getByRole('button', { name: /workspace/i }).getAttribute('aria-current')).toBe('true')
+    expect(sectionTab(/usage/i).getAttribute('aria-current')).toBe('true')
   })
 
   it('keeps the prior tab under a run detail and Back returns to it', () => {
-    window.location.hash = '#/workspace'
+    window.location.hash = '#/usage'
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
 
     act(() => { window.location.hash = '#/fleet/gone/activity' })
     // The bar belongs to the run while a detail is open; the tab underneath is the one Back names.
     expect(screen.queryByRole('navigation', { name: 'sections' })).toBeNull()
-    expect(document.querySelector('.run-tabs-back')?.getAttribute('aria-label')).toBe('Back to Workspace')
+    expect(document.querySelector('.run-tabs-back')?.getAttribute('aria-label')).toBe('Back to Usage')
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Back to Workspace' })[0])
-    expect(window.location.hash).toBe('#/workspace')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Back to Usage' })[0])
+    expect(window.location.hash).toBe('#/usage')
   })
 })
 
 describe('MobileShell modes', () => {
   beforeEach(() => {
     vi.mocked(fetchDispatchOptions).mockClear()
+    vi.mocked(fetchOps).mockClear()
   })
 
-  it('dispatcher mode has no Crews tab button and lands #/crews on Fleet', () => {
-    window.location.hash = '#/crews'
+  it.each(['#/crews', '#/workspace'])('dispatcher mode lands the retired %s on Fleet', (hash) => {
+    window.location.hash = hash
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
 
-    expect(within(screen.getByRole('navigation', { name: 'sections' })).queryByRole('button', { name: /crews/i })).toBeNull()
     expect(window.location.hash).toBe('#/fleet')
-    expect(screen.getByRole('button', { name: /^.?Fleet/ }).getAttribute('aria-current')).toBe('true')
+    expect(sectionTab(/fleet/i).getAttribute('aria-current')).toBe('true')
   })
 
-  it('tmux mode has no Crews or Dispatch and never loads dispatch options', async () => {
+  it('tmux mode has only Fleet, no tab bar, and never loads dispatch options or ops', async () => {
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="tmux" />)
     await act(async () => {})
 
-    expect(screen.queryByRole('button', { name: /crews/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /dispatch/i })).toBeNull()
-    expect(screen.getByRole('button', { name: /^.?Fleet/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /workspace/i })).toBeTruthy()
+    expect(screen.queryByRole('navigation', { name: 'sections' })).toBeNull()
     expect(fetchDispatchOptions).not.toHaveBeenCalled()
+    expect(fetchOps).not.toHaveBeenCalled()
   })
 
-  it.each(['#/dispatch', '#/dispatch?repo=/r&crew=new'])('tmux mode redirects %s to Fleet', (hash) => {
+  it.each(['#/dispatch', '#/dispatch?repo=/r&crew=new', '#/crew', '#/usage', '#/workspace'])('tmux mode redirects %s to Fleet', (hash) => {
     window.location.hash = hash
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="tmux" />)
 
     expect(window.location.hash).toBe('#/fleet')
-    expect(screen.getByRole('button', { name: /^.?Fleet/ }).getAttribute('aria-current')).toBe('true')
     expect(screen.queryByLabelText('Title')).toBeNull()
   })
 
-  it.each(['#/crews', '#/dispatch?repo=/r&crew=new'])('tmux mode sends a later hashchange to %s back to Fleet', async (hash) => {
+  it.each(['#/crews', '#/dispatch?repo=/r&crew=new', '#/usage'])('tmux mode sends a later hashchange to %s back to Fleet', async (hash) => {
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="tmux" />)
 
     await act(async () => {
@@ -195,7 +218,6 @@ describe('MobileShell modes', () => {
     })
 
     expect(window.location.hash).toBe('#/fleet')
-    expect(screen.getByRole('button', { name: /^.?Fleet/ }).getAttribute('aria-current')).toBe('true')
   })
 
   it('an unknown mode rewrites #/crews to Fleet at once and loads no dispatch options', () => {
@@ -295,7 +317,7 @@ describe('MobileShell run tabs', () => {
     window.location.hash = '#/fleet'
     render(<MobileShell runs={[d]} connected hasSnapshot now={nowSec * 1000} mode="dispatcher" />)
     const sections = within(screen.getByRole('navigation', { name: 'sections' })).getAllByRole('button')
-    expect(sections.map((b) => b.textContent)).toEqual(['Fleet', 'Workspace', 'Dispatch'])
+    expect(sections.map((b) => b.textContent)).toEqual(['Fleet', 'Crew', 'Usage'])
     for (const b of sections) {
       const icons = b.querySelectorAll('svg')
       expect(icons).toHaveLength(1)
@@ -362,6 +384,22 @@ describe('MobileShell navigation stack', () => {
   const settled = () => act(async () => { await settle() })
   const selectedTab = () => screen.getByRole('tab', { selected: true }).textContent
   const barBack = () => document.querySelector('.run-tabs-back') as HTMLElement
+
+  it('Dispatch by hand pushes one entry above Crew, and its Back pops it', async () => {
+    window.history.replaceState(null, '', '#/crew')
+    renderShell()
+    const length = fake.length
+    fireEvent.click(await screen.findByRole('link', { name: 'Dispatch by hand…' }))
+    expect(window.location.hash).toBe('#/dispatch')
+    expect(fake.length).toBe(length + 1)
+
+    const back = vi.spyOn(fake, 'back')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Crew' }))
+    expect(back).toHaveBeenCalledTimes(1)
+    await settled()
+    expect(window.location.hash).toBe('#/crew')
+    expect(fake.length).toBe(length + 1)
+  })
 
   it('header Back, bar Back and the edge swipe all go through history.back()', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))

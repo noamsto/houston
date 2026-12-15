@@ -6,8 +6,8 @@ import type { Run } from '../api/runs'
 
 const now = 1_800_000_000_000 // fixed ms
 
-vi.mock('./useWorkspace', () => ({
-  useWorkspace: () => ({ workspace: null, error: null, loading: false }),
+vi.mock('../api/ops', () => ({
+  fetchOps: () => Promise.resolve({ generated_at: 1, hosts: [], crews: [], policies: [] }),
 }))
 vi.mock('../hooks/useMode', () => ({ useMode: () => 'dispatcher' }))
 // DispatchView is kept mounted like Fleet in both shells, so it
@@ -73,14 +73,15 @@ describe('Shell layout selection', () => {
     }
   })
 
-  it('offers no Crews tab in dispatcher mode', async () => {
+  it('offers Crew and Usage, and no retired Crews tab, in dispatcher mode', async () => {
     originalMatchMedia = window.matchMedia
     stubMatchMedia(false)
     const events = installFakeEventSource()
     try {
       render(<Shell />)
       const tabs = within(screen.getByLabelText('sections'))
-      expect(await tabs.findByRole('button', { name: /dispatch/i })).toBeTruthy()
+      expect(await tabs.findByRole('button', { name: /usage/i })).toBeTruthy()
+      expect(tabs.getByRole('button', { name: /^.?Crew$/ })).toBeTruthy()
       expect(tabs.queryByRole('button', { name: /crews/i })).toBeNull()
     } finally {
       events.uninstall()
