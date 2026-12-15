@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ChatUpdate } from '../api/chat'
 import type { MediaItem } from '../api/media'
 import type { ChatItem } from './chatModel'
@@ -159,4 +159,78 @@ export function trailingMedia(items: ChatItem[], media: MediaItem[], updates: Ch
   if (updates.length === 0) return unanchored
   const newest = placementOf(items, updates).ts.reduce((max, ts) => Math.max(max, ts), 0)
   return unanchored.filter((entry) => entry.ts > newest)
+}
+
+/**
+ * What makes two entries the same thing to look at. A diagram a tool redraws
+ * is rewritten under a content-hashed file — a new `id` each time — but keeps
+ * its `name`, so the name is its identity; any other entry is its own id.
+ */
+export function logicalKey(item: MediaItem): string {
+  return item.kind === 'diagram' ? `diagram:${item.name}` : `id:${item.id}`
+}
+
+function newestWithKey(items: MediaItem[], key: string): MediaItem | undefined {
+  let best: MediaItem | undefined
+  for (const item of items) {
+    if (logicalKey(item) !== key) continue
+    // The id breaks a ts tie, so every list order agrees on the newest.
+    if (!best || item.ts > best.ts || (item.ts === best.ts && item.id > best.id)) best = item
+  }
+  return best
+}
+
+interface Open {
+  id: string
+  key: string
+  /** Opened on the newest version of its diagram, so a redraw replaces it. */
+  follow: boolean
+  /** The id the viewer opened on; a followed redraw keeps it, so the stage stays. */
+  stageKey: string
+}
+
+export interface OpenMedia {
+  /** Index of the open entry in `items`, or -1 when closed. */
+  index: number
+  /** Changes whenever the viewer lands on another item, not on a followed redraw. */
+  stageKey: string
+  open: (id: string) => void
+  close: () => void
+  /** Open the entry at `index` of `items` (a swipe). */
+  openAt: (index: number) => void
+}
+
+/**
+ * The viewer's open entry, held by id so a live listing's reordering never
+ * moves it onto another file. When the open entry is the newest version of a
+ * redrawn diagram, the viewer follows the redraw to the new id (the lightbox
+ * keeps its stage, so zoom and pan survive); an entry the listing dropped
+ * closes the viewer.
+ */
+export function useOpenMedia(items: MediaItem[]): OpenMedia {
+  const [current, setCurrent] = useState<Open | null>(null)
+  let index = -1
+  if (current) {
+    index = items.findIndex((item) => item.id === current.id)
+    const newest = current.follow ? newestWithKey(items, current.key) : undefined
+    if (newest && newest.id !== current.id) {
+      // Render-phase adjustment, so the swap lands in one pass.
+      setCurrent({ ...current, id: newest.id })
+      index = items.findIndex((item) => item.id === newest.id)
+    } else if (index < 0) {
+      setCurrent(null)
+    }
+  }
+  const openItem = useCallback(
+    (item: MediaItem | undefined) => {
+      if (!item) return setCurrent(null)
+      const key = logicalKey(item)
+      setCurrent({ id: item.id, key, follow: newestWithKey(items, key)?.id === item.id, stageKey: item.id })
+    },
+    [items],
+  )
+  const open = useCallback((id: string) => openItem(items.find((item) => item.id === id)), [items, openItem])
+  const close = useCallback(() => setCurrent(null), [])
+  const openAt = useCallback((i: number) => openItem(items[i]), [items, openItem])
+  return { index, stageKey: current?.stageKey ?? '', open, close, openAt }
 }

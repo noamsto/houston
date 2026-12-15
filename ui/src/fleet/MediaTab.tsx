@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { Run } from '../api/runs'
 import { mediaURL } from '../api/media'
-import { newestFirst, pickVariant, useThemeLight } from './mediaModel'
+import { newestFirst, pickVariant, useOpenMedia, useThemeLight } from './mediaModel'
 import { useRunMedia } from './useRunMedia'
 import { MediaLightbox } from './MediaLightbox'
 import './fleet.css'
@@ -21,20 +21,9 @@ export function MediaTab({ run }: MediaTabProps) {
   const { media, status } = useRunMedia(run)
   const light = useThemeLight()
   const items = useMemo(() => newestFirst(media), [media])
-  // The open tile's id, not its index: the listing is live, so a newer entry
-  // prepends and every index below it shifts — a stored index would silently
-  // swap the viewer onto a different file mid-pinch.
-  const [openId, setOpenId] = useState<string | null>(null)
-  // Derived from the id, so the viewer follows the same entry through a
-  // refetch; -1 means it is not in the current listing (closed, replaced, or
-  // a switch to another run).
-  const openIndex = openId === null ? -1 : items.findIndex((item) => item.id === openId)
-  // An entry the listing dropped takes the viewer with it: a lightbox left
-  // mounted over a missing entry would render nothing and still lock the body
-  // scroll. Clearing the id here — the render-phase "adjust state when the
-  // inputs change" pattern, which re-renders before the DOM is touched — means
-  // a later entry reusing the id does not reopen a viewer nobody asked for.
-  if (openId !== null && openIndex < 0) setOpenId(null)
+  // Held by id (see useOpenMedia): the listing is live, so a newer entry
+  // prepends and every index below it shifts.
+  const { index: openIndex, stageKey, open, close, openAt } = useOpenMedia(items)
 
   // The error state is for "nothing to show": a failed background refetch of a
   // run whose gallery is already up keeps the tiles (and an open viewer) rather
@@ -63,7 +52,7 @@ export function MediaTab({ run }: MediaTabProps) {
             type="button"
             className="media-tile"
             aria-label={item.name}
-            onClick={() => setOpenId(item.id)}
+            onClick={() => open(item.id)}
           >
             <span className="media-thumb">
               <img
@@ -91,9 +80,10 @@ export function MediaTab({ run }: MediaTabProps) {
         <MediaLightbox
           items={items}
           index={openIndex}
+          stageKey={stageKey}
           runId={run.id}
-          onClose={() => setOpenId(null)}
-          onIndex={(index) => setOpenId(items[index]?.id ?? null)}
+          onClose={close}
+          onIndex={openAt}
         />
       )}
     </>

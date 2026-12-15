@@ -80,9 +80,10 @@ interface StageProps {
 }
 
 /**
- * One frame's zoom and gestures. It is mounted with a `key` per item, so a new
- * frame starts at fit rather than at the previous image's zoom — resetting
- * inside the stage instead of an effect that would cascade another render.
+ * One frame's zoom and gestures. It is mounted with a `key` per frame (a
+ * followed redraw keeps its key), so a new frame starts at fit rather than at
+ * the previous image's zoom — resetting inside the stage instead of an effect
+ * that would cascade another render.
  */
 function Stage({ src, alt, onSwipe, onClose }: StageProps) {
   const [scale, setScale] = useState(MIN_SCALE)
@@ -238,6 +239,8 @@ interface Props {
   items: MediaItem[]
   index: number
   runId: string
+  /** Identifies the stage; a change starts the new frame at fit. Defaults to the item id. */
+  stageKey?: string
   onClose: () => void
   onIndex: (index: number) => void
 }
@@ -247,7 +250,7 @@ interface Props {
  * run's media, swipe down or `Esc` to leave. Mounted by the gallery and by the
  * chat strip; both own `items`/`index` so the caller decides what "the rest" is.
  */
-export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) {
+export function MediaLightbox({ items, index, runId, stageKey, onClose, onIndex }: Props) {
   const light = useThemeLight()
   const closeRef = useRef<HTMLButtonElement>(null)
   const openerRef = useRef<Element | null>(null)
@@ -391,7 +394,7 @@ export function MediaLightbox({ items, index, runId, onClose, onIndex }: Props) 
           </a>
         )}
       </div>
-      <Stage key={item.id} src={url} alt={item.name} onSwipe={navigate} onClose={onClose} />
+      <Stage key={stageKey ?? item.id} src={url} alt={item.name} onSwipe={navigate} onClose={onClose} />
       {items.length > 1 && (
         <>
           <button
