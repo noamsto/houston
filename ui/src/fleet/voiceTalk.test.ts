@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { MAX_GRACE_SECONDS, MIN_GRACE_SECONDS, VOICE_MARK, graceSeconds, markVoice, voicePrefix } from './voiceTalk'
+import { afterEach, describe, expect, it } from 'vitest'
+import { MAX_GRACE_SECONDS, MIN_GRACE_SECONDS, VOICE_MARK, graceSeconds, loadConversationSilence, markVoice, nextConversationSilence, voicePrefix } from './voiceTalk'
 
 describe('graceSeconds', () => {
   it.each([
@@ -37,5 +37,22 @@ describe('voicePrefix', () => {
     expect(voicePrefix(null, 'driving')).toBe('[voice:driving] ')
     expect(voicePrefix('f', 'driving')).toBe('[voice:driving f] ')
     expect(VOICE_MARK).toBe('voice')
+  })
+})
+
+describe('conversation silence', () => {
+  afterEach(() => localStorage.clear())
+
+  it('defaults to two seconds and ignores a value it does not offer', () => {
+    expect(loadConversationSilence()).toBe(2000)
+    localStorage.setItem('houston-conversation-silence-ms', '250')
+    expect(loadConversationSilence()).toBe(2000)
+  })
+
+  it('cycles through the choices and remembers the last one', () => {
+    expect(nextConversationSilence(2000)).toBe(3000)
+    expect(loadConversationSilence()).toBe(3000)
+    expect(nextConversationSilence(3000)).toBe(1500)
+    expect(nextConversationSilence(1500)).toBe(2000)
   })
 })

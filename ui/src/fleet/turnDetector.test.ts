@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest'
+import { CALIBRATE_MS, createTurnDetector, MIN_SPEECH_MS, type TurnEvent } from './turnDetector'
+
+const FRAME = 50
+const NOISE = 0.02
+const SPEECH = 0.2
+
+/** Feeds `level` for `ms` from `at`, returning the events and the time after. */
+function feed(d: ReturnType<typeof createTurnDetector>, level: number, ms: number, at: number) {
+  const events: TurnEvent[] = []
+  for (let t = 0; t < ms; t += FRAME) events.push(d.push(level, at + t))
+  return { events, at: at + ms }
+}
+
+describe('createTurnDetector', () => {
+  it('ends the turn once silence after speech reaches the threshold', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    const speech = feed(d, SPEECH, 1000, at)
+    expect(speech.events).toContain('speech')
+    at = speech.at
+    const quiet = feed(d, NOISE, 1500, at)
+    expect(quiet.events).not.toContain('end')
+    expect(d.push(NOISE, quiet.at)).toBe('end')
+  })
+
+  it('keeps a pause shorter than the threshold inside the same turn', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    at = feed(d, SPEECH, 800, at).at
+    const pause = feed(d, NOISE, 1200, at)
+    at = feed(d, SPEECH, 800, pause.at).at
+    const tail = feed(d, NOISE, 1400, at)
+    expect([...pause.events, ...tail.events]).not.toContain('end')
+  })
+
+  it('never starts a turn on a steady noise floor', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    // Road noise with a little jitter, for a minute.
+    let at = 0
+    for (let i = 0; i < 1200; i++) {
+      expect(d.push(NOISE * (1 + 0.3 * Math.sin(i)), at)).toBe('quiet')
+      at += FRAME
+    }
+    expect(d.heard()).toBe(false)
+  })
+
+  it('does not take a short knock as speech', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    at = feed(d, SPEECH, MIN_SPEECH_MS - FRAME, at).at
+    feed(d, NOISE, 3000, at)
+    expect(d.heard()).toBe(false)
+  })
+
+  it('adapts to louder steady noise so a new floor ends the turn rather than holding it open', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    at = feed(d, SPEECH, 1000, at).at
+    // A window opens: the noise settles at 5x the old floor and stays there.
+    const loud = feed(d, NOISE * 5, 15000, at)
+    expect(loud.events).toContain('end')
+  })
+
+  it('hears speech over road noise', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, 0.05, 2000, 0).at
+    at = feed(d, 0.25, 600, at).at
+    expect(d.heard()).toBe(true)
+    expect(feed(d, 0.05, 1600, at).events).toContain('end')
+  })
+
+  it('takes a carried floor and skips calibration', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500, floor: NOISE })
+    const speech = feed(d, SPEECH, CALIBRATE_MS, 0)
+    expect(speech.events).toContain('speech')
+    expect(d.floor()).toBeCloseTo(NOISE)
+  })
+
+  it('reports no floor until calibration is done', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    d.push(NOISE, 0)
+    expect(d.floor()).toBeUndefined()
+    feed(d, NOISE, CALIBRATE_MS + FRAME, FRAME)
+    expect(d.floor()).toBeCloseTo(NOISE)
+  })
+})

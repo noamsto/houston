@@ -30,3 +30,29 @@ export function voicePrefix(gender: VoiceGender | null, mode?: string): string {
 export function markVoice(text: string, gender: VoiceGender | null, mode?: string): string {
   return voicePrefix(gender, mode) + text
 }
+
+/** How long the owner must be quiet after speaking before hands-free conversation ends the turn. */
+export const SILENCE_CHOICES_MS = [1500, 2000, 3000] as const
+const DEFAULT_SILENCE_MS = 2000
+const SILENCE_KEY = 'houston-conversation-silence-ms'
+
+export function loadConversationSilence(): number {
+  try {
+    const stored = Number(localStorage.getItem(SILENCE_KEY))
+    return (SILENCE_CHOICES_MS as readonly number[]).includes(stored) ? stored : DEFAULT_SILENCE_MS
+  } catch {
+    return DEFAULT_SILENCE_MS
+  }
+}
+
+/** The choice after `ms`, wrapping round, saved for the next conversation on this device. */
+export function nextConversationSilence(ms: number): number {
+  const i = (SILENCE_CHOICES_MS as readonly number[]).indexOf(ms)
+  const next = SILENCE_CHOICES_MS[(i + 1) % SILENCE_CHOICES_MS.length]
+  try {
+    localStorage.setItem(SILENCE_KEY, String(next))
+  } catch {
+    // ignore
+  }
+  return next
+}

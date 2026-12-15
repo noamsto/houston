@@ -1,0 +1,90 @@
+/** Energy-based end-of-turn detection for hands-free conversation: fed one
+ *  microphone level (RMS of a frame, 0..1) at a time, it tells when the owner
+ *  started speaking and when they have been quiet long enough to end the turn.
+ *  The noise floor adapts, so steady car or road noise is not taken as speech;
+ *  background talk it cannot separate from the owner's voice is a known limit. */
+
+/** Frames before this only seed the floor; a floor carried from the previous turn skips it. */
+export const CALIBRATE_MS = 300
+/** Loud for this long, without a dip, before a turn counts as speech: a click or a bump is shorter. */
+export const MIN_SPEECH_MS = 150
+/** Speech starts above `floor * ON_RATIO` and counts as quiet again below `floor * OFF_RATIO`. */
+export const ON_RATIO = 3
+export const OFF_RATIO = 2
+/** Below this RMS nothing is speech however quiet the room, so a silent floor cannot make a breath a turn. */
+export const MIN_LEVEL = 0.01
+/** Loud without a single dip for this long is a new steady noise (a window opened), not speech: the floor moves up to it. */
+export const RESEAT_MS = 6000
+/** The floor follows quieter frames at once and louder ones slowly: about 2 s before speech, 6 s within a turn. */
+const RISE_MS = 2000
+const RISE_IN_TURN_MS = 6000
+const FALL = 0.5
+
+export type TurnEvent = 'quiet' | 'speech' | 'end'
+
+export interface TurnDetector {
+  push(level: number, atMs: number): TurnEvent
+  /** The noise floor, to carry into the next turn of the same conversation; undefined while calibrating. */
+  floor(): number | undefined
+  /** Speech has been heard in this turn. */
+  heard(): boolean
+}
+
+export function createTurnDetector(opts: { endSilenceMs: number; floor?: number }): TurnDetector {
+  let floor = opts.floor
+  let calibrated = opts.floor !== undefined
+  let calibration = 0
+  let frames = 0
+  let start: number | undefined
+  let last = 0
+  let loudSince: number | undefined
+  let quietSince: number | undefined
+  let heard = false
+
+  const follow = (level: number, dt: number) => {
+    if (floor === undefined) return
+    if (level < floor) {
+      floor += (level - floor) * FALL
+      return
+    }
+    floor += (level - floor) * (1 - Math.exp(-dt / (heard ? RISE_IN_TURN_MS : RISE_MS)))
+  }
+
+  const push = (level: number, at: number): TurnEvent => {
+    start ??= at
+    const dt = Math.max(0, at - last)
+    last = at
+    if (!calibrated) {
+      calibration += level
+      frames++
+      floor = calibration / frames
+      if (at - start >= CALIBRATE_MS) calibrated = true
+      return 'quiet'
+    }
+    const f = floor ?? 0
+    const on = Math.max(f * ON_RATIO, MIN_LEVEL)
+    const off = Math.max(f * OFF_RATIO, MIN_LEVEL)
+    if (level >= on) {
+      loudSince ??= at
+      quietSince = undefined
+      if (at - loudSince >= RESEAT_MS) {
+        floor = level
+        loudSince = undefined
+        return heard ? 'speech' : 'quiet'
+      }
+      if (!heard && at - loudSince >= MIN_SPEECH_MS) heard = true
+      return heard ? 'speech' : 'quiet'
+    }
+    loudSince = undefined
+    follow(level, dt)
+    if (!heard) return 'quiet'
+    if (level >= off) {
+      quietSince = undefined
+      return 'speech'
+    }
+    quietSince ??= at
+    return at - quietSince >= opts.endSilenceMs ? 'end' : 'speech'
+  }
+
+  return { push, floor: () => (calibrated ? floor : undefined), heard: () => heard }
+}

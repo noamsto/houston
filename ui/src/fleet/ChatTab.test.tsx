@@ -31,13 +31,14 @@ vi.mock('../api/speech', () => ({
 
 // The audible cues belong to the Talk path only; dictation must never touch them.
 const cues = vi.hoisted(() => ({
-  ready: vi.fn(), sent: vi.fn(), prime: vi.fn(),
+  ready: vi.fn(), sent: vi.fn(), prime: vi.fn(), listen: vi.fn(),
   working: vi.fn(), replyReady: vi.fn(), newReply: vi.fn(), needsYou: vi.fn(), offline: vi.fn(), error: vi.fn(),
 }))
 vi.mock('../fleet/voiceCues', () => ({
   cueReady: cues.ready, cueSent: cues.sent, primeVoiceCues: cues.prime,
   cueWorking: cues.working, cueReplyReady: cues.replyReady, cueNewReply: cues.newReply,
   cueNeedsYou: cues.needsYou, cueOffline: cues.offline, cueError: cues.error,
+  cueListen: cues.listen, voiceAudioContext: () => null,
 }))
 
 const now = 1_800_000_000_000 // fixed ms
@@ -2574,6 +2575,12 @@ describe('narration', () => {
     const composerTalk = () => screen.queryByRole('button', { name: /^Talk/ })
     const driveTalk = () => document.querySelector('.drive-talk') as HTMLElement
     const driveStatus = () => document.querySelector('.drive-status') as HTMLElement
+    // Tapping into driving starts hands-free once clips can be recorded; a hold-to-talk case turns it off first.
+    const handsFree = () => screen.getByRole('button', { name: 'Hands-free' })
+    const handsFreeOff = () => {
+      expect(handsFree().getAttribute('aria-pressed')).toBe('true')
+      fireEvent.click(handsFree())
+    }
     const posts = (fetchMock: ReturnType<typeof vi.fn>) =>
       fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')) as [string, RequestInit][]
 
@@ -2964,6 +2971,7 @@ describe('narration', () => {
       const view = await renderReady(superRun, { page: page('e1', turn) })
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       await act(async () => {})
+      handsFreeOff()
 
       vi.useFakeTimers()
       try {
@@ -3046,6 +3054,7 @@ describe('narration', () => {
       const view = await renderReady(superRun, { page: page('e1', turn) })
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       await act(async () => {})
+      handsFreeOff()
 
       vi.useFakeTimers()
       try {
@@ -3188,6 +3197,7 @@ describe('narration', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       await act(async () => {})
+      handsFreeOff()
       expect(screen.queryByText('A question is waiting — exit driving to answer')).toBeNull()
 
       vi.useFakeTimers()
@@ -3205,11 +3215,37 @@ describe('narration', () => {
       }
     })
 
+    it('starts hands-free when the owner taps into driving, and opens the mic with the listen cue', async () => {
+      stubRecorder()
+      await renderReady(superRun, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      await act(async () => {})
+      expect(handsFree().getAttribute('aria-pressed')).toBe('true')
+      expect(cues.prime).toHaveBeenCalled()
+
+      // The mic opens REOPEN_MS after entry.
+      await waitFor(() => expect(cues.listen).toHaveBeenCalledTimes(1))
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1)
+      // Without Web Audio the meter cannot run: the mode stops and says why.
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toBe("Hands-free off — can't measure the microphone in this browser"))
+      expect(handsFree().getAttribute('aria-pressed')).toBe('false')
+    })
+
+    it('leaves hands-free off in a driving view restored on load', async () => {
+      stubRecorder()
+      localStorage.setItem('houston-chat-driving:r1', 'true')
+      await renderReady(superRun, { page: page('e1', turn) })
+      await act(async () => {})
+      expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+      expect(handsFree().getAttribute('aria-pressed')).toBe('false')
+    })
+
     it('hands a waiting transcript to the composer instead of dropping it on exit', async () => {
       stubRecorder()
       const view = await renderReady(superRun, { page: page('e1', turn) })
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       await act(async () => {})
+      handsFreeOff()
 
       vi.useFakeTimers()
       try {

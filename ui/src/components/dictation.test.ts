@@ -128,6 +128,58 @@ describe('an empty recording', () => {
   })
 })
 
+describe('the clip stream', () => {
+  it('reaches the owning handle once its recorder has started', async () => {
+    const stream = { getTracks: () => [track] }
+    getUserMedia.mockResolvedValue(stream)
+    const onStream = vi.fn()
+    const handle = { key: 'chat:A', sink: { onTranscript: vi.fn(), onError: vi.fn(), onStream } }
+    dictation.subscribe(handle)
+    dictation.start(handle, { capture: 'clip' })
+    await vi.waitFor(() => expect(onStream).toHaveBeenCalledWith(stream))
+    expect(FakeRecorder.instances[0].state).toBe('recording')
+  })
+
+  it('never reaches a handle whose attempt was cancelled before the microphone answered', async () => {
+    let grant: (s: unknown) => void = () => {}
+    getUserMedia.mockReturnValue(new Promise((resolve) => { grant = resolve }))
+    const onStream = vi.fn()
+    const handle = { key: 'chat:A', sink: { onTranscript: vi.fn(), onError: vi.fn(), onStream } }
+    dictation.subscribe(handle)
+    dictation.start(handle, { capture: 'clip' })
+    dictation.cancel('chat:A')
+    grant({ getTracks: () => [track] })
+    await vi.waitFor(() => expect(track.stop).toHaveBeenCalled())
+    expect(onStream).not.toHaveBeenCalled()
+    expect(FakeRecorder.instances).toHaveLength(0)
+  })
+
+  it('never reaches a Web Speech capture, which has no stream', () => {
+    class FakeRecognition {
+      lang = ''
+      continuous = false
+      interimResults = false
+      onresult = null
+      onerror = null
+      onend = null
+      start() {}
+      stop() {}
+    }
+    vi.stubGlobal('SpeechRecognition', FakeRecognition)
+    const onStream = vi.fn()
+    const handle = { key: 'chat:A', sink: { onTranscript: vi.fn(), onError: vi.fn(), onStream } }
+    dictation.subscribe(handle)
+    dictation.start(handle, { capture: 'speech' })
+    expect(dictation.getSnapshot().recording?.key).toBe('chat:A')
+    expect(onStream).not.toHaveBeenCalled()
+  })
+
+  it('leaves a sink without a stream handler recording and transcribing as before', async () => {
+    const sink = await recordClip('chat:A')
+    await vi.waitFor(() => expect(sink.onTranscript).toHaveBeenCalledWith('hello world'))
+  })
+})
+
 describe('a failed transcription', () => {
   it('keeps a retryable clip as a pending note, reporting nothing and drafting nothing', async () => {
     vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline', retryable: true })
