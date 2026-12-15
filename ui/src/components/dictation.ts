@@ -44,6 +44,16 @@ function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | undefined 
 // Opus-in-webm where available (Chrome, Firefox); Safari records mp4.
 const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
 const MAX_RECORDING_MS = 180_000
+// A tap shorter than this is an accidental touch: its clip is dropped without a request or a saved note.
+const MIN_RECORDING_MS = 700
+// Tests record and stop in the same tick, so the floor is off under vitest unless a test sets it.
+let minRecordingMs = import.meta.env.MODE === 'test' ? 0 : MIN_RECORDING_MS
+
+export function setMinRecordingMsForTest(ms: number): void {
+  minRecordingMs = ms
+}
+
+export { MIN_RECORDING_MS }
 
 function stopTracks(stream: MediaStream) {
   stream.getTracks().forEach((t) => t.stop())
@@ -306,6 +316,7 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     // Speech stays intelligible at 24 kbps Opus; the browser default is several times larger to upload.
     const recorder = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 24_000 })
     const chunks: Blob[] = []
+    const startedAt = Date.now()
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data)
     }
@@ -321,6 +332,11 @@ async function startClip(handle: DictationHandle, label: string, generation: num
         publish()
       }
       if (generation !== generationOf(key)) return
+      if (Date.now() - startedAt < minRecordingMs) {
+        transcribing.delete(key)
+        publish()
+        return
+      }
       void transcribe(capture, new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
     }
     live = capture

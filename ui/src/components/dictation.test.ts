@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { transcribeClip } from '../api/transcribe'
-import { dictation, resetDictationForTest } from './dictation'
+import { MIN_RECORDING_MS, dictation, resetDictationForTest, setMinRecordingMsForTest } from './dictation'
 import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from './pendingClips'
 
 vi.mock('../api/transcribe')
@@ -57,6 +57,7 @@ async function recordClip(key: string, label = 'first take') {
 beforeEach(() => {
   localStorage.clear()
   FakeRecorder.instances = []
+  FakeRecorder.emptyClip = false
   track.stop.mockClear()
   getUserMedia.mockReset()
   getUserMedia.mockResolvedValue({ getTracks: () => [track] })
@@ -80,6 +81,49 @@ describe('recording', () => {
     await recordClip('chat:A')
 
     expect(FakeRecorder.instances[0].options).toEqual({ mimeType: 'audio/webm', audioBitsPerSecond: 24000 })
+  })
+})
+
+describe('a recording too short to be speech', () => {
+  beforeEach(() => setMinRecordingMsForTest(MIN_RECORDING_MS))
+  afterEach(() => setMinRecordingMsForTest(0))
+
+  it('makes no request and keeps no pending clip', async () => {
+    const sink = await recordClip('chat:A')
+
+    await vi.waitFor(() => expect(dictation.getSnapshot().transcribing).toEqual([]))
+    expect(transcribeClip).not.toHaveBeenCalled()
+    expect(dictation.getSnapshot().pending).toEqual([])
+    expect(sink.onError).not.toHaveBeenCalled()
+    expect(sink.onTranscript).not.toHaveBeenCalled()
+  })
+
+  it('keeps a retryable clip of real length as a pending note', async () => {
+    vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline', retryable: true })
+    const now = vi.spyOn(Date, 'now')
+    now.mockReturnValue(1_000)
+    const sink = { onTranscript: vi.fn(), onError: vi.fn() }
+    const handle = { key: 'chat:A', sink }
+    dictation.subscribe(handle)
+    dictation.start(handle, { capture: 'clip', label: 'long take' })
+    await vi.waitFor(() => expect(FakeRecorder.instances).toHaveLength(1))
+    now.mockReturnValue(1_000 + MIN_RECORDING_MS + 1)
+    dictation.stop('chat:A')
+    now.mockRestore()
+
+    await vi.waitFor(() => expect(dictation.getSnapshot().pending).toHaveLength(1))
+    expect(sink.onError).not.toHaveBeenCalled()
+  })
+})
+
+describe('an empty recording', () => {
+  it('leaves no pending clip', async () => {
+    FakeRecorder.emptyClip = true
+    await recordClip('chat:A')
+
+    await vi.waitFor(() => expect(dictation.getSnapshot().transcribing).toEqual([]))
+    expect(transcribeClip).not.toHaveBeenCalled()
+    expect(dictation.getSnapshot().pending).toEqual([])
   })
 })
 
