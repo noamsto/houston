@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -59,7 +60,13 @@ func (n *Narrator) SetLexicon(l *Lexicon) {
 // model has generated all of it, while a later part's synthesis hides behind
 // the previous part's playback, so each cap may be larger than the last. A part
 // may hold MaxPartRunes, about forty seconds of speech.
-var partRamp = []int{100, 300}
+var partRamp = []int{180, 300}
+
+const (
+	minFirstPartRunes     = 90
+	maxFirstSentenceRunes = 280
+	minClauseRunes        = 60
+)
 
 // partsFor returns the parts to serve: Speakable's parts, its first part split
 // along partRamp (cut rule: splitFirstPart's) when longer. Splitting makes the
@@ -87,36 +94,77 @@ func partsFor(text string) ([]string, bool) {
 	return append(out, parts[1:]...), truncated
 }
 
-// splitFirstPart cuts p into a head of at most limit runes and the
-// remaining tail, preferring a sentence boundary and falling back to a hard
-// cut when not even the first sentence fits. It reports false when either side
-// would be empty.
+// splitFirstPart cuts p into a head and the remaining tail, preferring whole
+// sentences (packing past limit up to softMax when the first sentence is
+// shorter than minFirstPartRunes), keeping a single first sentence up to
+// softMax intact, then falling back to a clause boundary and finally a hard
+// cut. It reports false when either side would be empty.
 func splitFirstPart(p string, limit int) (head, tail string, ok bool) {
+	softMax := max(limit, maxFirstSentenceRunes)
+	ss := sentences(p)
 	var kept, rest []string
 	used := 0
-	for _, s := range sentences(p) {
+	for _, s := range ss {
 		n := utf8.RuneCountInString(s)
 		if len(kept) > 0 {
 			n++ // the space joining it to the words before
 		}
-		if len(rest) == 0 && used+n <= limit {
+		if len(rest) == 0 && (used+n <= limit || (len(kept) > 0 && used < minFirstPartRunes && used+n <= softMax)) {
 			kept = append(kept, s)
 			used += n
 			continue
 		}
 		rest = append(rest, s)
 	}
-	if len(kept) == 0 {
-		h, left := cutAt([]rune(p), limit)
-		head, tail = strings.TrimSpace(string(h)), strings.TrimSpace(string(left))
-	} else {
+	if len(kept) > 0 {
 		head = strings.Join(kept, " ")
 		tail = strings.Join(rest, " ")
+	} else if len(ss) > 0 && utf8.RuneCountInString(ss[0]) <= softMax {
+		head = ss[0]
+		tail = strings.Join(ss[1:], " ")
+	} else if h, t, ok := cutAtClause([]rune(p), limit, softMax, minClauseRunes); ok {
+		head, tail = h, t
+	} else {
+		h, left := cutAt([]rune(p), limit)
+		head, tail = strings.TrimSpace(string(h)), strings.TrimSpace(string(left))
 	}
 	if head == "" || tail == "" {
 		return "", "", false
 	}
 	return head, tail, true
+}
+
+// isClausePunct reports whether c marks a clause boundary when followed by space.
+func isClausePunct(c rune) bool {
+	return c == ',' || c == ';' || c == ':' || c == '—' || c == '–'
+}
+
+// cutAtClause splits r at a clause punctuation mark followed by whitespace,
+// searching backward from limit down to minRunes and then forward up to softMax.
+func cutAtClause(r []rune, limit, softMax, minRunes int) (head, tail string, ok bool) {
+	low := max(0, minRunes-1)
+	splitAt := func(i int) (string, string, bool) {
+		if !isClausePunct(r[i]) || !unicode.IsSpace(r[i+1]) {
+			return "", "", false
+		}
+		h := strings.TrimSpace(string(r[:i+1]))
+		t := strings.TrimSpace(string(r[i+1:]))
+		if h == "" || t == "" {
+			return "", "", false
+		}
+		return h, t, true
+	}
+	for i := min(limit, len(r)-1) - 1; i >= low; i-- {
+		if h, t, ok := splitAt(i); ok {
+			return h, t, true
+		}
+	}
+	for i := max(limit, low); i < min(softMax, len(r)-1); i++ {
+		if h, t, ok := splitAt(i); ok {
+			return h, t, true
+		}
+	}
+	return "", "", false
 }
 
 // Clip returns part of text as speech. The leading served parts are kept short

@@ -408,8 +408,8 @@ func TestClipServesPartZeroWithoutLaterParts(t *testing.T) {
 }
 
 // TestSplitFirstPart pins the hard-cut fallback of the first-part split: when
-// no sentence boundary fits under partRamp[0], the head is cut inside a
-// sentence and the two halves still carry every word of p.
+// no sentence or clause boundary fits, the head is cut inside a sentence and
+// the two halves still carry every word of p.
 func TestSplitFirstPart(t *testing.T) {
 	tests := []struct {
 		name string
@@ -424,10 +424,10 @@ func TestSplitFirstPart(t *testing.T) {
 			ok:   true,
 		},
 		{
-			// partRamp[0]+1 runes: rune partRamp[0] is a space and the last rune is its own
-			// token, so the cut drops the space and leaves a one-rune tail.
-			name: "one-rune tail after the cut",
-			p:    strings.Repeat("a", partRamp[0]-1) + " b",
+			// Exceeds maxFirstSentenceRunes with no sentence or clause boundary, so it
+			// falls back to a hard cut.
+			name: "long unpunctuated sentence",
+			p:    strings.Repeat("a", maxFirstSentenceRunes-1) + " b",
 			ok:   true,
 		},
 		{
@@ -550,5 +550,214 @@ func TestPartsForRamp(t *testing.T) {
 		if len(parts) != 1 {
 			t.Fatalf("got %d parts, want 1", len(parts))
 		}
+	})
+}
+
+func TestSplitFirstPartBoundaries(t *testing.T) {
+	joinWords := func(parts []string) string {
+		return strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+	}
+	checkWords := func(t *testing.T, text string, parts []string) {
+		t.Helper()
+		base, _ := Speakable(text)
+		if got, want := joinWords(parts), joinWords(base); got != want {
+			t.Fatalf("joined words = %q, want %q", got, want)
+		}
+	}
+	checkClipPart0 := func(t *testing.T, text, wantPart0 string, wantParts int) {
+		t.Helper()
+		up := newSpeechUpstream(t)
+		n := newTestNarrator(t, up, "Kore")
+		clip, err := n.Clip(context.Background(), text, 0, "")
+		if err != nil {
+			t.Fatalf("Clip(0) = %v", err)
+		}
+		if clip.Parts != wantParts {
+			t.Fatalf("Clip(0).Parts = %d, want %d", clip.Parts, wantParts)
+		}
+		if got := spokenText(t, up); got != wantPart0 {
+			t.Fatalf("Clip(0) spoke %q, want %q", got, wantPart0)
+		}
+	}
+
+	t.Run("long Hebrew first sentence kept intact", func(t *testing.T) {
+		s1 := strings.Repeat("מילה ", 20) + "ארוכה, " + strings.Repeat("דוגמה ", 16) + "בסוף."
+		s2 := "עכשיו אפשר להמשיך לשלב הבא בתוכנית."
+		if n := utf8.RuneCountInString(s1); n <= 180 || n > 280 {
+			t.Fatalf("fixture s1 = %d runes, want (180, 280]", n)
+		}
+		text := s1 + " " + s2
+
+		head, tail, ok := splitFirstPart(text, 180)
+		if !ok || head != s1 || tail != s2 {
+			t.Fatalf("splitFirstPart = (%q, %q, %v), want (%q, %q, true)", head, tail, ok, s1, s2)
+		}
+
+		parts, _ := partsFor(text)
+		if len(parts) != 2 || parts[0] != s1 || parts[1] != s2 {
+			t.Fatalf("partsFor = %q, want [%q %q]", parts, s1, s2)
+		}
+		checkWords(t, text, parts)
+		checkClipPart0(t, text, s1, 2)
+	})
+
+	t.Run("single sentence between 180 and 280 runes stays whole", func(t *testing.T) {
+		s := strings.Repeat("מילה ", 42) + "בסוף."
+		if n := utf8.RuneCountInString(s); n <= 180 || n > 280 {
+			t.Fatalf("fixture s = %d runes, want (180, 280]", n)
+		}
+
+		if head, tail, ok := splitFirstPart(s, 180); ok {
+			t.Fatalf("splitFirstPart = (%q, %q, true), want ok=false", head, tail)
+		}
+		parts, _ := partsFor(s)
+		if len(parts) != 1 || parts[0] != s {
+			t.Fatalf("partsFor = %q, want [%q]", parts, s)
+		}
+		checkWords(t, s, parts)
+		checkClipPart0(t, s, s, 1)
+	})
+
+	t.Run("short first sentence packs with second sentence within 280 runes", func(t *testing.T) {
+		s1 := "זהו משפט פתיחה קצר מאוד לבדיקת האריזה כעת."
+		s2 := strings.Repeat("מילה ", 32) + "בסוף."
+		s3 := strings.Repeat("מילה ", 20) + "לסיום."
+		if n1 := utf8.RuneCountInString(s1); n1 >= 90 {
+			t.Fatalf("fixture s1 = %d runes, want < 90", n1)
+		}
+		combined := s1 + " " + s2
+		if nc := utf8.RuneCountInString(combined); nc <= 180 || nc > 280 {
+			t.Fatalf("fixture combined = %d runes, want (180, 280]", nc)
+		}
+
+		if head, tail, ok := splitFirstPart(combined, 180); ok {
+			t.Fatalf("splitFirstPart(two sentences) = (%q, %q, true), want ok=false", head, tail)
+		}
+		partsTwo, _ := partsFor(combined)
+		if len(partsTwo) != 1 || partsTwo[0] != combined {
+			t.Fatalf("partsFor(two sentences) = %q, want [%q]", partsTwo, combined)
+		}
+		checkWords(t, combined, partsTwo)
+
+		three := combined + " " + s3
+		head, tail, ok := splitFirstPart(three, 180)
+		if !ok || head != combined || tail != s3 {
+			t.Fatalf("splitFirstPart(three sentences) = (%q, %q, %v), want (%q, %q, true)", head, tail, ok, combined, s3)
+		}
+		partsThree, _ := partsFor(three)
+		if len(partsThree) != 2 || partsThree[0] != combined || partsThree[1] != s3 {
+			t.Fatalf("partsFor(three sentences) = %q, want [%q %q]", partsThree, combined, s3)
+		}
+		checkWords(t, three, partsThree)
+		checkClipPart0(t, three, combined, 2)
+	})
+
+	t.Run("very long sentence cuts at clause boundaries", func(t *testing.T) {
+		for _, punct := range []string{",", ";", ":", "—", "–"} {
+			t.Run("punct_"+punct, func(t *testing.T) {
+				prefix := strings.Repeat("alpha ", 18) + "clause" + punct
+				suffix := strings.Repeat("beta ", 45) + "end."
+				if np := utf8.RuneCountInString(prefix); np < 60 || np > 180 {
+					t.Fatalf("fixture prefix = %d runes, want [60, 180]", np)
+				}
+				text := prefix + " " + suffix
+				if nt := utf8.RuneCountInString(text); nt <= 280 {
+					t.Fatalf("fixture text = %d runes, want > 280", nt)
+				}
+
+				head, tail, ok := splitFirstPart(text, 180)
+				if !ok || head != prefix || tail != suffix {
+					t.Fatalf("splitFirstPart = (%q, %q, %v), want (%q, %q, true)", head, tail, ok, prefix, suffix)
+				}
+				parts, _ := partsFor(text)
+				if len(parts) < 2 || parts[0] != prefix {
+					t.Fatalf("partsFor = %q, want parts[0] == %q", parts, prefix)
+				}
+				checkWords(t, text, parts)
+				checkClipPart0(t, text, prefix, len(parts))
+			})
+		}
+
+		t.Run("ignores early comma below 60 runes", func(t *testing.T) {
+			prefix := "כן, " + strings.Repeat("מילה ", 18) + "כאן,"
+			suffix := strings.Repeat("דוגמה ", 40) + "בסוף."
+			if np := utf8.RuneCountInString(prefix); np < 60 || np > 180 {
+				t.Fatalf("fixture prefix = %d runes, want [60, 180]", np)
+			}
+			text := prefix + " " + suffix
+			if nt := utf8.RuneCountInString(text); nt <= 280 {
+				t.Fatalf("fixture text = %d runes, want > 280", nt)
+			}
+
+			head, tail, ok := splitFirstPart(text, 180)
+			if !ok || head != prefix || tail != suffix {
+				t.Fatalf("splitFirstPart = (%q, %q, %v), want (%q, %q, true)", head, tail, ok, prefix, suffix)
+			}
+			parts, _ := partsFor(text)
+			if len(parts) < 2 || parts[0] != prefix {
+				t.Fatalf("partsFor = %q, want parts[0] == %q", parts, prefix)
+			}
+			checkWords(t, text, parts)
+			checkClipPart0(t, text, prefix, len(parts))
+		})
+
+		t.Run("forward scan finds comma between 180 and 280 runes", func(t *testing.T) {
+			prefix := strings.Repeat("alpha ", 36) + "pause,"
+			suffix := strings.Repeat("beta ", 24) + "end."
+			if np := utf8.RuneCountInString(prefix); np <= 180 || np > 280 {
+				t.Fatalf("fixture prefix = %d runes, want (180, 280]", np)
+			}
+			text := prefix + " " + suffix
+			if nt := utf8.RuneCountInString(text); nt <= 280 {
+				t.Fatalf("fixture text = %d runes, want > 280", nt)
+			}
+
+			head, tail, ok := splitFirstPart(text, 180)
+			if !ok || head != prefix || tail != suffix {
+				t.Fatalf("splitFirstPart = (%q, %q, %v), want (%q, %q, true)", head, tail, ok, prefix, suffix)
+			}
+			parts, _ := partsFor(text)
+			if len(parts) < 2 || parts[0] != prefix {
+				t.Fatalf("partsFor = %q, want parts[0] == %q", parts, prefix)
+			}
+			checkWords(t, text, parts)
+			checkClipPart0(t, text, prefix, len(parts))
+		})
+	})
+
+	t.Run("number comma and clock colon are not clause boundaries", func(t *testing.T) {
+		prefix := strings.Repeat("alpha ", 14) + "here,"
+		suffix := "count 1,000 at 14:30 " + strings.Repeat("beta ", 46) + "end."
+		if np := utf8.RuneCountInString(prefix); np < 60 || np > 180 {
+			t.Fatalf("fixture prefix = %d runes, want [60, 180]", np)
+		}
+		textWithEarlierClause := prefix + " " + suffix
+		head, tail, ok := splitFirstPart(textWithEarlierClause, 180)
+		if !ok || head != prefix || tail != suffix {
+			t.Fatalf("splitFirstPart with 1,000 and 14:30 = (%q, %q, %v), want (%q, %q, true)", head, tail, ok, prefix, suffix)
+		}
+
+		noClauseText := strings.Repeat("alpha ", 18) + "total 1,000 at 14:30 " + strings.Repeat("beta ", 44) + "end."
+		if nt := utf8.RuneCountInString(noClauseText); nt <= 280 {
+			t.Fatalf("fixture noClauseText = %d runes, want > 280", nt)
+		}
+		head, tail, ok = splitFirstPart(noClauseText, 180)
+		if !ok {
+			t.Fatal("splitFirstPart(noClauseText) ok = false, want true")
+		}
+		if strings.HasSuffix(head, "1,") || strings.HasSuffix(head, "14:") {
+			t.Fatalf("cut inside number or clock time: head=%q", head)
+		}
+		if got := joinWords([]string{head, tail}); !strings.Contains(got, "1,000") || !strings.Contains(got, "14:30") {
+			t.Fatalf("lost token across split: %q", got)
+		}
+
+		numberText := strings.Repeat("alpha ", 18) + "total 1,000 items " + strings.Repeat("beta ", 44) + "end."
+		parts, _ := partsFor(numberText)
+		if len(parts) < 2 || strings.HasSuffix(parts[0], "1,") {
+			t.Fatalf("partsFor(numberText) cut inside 1,000: %q", parts)
+		}
+		checkWords(t, numberText, parts)
+		checkClipPart0(t, numberText, parts[0], len(parts))
 	})
 }

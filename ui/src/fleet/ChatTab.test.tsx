@@ -2305,7 +2305,7 @@ describe('narration', () => {
 
     expect(FakeAudio.all).toHaveLength(1)
     expect(FakeAudio.all[0].playCalls).toBe(1)
-    expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 2, 0, expect.any(AbortSignal))
+    expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 2, 0, expect.any(AbortSignal), expect.any(Function))
     expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
 
     await act(async () => resolve(clip()))
@@ -2441,7 +2441,7 @@ describe('narration', () => {
       expect(speech.part).not.toHaveBeenCalled()
       await act(async () => { vi.advanceTimersByTime(1) })
       expect(speech.part).toHaveBeenCalledTimes(1)
-      expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+      expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal), expect.any(Function))
 
       view.rerender(<ChatTab run={{ ...view.run, state: 'idle', updated_at: 1 }} now={now} />)
       await act(async () => { vi.advanceTimersByTime(5000) })
@@ -2493,7 +2493,7 @@ describe('narration', () => {
       // The reply was queued during the hold and starts the moment the hold lifts.
       await act(async () => { await vi.advanceTimersByTimeAsync(0) })
       expect(speech.part).toHaveBeenCalledTimes(1)
-      expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+      expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal), expect.any(Function))
     })
   })
 
@@ -2874,7 +2874,7 @@ describe('narration', () => {
         view.rerender(<ChatTab run={{ ...view.run, state: 'idle' }} now={now} />)
         await act(async () => { await vi.advanceTimersByTimeAsync(700) })
         expect(speech.part).toHaveBeenCalledTimes(1)
-        expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 4, 0, expect.any(AbortSignal))
+        expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 4, 0, expect.any(AbortSignal), expect.any(Function))
       } finally {
         vi.useRealTimers()
       }
@@ -2911,7 +2911,7 @@ describe('narration', () => {
         // Queued during the hold, read as soon as the message is out.
         await act(async () => { await vi.advanceTimersByTimeAsync(0) })
         expect(speech.part).toHaveBeenCalledTimes(1)
-        expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal))
+        expect(speech.part).toHaveBeenCalledWith('r1', 'e1', 3, 0, expect.any(AbortSignal), expect.any(Function))
       } finally {
         vi.useRealTimers()
       }

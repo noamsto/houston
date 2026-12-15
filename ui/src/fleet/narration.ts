@@ -177,17 +177,29 @@ export class NarrationPlayer {
   }
 
   private async narrate(run: Run, ref: MessageRef): Promise<void> {
-    const fetchPart = (part: number) => fetchSpeechPart(this.runId, ref.epoch, ref.seq, part, run.ctl.signal)
+    type PartPromise = Promise<Awaited<ReturnType<typeof fetchSpeechPart>>>
+    const inflight = new Map<number, PartPromise>()
     let part = 0
     let parts = 1
-    let next: Promise<Awaited<ReturnType<typeof fetchSpeechPart>>> | null = fetchPart(0)
-    while (part < parts && next) {
-      const got = await next
+    const fetchPart = (index: number): PartPromise => {
+      const existing = inflight.get(index)
+      if (existing) return existing
+      const p = fetchSpeechPart(this.runId, ref.epoch, ref.seq, index, run.ctl.signal, (meta) => {
+        if (this.current !== run) return
+        if (index === part && index + 1 < meta.parts) void fetchPart(index + 1)
+      })
+      inflight.set(index, p)
+      return p
+    }
+    void fetchPart(0)
+    while (part < parts) {
+      const got = await fetchPart(part)
+      inflight.delete(part)
       if (this.current !== run) return
       if (!got.ok) return this.end(run, { id: ref.id, phase: 'error', error: got.error })
       parts = got.parts
       if (got.truncated) run.truncated = true
-      next = part + 1 < parts ? fetchPart(part + 1) : null
+      if (part + 1 < parts) void fetchPart(part + 1)
 
       const previous = run.url
       run.url = URL.createObjectURL(got.blob)

@@ -3,6 +3,11 @@ export type VoiceGender = 'f' | 'm'
 
 export type SpeechPart = { ok: true; blob: Blob; parts: number; truncated: boolean } | { ok: false; error: string }
 
+export interface SpeechPartMeta {
+  parts: number
+  truncated: boolean
+}
+
 // Above the server's 60 s upstream timeout, so its 504 arrives before this fires.
 const PART_TIMEOUT_MS = 70000
 
@@ -57,6 +62,7 @@ export async function fetchSpeechPart(
   seq: number,
   part: number,
   signal?: AbortSignal,
+  onMeta?: (meta: SpeechPartMeta) => void,
 ): Promise<SpeechPart> {
   const ctl = new AbortController()
   const abort = () => ctl.abort()
@@ -71,12 +77,10 @@ export async function fetchSpeechPart(
       const message = plain ? (await res.text()).trim() : ''
       return { ok: false, error: message && message.length <= MAX_ERROR_CHARS ? message : `narration failed (HTTP ${res.status})` }
     }
-    return {
-      ok: true,
-      blob: await res.blob(),
-      parts: partCount(res.headers.get('X-Houston-Speech-Parts')),
-      truncated: res.headers.get('X-Houston-Speech-Truncated') === '1',
-    }
+    const parts = partCount(res.headers.get('X-Houston-Speech-Parts'))
+    const truncated = res.headers.get('X-Houston-Speech-Truncated') === '1'
+    onMeta?.({ parts, truncated })
+    return { ok: true, blob: await res.blob(), parts, truncated }
   } catch {
     return { ok: false, error: 'narration unavailable' }
   } finally {
