@@ -1,0 +1,29 @@
+direction: down
+
+reply: "Long Hebrew reply\n(1st sentence > 100 runes\nor short 1st + 300-rune 2nd)"
+
+split: "speech/narrator.go [changed]\npartRamp = [180, 300]\nminFirstPart=90, maxFirst=280\n+ cutAtClause() fallback" {
+  style.stroke: "#2e7d32"
+}
+
+part0: "Part 0 ends at sentence\n(or clause >= 60 runes)\n~11–15 s audio, ~2.8–3.1 s synth" {
+  style.stroke: "#2e7d32"
+}
+
+headers: "ui/src/api/speech.ts [changed]\nfetchSpeechPart(..., onMeta)\nfires onMeta once headers arrive\n(before res.blob() finishes)" {
+  style.stroke: "#2e7d32"
+}
+
+parallel: "Overlap during part 0" {
+  direction: right
+  dl0: "Download + play part 0\n(~11–15 s playback)"
+  prefetch1: "ui/src/fleet/narration.ts [changed]\nNarrationPlayer.narrate()\nstarts part 1 on onMeta\n(deduped Map, max 1 ahead)" {
+    style.stroke: "#2e7d32"
+  }
+}
+
+seamless: "Part 1 ready before part 0 ends\n-> zero mid-sentence cut\n-> zero audible inter-clip gap" {
+  style.stroke: "#2e7d32"
+}
+
+reply -> split -> part0 -> headers -> parallel -> seamless

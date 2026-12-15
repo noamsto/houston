@@ -1,0 +1,27 @@
+direction: down
+
+reply: "Long Hebrew reply\n(1st sentence > 100 runes\nor short 1st + 300-rune 2nd)"
+
+split: "speech/narrator.go\npartRamp = [100, 300]\nsplitFirstPart()" {
+  style.stroke: "#cc3333"
+}
+
+cut: "Part 0 cut mid-sentence\nor tiny ~3 s fragment\n(part 1 = up to 300 runes)" {
+  style.stroke: "#cc3333"
+}
+
+synth0: "Server synthesises part 0\n~2.2–2.6 s"
+
+dl0: "ui/src/api/speech.ts\nfetchSpeechPart()\nawaits full res.blob()\n(+0.6–2.3 s on mobile)" {
+  style.stroke: "#cc3333"
+}
+
+play0: "ui/src/fleet/narration.ts\nNarrationPlayer.narrate()\nstarts part 0 playback\nAND only now fetches part 1" {
+  style.stroke: "#cc3333"
+}
+
+gap: "Part 1 synth (3.5–4.1 s)\n+ download outlasts part 0\n-> audible pause mid-reply" {
+  style.stroke: "#cc3333"
+}
+
+reply -> split -> cut -> synth0 -> dl0 -> play0 -> gap
