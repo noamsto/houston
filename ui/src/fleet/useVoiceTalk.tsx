@@ -307,6 +307,11 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     act.current?.stop(message === 'no speech detected' ? 'no speech heard' : message)
   }
 
+  // A turn under the minimum length is dropped by the store with no word: listen on.
+  const onDropped = () => {
+    if (conversation.current.live) conversation.current.ended = false
+  }
+
   // Silence ended the turn: the clip stops and is transcribed like a released Talk.
   const endTurn = () => {
     if (!voiceRef.current?.listening) return
@@ -350,7 +355,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     }, LISTEN_IDLE_MS)
   }
 
-  const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run), onStream)
+  const voice = useVoiceInput(onTranscript, onVoiceError, draftKey, nameLabel(run), onStream, onDropped)
   const { cancel: cancelVoice } = voice
   useEffect(() => {
     voiceRef.current = voice

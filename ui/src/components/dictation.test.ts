@@ -98,6 +98,18 @@ describe('a recording too short to be speech', () => {
     expect(sink.onTranscript).not.toHaveBeenCalled()
   })
 
+  it('tells the owning handle the clip was dropped', async () => {
+    const onDropped = vi.fn()
+    const handle = { key: 'chat:A', sink: { onTranscript: vi.fn(), onError: vi.fn(), onDropped } }
+    dictation.subscribe(handle)
+    dictation.start(handle, { capture: 'clip' })
+    await vi.waitFor(() => expect(FakeRecorder.instances).toHaveLength(1))
+    dictation.stop('chat:A')
+
+    await vi.waitFor(() => expect(onDropped).toHaveBeenCalledTimes(1))
+    expect(handle.sink.onError).not.toHaveBeenCalled()
+  })
+
   it('keeps a retryable clip of real length as a pending note', async () => {
     vi.mocked(transcribeClip).mockResolvedValue({ ok: false, error: 'offline', retryable: true })
     const now = vi.spyOn(Date, 'now')

@@ -67,13 +67,15 @@ export function autoGrow(el: HTMLTextAreaElement) {
  *  `key` identifies that composer, `label` names its run in the note the shell
  *  shows while this capture is live and no composer on screen holds it.
  *  `onStream` receives a clip's microphone stream once it records; `recorded`
- *  says whether captures are clips at all (Web Speech has no stream). */
+ *  says whether captures are clips at all (Web Speech has no stream).
+ *  `onDropped` fires when a clip was too short to transcribe and was discarded. */
 export function useVoiceInput(
   onTranscript: (text: string) => void,
   onError: (message: string) => void,
   key: string,
   label?: string,
   onStream?: (stream: MediaStream) => void,
+  onDropped?: () => void,
 ) {
   const transcribeEnabled = useTranscribeEnabled()
   // Browsers hide the microphone outside a secure context; undefined (test DOMs) is not a verdict.
@@ -88,7 +90,7 @@ export function useVoiceInput(
     else if (transcribeEnabled) unavailable = 'microphone unavailable in this browser'
     else unavailable = 'voice input is not set up'
   }
-  const handlers = useRef({ onTranscript, onError, onStream })
+  const handlers = useRef({ onTranscript, onError, onStream, onDropped })
   // The store identifies the subscriber that started a capture, not just its key: a second hook on
   // the same key must not receive another's clip.
   const handle = useMemo<DictationHandle>(
@@ -98,12 +100,13 @@ export function useVoiceInput(
         onTranscript: (text) => handlers.current.onTranscript(text),
         onError: (message) => handlers.current.onError(message),
         onStream: (stream) => handlers.current.onStream?.(stream),
+        onDropped: () => handlers.current.onDropped?.(),
       },
     }),
     [key],
   )
   useEffect(() => {
-    handlers.current = { onTranscript, onError, onStream }
+    handlers.current = { onTranscript, onError, onStream, onDropped }
   })
   useEffect(() => dictation.subscribe(handle), [handle])
 

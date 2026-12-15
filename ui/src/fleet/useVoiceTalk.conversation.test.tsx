@@ -20,6 +20,7 @@ const voice = vi.hoisted(() => {
     onTranscript: undefined as unknown as (t: string) => void,
     onError: undefined as unknown as (m: string) => void,
     onStream: undefined as undefined | ((s: MediaStream) => void),
+    onDropped: undefined as undefined | (() => void),
     set(next: Partial<{ listening: boolean; transcribing: boolean }>) {
       state.snap = { ...state.snap, ...next }
       listeners.forEach((l) => l())
@@ -35,10 +36,11 @@ vi.mock('../components/composerHooks', async (importActual) => {
   const { useSyncExternalStore } = await import('react')
   return {
     ...(await importActual<typeof import('../components/composerHooks')>()),
-    useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void, _key: string, _label?: string, onStream?: (s: MediaStream) => void) => {
+    useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void, _key: string, _label?: string, onStream?: (s: MediaStream) => void, onDropped?: () => void) => {
       voice.onTranscript = onTranscript
       voice.onError = onError
       voice.onStream = onStream
+      voice.onDropped = onDropped
       const snap = useSyncExternalStore(voice.subscribe, () => voice.snap)
       return { supported: voice.supported, unavailable: null, recorded: voice.recorded, ...snap, toggle: voice.toggle, cancel: voice.cancel }
     },
@@ -399,6 +401,21 @@ describe('hands-free conversation', () => {
     // A retryable failure: the store saved the clip and reported nothing.
     act(() => voice.set({ transcribing: false }))
     expect(screen.getByRole('alert').textContent).toBe("Conversation off — couldn't transcribe — the clip was saved to retry")
+  })
+
+  it('drops a turn under the minimum length quietly and keeps listening', async () => {
+    setup()
+    await listen()
+    await speak()
+    await tick(2100)
+    // The store dropped the clip: no transcript, no error, nothing saved.
+    act(() => {
+      voice.set({ transcribing: false })
+      voice.onDropped?.()
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await tick(REOPEN_MS)
+    expect(voice.snap.listening).toBe(true)
   })
 
   it('listens again after an empty turn, but stops after several in a row', async () => {
