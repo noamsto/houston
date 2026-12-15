@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { listenCandidates, NarrationPlayer, WORKING_STATES } from '../fleet/narration'
+import { interimCandidates, listenCandidates, NarrationPlayer, QUIET_MS, WORKING_STATES } from '../fleet/narration'
 import type { NarrationState } from '../fleet/narration'
 import type { AssistantItem, ChatItem } from '../fleet/chatModel'
 
 // Run state and chat chunks arrive on two streams; a text block only turns into
 // commentary when the tool_call sharing its messageId lands just after it.
 const SETTLE_MS = 700
+// Re-check interval while a clip, queue or hold keeps an interim note waiting.
+const BUSY_RECHECK_MS = 1000
 
 interface Options {
   enabled: boolean
@@ -53,20 +55,28 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   const sinceSeq = useRef(0)
   const holdRef = useRef(hold)
   const itemsRef = useRef(items)
+  const liveIdsRef = useRef(liveIds)
   // Bumped whenever queued work must not continue; a finished play() checks it before starting the next.
   const generation = useRef(0)
   const pumping = useRef(false)
+  // Start of the current silence: the end of the last clip, else the start of the turn or of listening.
+  const quietSince = useRef(Date.now())
+  // Interim notes queued or playing, so a final reply can drop them.
+  const interimIds = useRef(new Set<string>())
+  const wasWorking = useRef(false)
   const [waiting, setWaiting] = useState(0)
 
   useEffect(() => {
     holdRef.current = hold
     itemsRef.current = items
-  }, [hold, items])
+    liveIdsRef.current = liveIds
+  }, [hold, items, liveIds])
 
   const clearQueue = useCallback(() => {
     generation.current++
     pumping.current = false
     queue.current = []
+    interimIds.current.clear()
     setWaiting(0)
   }, [])
 
@@ -89,11 +99,25 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
         setWaiting(queue.current.length)
         await player.play({ id: next.id, epoch: ep, seq: next.seq })
         if (gen !== generation.current) return
+        if (player.getState().phase !== 'error') quietSince.current = Date.now()
       }
       pumping.current = false
     },
     [player],
   )
+
+  // A final reply never waits behind an interim note that has not started: drop the queued ones and cut one still loading.
+  const dropInterim = useCallback((seen: Set<string>) => {
+    for (const item of interimCandidates(itemsRef.current, liveIdsRef.current, seen, sinceSeq.current)) seen.add(item.id)
+    queue.current = queue.current.filter((q) => !interimIds.current.has(q.id))
+    const { id, phase } = player.getState()
+    if (id !== null && phase === 'loading' && interimIds.current.has(id)) {
+      generation.current++
+      pumping.current = false
+      player.stop()
+    }
+    interimIds.current.clear()
+  }, [player])
 
   useEffect(() => {
     // Queued even during a hold; the pump plays it once the hold ends.
@@ -101,7 +125,9 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     const timer = setTimeout(() => {
       let seen = narrated.current.get(epoch)
       if (!seen) narrated.current.set(epoch, (seen = new Set()))
-      for (const item of listenCandidates(items, liveIds, seen, sinceSeq.current)) {
+      const finals = listenCandidates(items, liveIds, seen, sinceSeq.current)
+      if (finals.length > 0) dropInterim(seen)
+      for (const item of finals) {
         seen.add(item.id)
         queue.current.push(item)
       }
@@ -109,7 +135,46 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       void pump(epoch)
     }, SETTLE_MS)
     return () => clearTimeout(timer)
-  }, [items, liveIds, runState, listening, epoch, pump])
+  }, [items, liveIds, runState, listening, epoch, pump, dropInterim])
+
+  useEffect(() => {
+    if (listening) quietSince.current = Date.now()
+  }, [listening, epoch])
+
+  useEffect(() => {
+    const working = WORKING_STATES.has(runState ?? '')
+    if (working && !wasWorking.current) quietSince.current = Date.now()
+    wasWorking.current = working
+  }, [runState])
+
+  // After a quiet spell, speak the newest interim note and drop older ones, so the owner hears progress without a backlog.
+  useEffect(() => {
+    if (!listening || epoch === null) return
+    const ep = epoch
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const arm = (wait: number) => {
+      timer = setTimeout(fire, wait)
+    }
+    const fire = () => {
+      const quiet = quietSince.current + QUIET_MS - Date.now()
+      if (quiet > 0) return arm(quiet)
+      if (pumping.current || queue.current.length > 0 || holdRef.current) return arm(BUSY_RECHECK_MS)
+      let seen = narrated.current.get(ep)
+      if (!seen) narrated.current.set(ep, (seen = new Set()))
+      const notes = interimCandidates(itemsRef.current, liveIdsRef.current, seen, sinceSeq.current)
+      const newest = notes[notes.length - 1]
+      if (!newest) return
+      for (const note of notes) seen.add(note.id)
+      interimIds.current.add(newest.id)
+      queue.current.push(newest)
+      setWaiting(queue.current.length)
+      void pump(ep)
+    }
+    if (interimCandidates(items, liveIds, narrated.current.get(ep) ?? new Set(), sinceSeq.current).length > 0) {
+      arm(Math.max(0, quietSince.current + QUIET_MS - Date.now()))
+    }
+    return () => clearTimeout(timer)
+  }, [items, liveIds, listening, epoch, pump])
 
   // The hold ending is what starts what queued behind it, even while the next turn already works.
   useEffect(() => {

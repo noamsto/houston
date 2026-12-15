@@ -8,6 +8,7 @@ import type { MessageRef, NarrationState } from '../fleet/narration'
 interface MockPlayer {
   runId: string
   plays: { ref: MessageRef; resolve: () => void }[]
+  state: NarrationState
   prime: ReturnType<typeof vi.fn>
   play: ReturnType<typeof vi.fn>
   stop: ReturnType<typeof vi.fn>
@@ -554,5 +555,84 @@ describe('useNarration identity changes', () => {
     expect(m.result.current.listening).toBe(true)
     // StrictMode builds two players in the state initialiser; only the kept one is used
     expect(h.players.flatMap(ids)).toEqual(['a'])
+  })
+})
+
+describe('useNarration interim notes', () => {
+  const live = (...ids: string[]) => new Set(ids)
+
+  it('speaks a note after 20 s of silence, but not one inside the threshold', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    await advance(5000)
+    m.update({ items: [asst('n1', 1, true)], liveIds: live('n1') })
+    await advance(10000)
+    expect(player().play).not.toHaveBeenCalled()
+    await advance(6000)
+    expect(ids(player())).toEqual(['n1'])
+  })
+
+  it('speaks only the newest of two notes in one gap', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('n1', 1, true)], liveIds: live('n1') })
+    await advance(10000)
+    m.update({ items: [asst('n1', 1, true), asst('n2', 2, true)], liveIds: live('n1', 'n2') })
+    await advance(11000)
+    expect(ids(player())).toEqual(['n2'])
+    await finishPlay(player())
+    await advance(25000)
+    expect(ids(player())).toEqual(['n2'])
+  })
+
+  it('measures the gap from the end of the last clip', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('n1', 1, true)], liveIds: live('n1') })
+    await advance(20000)
+    expect(ids(player())).toEqual(['n1'])
+    await advance(15000)
+    m.update({ items: [asst('n1', 1, true), asst('n2', 2, true)], liveIds: live('n1', 'n2') })
+    await finishPlay(player())
+    await advance(10000)
+    expect(ids(player())).toEqual(['n1'])
+    await advance(11000)
+    expect(ids(player())).toEqual(['n1', 'n2'])
+  })
+
+  it('cuts a note that has not started when a final reply arrives, and plays the reply', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('n1', 1, true)], liveIds: live('n1') })
+    await advance(20000)
+    expect(ids(player())).toEqual(['n1'])
+    player().state = { id: 'n1', phase: 'loading' }
+    const stops = player().stop.mock.calls.length
+    m.update({ items: [asst('n1', 1, true), asst('f', 2)], liveIds: live('n1', 'f'), runState: 'idle' })
+    await advance(1000)
+    expect(player().stop.mock.calls.length).toBe(stops + 1)
+    expect(ids(player())).toEqual(['n1', 'f'])
+  })
+
+  it('lets a note that is playing finish before the final reply', async () => {
+    const m = mount({ runState: 'running' })
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('n1', 1, true)], liveIds: live('n1') })
+    await advance(20000)
+    expect(ids(player())).toEqual(['n1'])
+    m.update({ items: [asst('n1', 1, true), asst('f', 2)], liveIds: live('n1', 'f'), runState: 'idle' })
+    const stops = player().stop.mock.calls.length
+    await advance(1000)
+    expect(player().stop.mock.calls.length).toBe(stops)
+    expect(ids(player())).toEqual(['n1'])
+    await finishPlay(player())
+    expect(ids(player())).toEqual(['n1', 'f'])
+  })
+
+  it('does not speak a note that was already shown when listening began', async () => {
+    const m = mount({ runState: 'running', items: [asst('old', 1, true)], liveIds: live('old') })
+    act(() => m.result.current.toggleListen())
+    await advance(60000)
+    expect(player().play).not.toHaveBeenCalled()
   })
 })

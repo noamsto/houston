@@ -237,6 +237,15 @@ export class NarrationPlayer {
   }
 }
 
+/** How long nothing may be narrated before an interim note is spoken. */
+export const QUIET_MS = 20_000
+
+const liveNew = (items: ChatItem[], liveIds: ReadonlySet<string>, narrated: ReadonlySet<string>, sinceSeq: number): AssistantItem[] =>
+  items
+    .filter((it): it is AssistantItem => it.kind === 'assistant')
+    .filter((it) => liveIds.has(it.id) && it.seq > sinceSeq && !narrated.has(it.id) && it.narrate !== false)
+    .sort((a, b) => a.seq - b.seq)
+
 /** Assistant items that arrived live after `sinceSeq` and are still worth speaking to the owner, oldest first. */
 export function listenCandidates(
   items: ChatItem[],
@@ -244,8 +253,15 @@ export function listenCandidates(
   narrated: ReadonlySet<string>,
   sinceSeq: number,
 ): AssistantItem[] {
-  return items
-    .filter((it): it is AssistantItem => it.kind === 'assistant')
-    .filter((it) => liveIds.has(it.id) && it.seq > sinceSeq && !it.commentary && !narrated.has(it.id) && it.narrate !== false)
-    .sort((a, b) => a.seq - b.seq)
+  return liveNew(items, liveIds, narrated, sinceSeq).filter((it) => !it.commentary)
+}
+
+/** Interim notes (commentary) that arrived live after `sinceSeq` and were not yet spoken or dropped, oldest first. */
+export function interimCandidates(
+  items: ChatItem[],
+  liveIds: ReadonlySet<string>,
+  narrated: ReadonlySet<string>,
+  sinceSeq: number,
+): AssistantItem[] {
+  return liveNew(items, liveIds, narrated, sinceSeq).filter((it) => it.commentary)
 }
