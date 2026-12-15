@@ -5,7 +5,7 @@ import { fetchDispatchOptions } from '../api/dispatch'
 import { fetchOps } from '../api/ops'
 import type { Run } from '../api/runs'
 import { installFakeHistory, settle, type FakeHistory } from '../testing/fakeHistory'
-import { openRun } from './nav'
+import { openRun, popToRoot } from './nav'
 import { dictation, resetDictationForTest } from '../components/dictation'
 import { memoryBackend, pendingClips, resetPendingClipsForTest, setPendingClipsBackendForTest } from '../components/pendingClips'
 
@@ -672,6 +672,8 @@ describe('MobileShell super-first landing', () => {
   let uninstall: () => void
 
   beforeEach(() => {
+    // The history's first entry is the super's chat, as after the launch landing.
+    window.location.hash = '#/fleet/s/chat'
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 404, json: async () => ({}), text: async () => '' } as Response)))
     ;({ history: fake, uninstall } = installFakeHistory())
   })
@@ -684,57 +686,7 @@ describe('MobileShell super-first landing', () => {
     <MobileShell runs={runs} connected hasSnapshot={hasSnapshot} now={nowSec * 1000} mode={mode} />
   )
   const settled = () => act(async () => { await settle() })
-  const bar = () => screen.getByRole('tablist', { name: 'run tabs' })
-
-  it.each(['', '#/', '#/fleet'])('launching at %j with a super run opens its chat in place of the entry', (hash) => {
-    window.history.replaceState(null, '', hash || '#')
-    window.location.hash = hash
-    const length = fake.length
-    render(shell([sup, other]))
-
-    expect(window.location.hash).toBe('#/fleet/s/chat')
-    expect(fake.length).toBe(length)
-    expect(within(bar()).getByRole('tab', { name: /chat/i }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('shows the Fleet list when there is no super run, or in tmux mode', () => {
-    window.location.hash = '#/fleet'
-    const { unmount } = render(shell([other]))
-    expect(window.location.hash).toBe('#/fleet')
-    expect(sectionTab(/fleet/i).getAttribute('aria-current')).toBe('true')
-    unmount()
-
-    render(shell([sup], 'tmux'))
-    expect(window.location.hash).toBe('#/fleet')
-    expect(screen.queryByRole('tablist', { name: 'run tabs' })).toBeNull()
-  })
-
-  it('waits for the first snapshot, and does not yank the owner when the super appears later', () => {
-    window.location.hash = '#/fleet'
-    const { rerender } = render(shell([], 'dispatcher', false))
-    expect(window.location.hash).toBe('#/fleet')
-
-    rerender(shell([other]))
-    expect(window.location.hash).toBe('#/fleet')
-
-    rerender(shell([other, sup]))
-    expect(window.location.hash).toBe('#/fleet')
-    expect(sectionTab(/fleet/i).getAttribute('aria-current')).toBe('true')
-  })
-
-  it('leaves a deep link, and a launch on another tab, alone', () => {
-    window.location.hash = '#/fleet/o/chat'
-    const { unmount } = render(shell([sup, other]))
-    expect(window.location.hash).toBe('#/fleet/o/chat')
-    unmount()
-
-    window.location.hash = '#/usage'
-    render(shell([sup, other]))
-    expect(window.location.hash).toBe('#/usage')
-  })
-
   it('reaches the Fleet list from the super with one tap, and Back returns to the super', async () => {
-    window.location.hash = '#/fleet'
     render(shell([sup, other]))
     const hatch = document.querySelector('.run-tabs-back') as HTMLElement
     expect(hatch.getAttribute('aria-label')).toBe('Back to Fleet')
@@ -742,6 +694,7 @@ describe('MobileShell super-first landing', () => {
     fireEvent.click(hatch)
     expect(window.location.hash).toBe('#/fleet')
     expect(screen.getByRole('navigation', { name: 'sections' })).toBeTruthy()
+    expect(fake.entries[fake.index].state).toMatchObject({ houston: { depth: 1, from: '#/fleet/s/chat', root: '#/fleet/s/chat' } })
 
     // Crew and Usage sit behind the Fleet list, with the super's own item to return.
     const labels = within(screen.getByRole('navigation', { name: 'sections' })).getAllByRole('button').map((b) => b.textContent)
@@ -753,7 +706,6 @@ describe('MobileShell super-first landing', () => {
   })
 
   it('opening a run from that Fleet list replaces it, so Back returns to the super', async () => {
-    window.location.hash = '#/fleet'
     render(shell([sup, other]))
     fireEvent.click(document.querySelector('.run-tabs-back') as HTMLElement)
     const length = fake.length
@@ -764,6 +716,18 @@ describe('MobileShell super-first landing', () => {
 
     expect(document.querySelector('.run-tabs-back')?.getAttribute('aria-label')).toBe('Back to nova')
     fireEvent.click(document.querySelector('.run-tabs-back') as HTMLElement)
+    await settled()
+    expect(window.location.hash).toBe('#/fleet/s/chat')
+  })
+
+  it('a deep stack above the super pops to the super, named in the root button', async () => {
+    render(shell([sup, other]))
+    fireEvent.click(document.querySelector('.run-tabs-back') as HTMLElement)
+    act(() => { openRun('o') })
+    act(() => { openRun('w') })
+    expect(document.querySelector('.run-detail-root')?.getAttribute('aria-label')).toBe('Back to nova')
+
+    act(() => { popToRoot('#/fleet') })
     await settled()
     expect(window.location.hash).toBe('#/fleet/s/chat')
   })

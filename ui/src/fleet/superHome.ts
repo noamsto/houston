@@ -15,17 +15,19 @@ export function isLaunchHash(hash: string): boolean {
 
 /** Sends a launch at the root to the super's chat, once.
  *
- *  The decision is taken at the first snapshot with a known mode and never again, so a
- *  super that shows up later cannot pull an owner off the Fleet list they are reading.
+ *  Called above the layout switch (`Shell`), so a resize across the breakpoint cannot
+ *  remount it into a second decision. The decision is taken at the first snapshot with a
+ *  known mode and never again, so a super that shows up later cannot pull an owner off
+ *  the Fleet list they are reading. `phone` false (the desktop layout) still spends it.
  *  It replaces the launch entry: nothing of houston's is left under the super's chat. */
-export function useSuperLanding(mode: Mode | null, hasSnapshot: boolean, runs: Run[]): void {
+export function useSuperLanding(mode: Mode | null, hasSnapshot: boolean, runs: Run[], phone: boolean): void {
   const launchedAtRoot = useRef(isLaunchHash(window.location.hash))
   const decided = useRef(false)
   useEffect(() => {
     if (decided.current || mode === null || !hasSnapshot) return
     decided.current = true
-    if (mode !== 'dispatcher' || !launchedAtRoot.current || !isLaunchHash(window.location.hash)) return
+    if (!phone || mode !== 'dispatcher' || !launchedAtRoot.current || !isLaunchHash(window.location.hash)) return
     const sup = findSuperRun(runs)
     if (sup) navigateHash('replaceState', null, runHash(sup.id, 'chat'))
-  }, [mode, hasSnapshot, runs])
+  }, [mode, hasSnapshot, runs, phone])
 }

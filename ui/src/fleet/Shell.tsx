@@ -5,6 +5,7 @@ import { useNow } from './useNow'
 import { useAppBadge } from './useAppBadge'
 import { ConsoleShell } from './ConsoleShell'
 import { MobileShell } from './MobileShell'
+import { useSuperLanding } from './superHome'
 import '../theme/mocha.css'
 import './fleet.css'
 
@@ -16,6 +17,7 @@ export function Shell() {
   useAppBadge(runs, now)
   const isDesktop = useIsDesktop()
   const mode = useMode()
+  useSuperLanding(mode, hasSnapshot, runs, !isDesktop)
   const Layout = isDesktop ? ConsoleShell : MobileShell
   return <Layout runs={runs} connected={connected} hasSnapshot={hasSnapshot} now={now} mode={mode} />
 }

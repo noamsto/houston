@@ -7,8 +7,8 @@ import { CrewView } from './CrewView'
 import { UsageView } from './UsageView'
 import { RunDetail } from './RunDetail'
 import { parseDetailRoute, parseDispatchRoute, tabHash, tabsFor, TAB_LABEL, useDetailRoute, useShellTab, type ShellTab } from './routes'
-import { back, backLabel, openPage, openRun, openRunFromList, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
-import { findSuperRun, useSuperLanding } from './superHome'
+import { back, backLabel, openFleetOverHome, openRun, openRunFromList, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
+import { findSuperRun } from './superHome'
 import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
 import { useComposerFocus } from '../hooks/useComposerFocus'
@@ -79,13 +79,11 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
 
   const detail = useDetailRoute()
   const entry = useNavEntry()
-  // After the route hooks: effects run in hook order, and their hashchange listeners must be up before this one navigates.
-  useSuperLanding(mode, hasSnapshot, runs)
   // The super's chat with nothing of houston's underneath (the launch landing, a deep link):
   // its Back opens the Fleet list on top, so Back from there returns to the super.
   const superIsHome = Boolean(detail && superRun?.id === detail.id && !(entry && entry.depth >= 1))
-  const goBack = useCallback(() => (superIsHome ? openPage(tabHash('fleet')) : back(tabHash(tab))), [tab, superIsHome])
-  const goRoot = useCallback(() => (superIsHome ? openPage(tabHash('fleet')) : popToRoot(tabHash(tab))), [tab, superIsHome])
+  const goBack = useCallback(() => (superIsHome ? openFleetOverHome() : back(tabHash(tab))), [tab, superIsHome])
+  const goRoot = useCallback(() => (superIsHome ? openFleetOverHome() : popToRoot(tabHash(tab))), [tab, superIsHome])
   const goSuper = useCallback(() => {
     if (!superRun) return
     const under = entry && entry.depth >= 1 ? parseDetailRoute(entry.from) : null
@@ -93,7 +91,7 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
     else openRun(superRun.id, 'chat')
   }, [superRun, entry, detail])
   const parentLabel = superIsHome ? TAB_LABEL.fleet : backLabel(entry, runs, tab)
-  const root = superIsHome ? TAB_LABEL.fleet : rootLabel(entry, tab)
+  const root = superIsHome ? TAB_LABEL.fleet : rootLabel(entry, tab, runs)
   const bodyRef = useRef<HTMLDivElement>(null)
   const selectTab = (next: ShellTab) => {
     // iOS convention: re-tapping the tab you are on scrolls its list to the top
