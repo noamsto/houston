@@ -141,7 +141,8 @@ export interface Run {
   role?: 'dispatcher' | 'worker' // absent = solo
   branch?: string
   worktree?: string
-  draft_key?: string // opaque id of the session behind a pane run; keys unsent composer drafts
+  draft_key?: string // opaque id of the session behind a pane run; keys unsent composer drafts; kept across a same-pane session handoff
+  continued_from?: string // id of the run holding the earlier session this one replaced on the same pane
   tmux?: TmuxRef
   issue?: IssueRef
   pr?: PRRef

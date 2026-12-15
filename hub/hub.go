@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,13 @@ type SessionView struct {
 	Agent          string      `json:"agent"`
 
 	Background []BackgroundTask `json:"background,omitempty"`
+
+	// Predecessor is the session this one replaced on the same tmux pane, and
+	// Lineage the first session of that chain (the session's own id when it
+	// replaced none). Both are filled by Snapshot, never stored: see
+	// linkHandoffs.
+	Predecessor string `json:"predecessor,omitempty"`
+	Lineage     string `json:"lineage,omitempty"`
 }
 
 // DefaultPruneTTL is how long an ended hook state file is kept after its
@@ -338,7 +346,63 @@ func (h *Hub) Snapshot() []SessionView {
 	for _, s := range h.sessions {
 		out = append(out, s.view)
 	}
+	linkHandoffs(out)
 	return out
+}
+
+// HandoffWindow is how long before a new session starts the session it
+// replaces may have last written. A handoff (a dispatcher's fresh session, a
+// resume, /clear) ends the old session and starts the new one within seconds;
+// a minute covers a slow relaunch without linking an unrelated agent that
+// merely reused the pane much later.
+const HandoffWindow = time.Minute
+
+// linkHandoffs fills Predecessor and Lineage on views in place. A session's
+// predecessor is the newest earlier session on the same pane (same tmux
+// server, when both name one) whose last write is at most HandoffWindow before
+// this one started: the old session may still be running or already ended.
+// Sessions with no pane, or no start time, link to nothing.
+func linkHandoffs(views []SessionView) {
+	byPane := map[string][]int{}
+	for i, v := range views {
+		if v.TmuxPane != "" && v.StartedAt > 0 {
+			byPane[v.TmuxPane] = append(byPane[v.TmuxPane], i)
+		}
+	}
+	for _, idx := range byPane {
+		if len(idx) < 2 {
+			continue
+		}
+		sort.Slice(idx, func(a, b int) bool {
+			va, vb := views[idx[a]], views[idx[b]]
+			if va.StartedAt != vb.StartedAt {
+				return va.StartedAt < vb.StartedAt
+			}
+			return va.SessionID < vb.SessionID
+		})
+		// Oldest first, so a predecessor's Lineage is final before its successor reads it.
+		for n, i := range idx {
+			v := &views[i]
+			for m := n - 1; m >= 0; m-- {
+				p := views[idx[m]]
+				if p.StartedAt >= v.StartedAt {
+					continue
+				}
+				if p.TmuxServer != "" && v.TmuxServer != "" && p.TmuxServer != v.TmuxServer {
+					continue
+				}
+				if v.StartedAt-p.UpdatedAt > int64(HandoffWindow/time.Second) {
+					continue
+				}
+				v.Predecessor = p.SessionID
+				v.Lineage = p.Lineage
+				if v.Lineage == "" {
+					v.Lineage = p.SessionID
+				}
+				break
+			}
+		}
+	}
 }
 
 // Subscribe returns a channel that receives every SessionView update. The

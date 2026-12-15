@@ -406,6 +406,7 @@ func (s *Source) sanitise(r runs.Run) (string, runs.Run, bool) {
 	}
 	r.Stale = false
 	r.DraftKey = ""
+	r.ContinuedFrom = ""
 	r.Removed = false
 	if r.Crew != nil {
 		// Actions run on the host that owns the worker, never via a mirror;

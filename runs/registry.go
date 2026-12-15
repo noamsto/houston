@@ -439,7 +439,7 @@ type signature struct {
 
 	actTool, actHint, actMessage, actTask string
 
-	session, draftKey string
+	session, draftKey, continuedFrom string
 
 	tokens Tokens
 	turn   int
@@ -482,6 +482,7 @@ func runSignature(r Run) signature {
 		turn:          r.Activity.Turn,
 		session:       r.Session,
 		draftKey:      r.DraftKey,
+		continuedFrom: r.ContinuedFrom,
 		startedAt:     r.StartedAt,
 		stale:         r.Stale,
 		superPane:     r.SuperPane,
@@ -579,6 +580,8 @@ func mergeInto(dst *Run, src Run) {
 	// First opinion wins, like Project.
 	if src.Session != "" && dst.Session == "" {
 		dst.Session = src.Session
+		dst.Lineage = src.Lineage
+		dst.ContinuedFrom = src.ContinuedFrom
 	}
 	if src.CrewFinished {
 		dst.CrewFinished = true

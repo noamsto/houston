@@ -66,6 +66,15 @@ type Run struct {
 	// look up the run's chat transcript — and never on the wire.
 	Session string `json:"-"`
 
+	// Lineage is the first session of the same-pane handoff chain Session
+	// belongs to; draftKeyOf names the chain, so a handoff keeps the draft.
+	// Internal, like Session.
+	Lineage string `json:"-"`
+
+	// ContinuedFrom is the run id the previous session of a same-pane handoff
+	// lists under once it ended; the UI links to it for the earlier history.
+	ContinuedFrom string `json:"continued_from,omitempty"`
+
 	// CrewSession is the engine session id the crew bus's dispatch/resume row
 	// names for the worker. Internal; it never overrides a hooks-named Session
 	// and, unlike Session, is trusted without any pane identity.

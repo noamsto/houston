@@ -866,6 +866,20 @@ describe('ChatTab', () => {
       expect(JSON.parse(localStorage.getItem('houston-draft:chat:sess-a') ?? '{}').t).toBe('for agent A')
     })
 
+    it('keeps the draft and focus when a handoff successor keeps the draft_key', async () => {
+      const view = await renderReady({ draft_key: 'lineage-a' }, { page: page('e1', []) })
+      textarea().focus()
+      fireEvent.change(textarea(), { target: { value: 'half typed' } })
+      const el = textarea()
+
+      view.rerender(<ChatTab run={run({ draft_key: 'lineage-a', continued_from: 'sess-old' })} now={now} />)
+      await waitFor(() => expect(screen.getByText('Continued from previous session')).toBeTruthy())
+      expect(textarea()).toBe(el)
+      expect(textarea().value).toBe('half typed')
+      expect(document.activeElement).toBe(el)
+      expect(screen.getByText('Continued from previous session').getAttribute('href')).toBe('#/fleet/sess-old/chat')
+    })
+
     it('drops the stored draft after a successful send', async () => {
       await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'ping the server' } })
@@ -2542,6 +2556,17 @@ describe('narration', () => {
       const actions = send.closest('.composer-actions')
       expect(actions?.querySelector('[aria-label="Attach image"]')).not.toBeNull()
       fireEvent.click(toggle)
+      expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+    })
+
+    it('stays in driving mode when a same-pane successor session replaces the run’s session', async () => {
+      speech.enabled = true
+      const view = await renderReady({ ...superRun, draft_key: 'lineage-a' }, { page: page('e1', turn) })
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+
+      view.rerender(<ChatTab run={run({ ...superRun, draft_key: 'lineage-a', continued_from: 'sess-old' })} now={now} />)
+      await waitFor(() => expect(fake.instances.length).toBeGreaterThan(0))
       expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
     })
 

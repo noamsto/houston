@@ -1732,3 +1732,12 @@ button.drive-transcript { width: 100%; }
   .chat-driving-label { display: none; }
   .chat-driving-icon { display: inline; font-size: 20px; line-height: 1; }
 }
+
+.chat-continued {
+  display: block;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  text-align: center;
+  text-decoration: none;
+}
