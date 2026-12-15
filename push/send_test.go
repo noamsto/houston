@@ -186,10 +186,10 @@ func TestSendOnePerEnabledSubscription(t *testing.T) {
 
 	both := pushableSub(t, "both")
 	replyOnly := pushableSub(t, "reply-only")
-	if err := st.Add(both, nil); err != nil {
+	if _, err := st.Add(both, nil); err != nil {
 		t.Fatalf("Add both: %v", err)
 	}
-	if err := st.Add(replyOnly, &Events{Reply: true, NeedsYou: false}); err != nil {
+	if _, err := st.Add(replyOnly, &Events{Reply: true, NeedsYou: false}); err != nil {
 		t.Fatalf("Add reply-only: %v", err)
 	}
 
@@ -241,7 +241,7 @@ func TestSendPruneOn404And410(t *testing.T) {
 			gone := pushableSub(t, "gone")
 			kept := pushableSub(t, "kept")
 			for _, sub := range []Subscription{gone, kept} {
-				if err := st.Add(sub, nil); err != nil {
+				if _, err := st.Add(sub, nil); err != nil {
 					t.Fatalf("Add %s: %v", sub.Endpoint, err)
 				}
 			}
@@ -279,7 +279,7 @@ func TestSendKeepsSubscriptionOn500(t *testing.T) {
 	failing := pushableSub(t, "failing")
 	fine := pushableSub(t, "fine")
 	for _, sub := range []Subscription{failing, fine} {
-		if err := st.Add(sub, nil); err != nil {
+		if _, err := st.Add(sub, nil); err != nil {
 			t.Fatalf("Add %s: %v", sub.Endpoint, err)
 		}
 	}
@@ -318,7 +318,7 @@ func TestSendRefusesRedirect(t *testing.T) {
 	svc := newPushServiceStub()
 
 	sub := pushableSub(t, "redirected")
-	if err := st.Add(sub, nil); err != nil {
+	if _, err := st.Add(sub, nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	svc.answer(sub.Endpoint, http.StatusFound)
@@ -348,7 +348,7 @@ func TestSendRequestShape(t *testing.T) {
 	svc := newPushServiceStub()
 
 	sub := pushableSub(t, "headers")
-	if err := st.Add(sub, nil); err != nil {
+	if _, err := st.Add(sub, nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -445,7 +445,7 @@ func TestSendTransportErrorKeepsSubscription(t *testing.T) {
 	svc := newPushServiceStub()
 
 	sub := pushableSub(t, "unreachable")
-	if err := st.Add(sub, nil); err != nil {
+	if _, err := st.Add(sub, nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	// An error that carries the URL, the way net/http's url.Error does.
@@ -481,7 +481,7 @@ func TestSendConcurrentPruneAndSubscribe(t *testing.T) {
 	gone := pushableSub(t, "gone")
 	live := pushableSub(t, "live")
 	for _, sub := range []Subscription{gone, live} {
-		if err := st.Add(sub, nil); err != nil {
+		if _, err := st.Add(sub, nil); err != nil {
 			t.Fatalf("Add %s: %v", sub.Endpoint, err)
 		}
 	}
@@ -495,7 +495,7 @@ func TestSendConcurrentPruneAndSubscribe(t *testing.T) {
 		for range iterations {
 			// Re-subscribing the live endpoint is an in-place update, so it races
 			// the prune's read-modify-write inside the store.
-			if err := st.Add(live, &Events{Reply: true, NeedsYou: true}); err != nil {
+			if _, err := st.Add(live, &Events{Reply: true, NeedsYou: true}); err != nil {
 				t.Errorf("concurrent Add: %v", err)
 				return
 			}
@@ -537,7 +537,7 @@ func TestSendConcurrentPruneAndSubscribe(t *testing.T) {
 func TestSendUnknownEventSendsNothing(t *testing.T) {
 	st := newStore(t)
 	svc := newPushServiceStub()
-	if err := st.Add(pushableSub(t, "any"), nil); err != nil {
+	if _, err := st.Add(pushableSub(t, "any"), nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 

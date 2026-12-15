@@ -35,6 +35,15 @@ const (
 	// shortRunIDMax bounds the last-resort title of a run with no crew task, no
 	// issue and no branch (a solo session).
 	shortRunIDMax = 12
+
+	// armTicksMax bounds the startup window (armPending) in ticks: fifteen
+	// ticks, thirty seconds on the default notifyTick. It is a budget, not a
+	// proof — no notifier-side observation can show that every run source has
+	// reported — so it is set past the crew source's worst-case first scan (it
+	// scans once before its 3s ticker, and a scan is bounded by 5s per repo dir
+	// plus 10s per bus). It stays finite so that a genuinely empty fleet cannot
+	// stay armed forever, suppressing a later, genuinely new blocked run.
+	armTicksMax = 15
 )
 
 // runsSource is the slice of runs.Registry the notifier reads: subscribe, prime
@@ -65,8 +74,8 @@ type presenceSource interface {
 //	(b) a run entered needs-you — fired once on the edge into blocked.
 //
 // run primes lastState from a Snapshot before it reads the channel, so a restart
-// cannot replay an episode already in progress; an empty baseline is the startup
-// case and arms the first tick instead (see armPending).
+// cannot replay an episode already in progress; the startup window (armPending)
+// then always opens, because a non-empty prime races the sources too.
 type notifier struct {
 	src       runsSource
 	sender    push.Sender
@@ -90,12 +99,14 @@ type notifier struct {
 	// run id, cleared on fire, on the edge into settled that never worked, and
 	// after stampTTL.
 	stamps map[string]time.Time
-	// armPending marks the startup window: server.go starts the notifier before
-	// the run sources feed the registry, so the priming snapshot can be empty and
-	// an empty baseline cannot say which blocked episodes were already in
-	// progress. Until the first ticker tick, observations only record lastState —
-	// an edge inside the window is not pushed and a stamp inside it is not spent.
+	// armPending marks the startup window: server.go starts the notifier before the
+	// run sources feed the registry, so even a non-empty prime races them. It
+	// disarms exactly one thing — a run's first observation, recorded as baseline
+	// instead of pushed — while a run it already knows fires its edges normally.
+	// It closes at the bound, armTicksMax.
 	armPending bool
+	// armTicks counts the ticks spent inside the window, for armTicksMax.
+	armTicks int
 }
 
 // newNotifier builds a notifier over src. sender may be nil (push unavailable),
@@ -116,10 +127,9 @@ func newNotifier(src runsSource, sender push.Sender, presence presenceSource, su
 // run follows the registry until ctx is cancelled. It subscribes first and
 // primes from the snapshot second, the order handleRunsStream uses: a delta
 // landing between the two is then a buffered observation instead of a lost one,
-// and the baseline it records never fires. An empty baseline arms for one tick
-// (armPending) instead of firing from a baseline it does not have: the notifier
-// records state for that tick without pushing, and the first ticker tick ends
-// the window.
+// and the baseline it records never fires. The startup window then opens
+// whatever the prime held, since the sources feed this registry after the
+// notifier.
 func (n *notifier) run(ctx context.Context) {
 	if n == nil || n.src == nil {
 		return
@@ -145,10 +155,11 @@ func (n *notifier) run(ctx context.Context) {
 		}
 		n.lastState[r.ID] = r.State
 	}
-	// An empty baseline cannot say which episodes were already in progress, so
-	// it arms: the first tick, by which the sources have fed the registry, is
-	// where a real baseline begins.
-	n.armPending = len(n.lastState) == 0
+	// The window always opens: an empty baseline cannot say which blocked episodes
+	// were already in progress, and a non-empty one races the sources just as much
+	// (the hook, tmux and crew sources report after server.go starts the notifier).
+	n.armPending = true
+	n.armTicks = 0
 	n.mu.Unlock()
 
 	tick := n.tick
@@ -173,19 +184,35 @@ func (n *notifier) run(ctx context.Context) {
 	}
 }
 
-// onTick is the ticker's work: it ends the arming window, then replays the
-// snapshot when the registry reported a dropped update. It is a method rather
+// onTick is the ticker's work: it replays the snapshot, then closes the startup
+// window once its bound is reached. While the window is open the resync is
+// unconditional, because Dirty alone would miss a source that has not fed the
+// registry yet. The resync runs while the window is still armed, so the runs it
+// replays land as baseline instead of as blocked edges. It is a method rather
 // than a case body so a test can drive one tick without the timer.
 func (n *notifier) onTick(ch chan runs.Run) {
 	if n == nil || n.src == nil {
 		return
 	}
+
 	n.mu.Lock()
-	n.armPending = false
+	armed := n.armPending
 	n.mu.Unlock()
-	if n.src.Dirty(ch) {
+
+	// Dirty clears on read, so it is consumed on every tick, armed or not.
+	dirty := n.src.Dirty(ch)
+	if armed || dirty {
 		n.resync()
 	}
+
+	n.mu.Lock()
+	if armed {
+		n.armTicks++
+		if n.armTicks >= armTicksMax {
+			n.armPending = false
+		}
+	}
+	n.mu.Unlock()
 }
 
 // observe records one update and sends the pushes it earned. It is also the
@@ -218,14 +245,15 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 		n.stamps = make(map[string]time.Time)
 	}
 
-	prev := n.lastState[r.ID]
+	prev, seen := n.lastState[r.ID]
 	n.lastState[r.ID] = r.State
 
-	// Inside the arming window the state is only recorded: an empty baseline
-	// knows nothing about the episode in progress, so the very first observation
-	// of a run is not an edge, nothing is pushed for it, and a stamp it carries is
-	// not spent.
-	if n.armPending {
+	// Inside the arming window a run's first observation is the one thing that is
+	// not an edge: the prime knows nothing about the episode in progress, so the
+	// first sighting of a run is recorded as baseline, nothing is pushed for it,
+	// and a stamp it carries is not spent. A run the window already knows is
+	// observed normally, so its blocked edge fires inside the window too.
+	if n.armPending && !seen {
 		return nil
 	}
 
@@ -269,7 +297,9 @@ func (n *notifier) observeLocked(r runs.Run) []pendingPush {
 // resync replays a fresh Snapshot through the same edge logic, for a tick where
 // Registry.Dirty reported a dropped update, and drops the entries of runs that
 // left the listing. A dirty resync never sees a Removed payload, so the absent
-// runs are pruned here instead.
+// runs are pruned here instead — except while the startup window is armed: a run
+// can be broadcast on the channel and still be absent from the next composed
+// snapshot, so pruning then would delete the baseline the window just recorded.
 func (n *notifier) resync() {
 	if n == nil || n.src == nil {
 		return
@@ -286,14 +316,20 @@ func (n *notifier) resync() {
 		seen[r.ID] = struct{}{}
 		pends = append(pends, n.observeLocked(r)...)
 	}
-	for id := range n.lastState {
-		if _, ok := seen[id]; !ok {
-			delete(n.lastState, id)
+	// While the window is armed the prune is skipped: a run can be broadcast on
+	// the channel and still be absent from the next composed snapshot, so pruning
+	// would delete the baseline this tick just recorded — and the run's next
+	// observation would then fire as an edge from absent.
+	if !n.armPending {
+		for id := range n.lastState {
+			if _, ok := seen[id]; !ok {
+				delete(n.lastState, id)
+			}
 		}
-	}
-	for id := range n.stamps {
-		if _, ok := seen[id]; !ok {
-			delete(n.stamps, id)
+		for id := range n.stamps {
+			if _, ok := seen[id]; !ok {
+				delete(n.stamps, id)
+			}
 		}
 	}
 	n.mu.Unlock()

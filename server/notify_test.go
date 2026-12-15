@@ -189,6 +189,20 @@ func (f *notifyFixture) stamp(id string) {
 	f.n.ownerAsked(id)
 }
 
+// closeWindow ends the startup window, so a steady-state test does not have to
+// spend armTicksMax ticks on it. Wait for the arm first (armed): run sets
+// armPending under the same lock as ctx, so closing it earlier would only be
+// overwritten by the prime.
+func (f *notifyFixture) closeWindow() { f.n.closeWindow() }
+
+// closeWindow clears the window under the lock; it is also the helper for a
+// test that drives a notifier built by New rather than by the fixture.
+func (n *notifier) closeWindow() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.armPending = false
+}
+
 // startNoTick runs the notifier with a tick long enough that the timer never
 // fires during a test, so the test owns the tick: "before the first tick" and
 // "after it" are exact rather than a race with a 20 ms timer. tick() drives it.
@@ -810,6 +824,8 @@ func TestNotifyBaseline(t *testing.T) {
 		f := newNotifyFixture(t, blockedA)
 		stop := f.start(t)
 		defer stop()
+		f.armed(t)
+		f.closeWindow()
 
 		// Both updates are queued in order and read in order: A is a repeat of
 		// the baseline state and must send nothing, B is new and must fire.
@@ -833,12 +849,19 @@ func TestNotifyBaseline(t *testing.T) {
 
 	t.Run("a delta buffered before the prime fires", func(t *testing.T) {
 		// A populated baseline is a real one: a run that appears after it is an
-		// ordinary observation. Only the empty snapshot is the startup case, and
-		// that one arms instead (TestNotifyStartupArming).
+		// ordinary observation once the window is over (TestNotifyStartupArming
+		// covers the window itself). Two updates are buffered before the prime so
+		// the assertion does not depend on whether the window is closed by the
+		// time the loop reads them: the first is the run's first observation
+		// either way, and the second is the blocked edge, which fires because the
+		// run is known by then.
 		f := newNotifyFixture(t, localRun("sess-other", runs.StateIdle))
-		f.src.ch <- blockedA // arrives between Subscribe and Snapshot
+		f.src.ch <- localRun(idA, runs.StateRunning) // arrives between Subscribe and Snapshot
+		f.src.ch <- blockedA
 		stop := f.start(t)
 		defer stop()
+		f.armed(t)
+		f.closeWindow()
 
 		waitUntil(t, "the buffered run's push", func() bool {
 			return len(pushesFor(f.send.pushes(), idA)) > 0
@@ -853,11 +876,12 @@ func TestNotifyBaseline(t *testing.T) {
 	})
 }
 
-// TestNotifyStartupArming covers the empty-baseline startup: server.go starts
-// the notifier before the run sources, so the prime is empty while they are
-// still discovering the runs that already exist. Arming for the first tick
-// records those runs without pushing — a restart must not send one "needs you"
-// per already-blocked run — and edges after it fire normally.
+// TestNotifyStartupArming covers the startup window: server.go starts the
+// notifier before the run sources feed the registry, so the prime races them
+// whatever it holds. The window disarms a run's first observation only — that
+// run is recorded as baseline instead of pushed, so a restart does not send one
+// "needs you" per already-blocked run — while a run the window already knows
+// fires its edges normally, and the window closes only at armTicksMax.
 func TestNotifyStartupArming(t *testing.T) {
 	const idA = "sess-blocked-at-startup"
 
@@ -875,7 +899,10 @@ func TestNotifyStartupArming(t *testing.T) {
 			t.Fatalf("pushes inside the arming window: %v", got)
 		}
 
-		f.tick() // the first tick ends the window
+		// The registry composes the same run, so the window's resync records it
+		// as the baseline.
+		f.src.setSnapshot(blocked)
+		f.tick() // resyncs; the window stays open until the bound
 		// Still blocked after it: the run is baseline now, so a repeat is not an
 		// edge. A second run gates the assertion, since the repeat leaves the
 		// recorded state unchanged.
@@ -887,7 +914,7 @@ func TestNotifyStartupArming(t *testing.T) {
 		}
 	})
 
-	t.Run("a run seen in the window still fires its blocked edge after it", func(t *testing.T) {
+	t.Run("a run seen in the window still fires its blocked edge", func(t *testing.T) {
 		f := newNotifyFixture(t)
 		stop := f.startNoTick(t)
 		defer stop()
@@ -900,8 +927,11 @@ func TestNotifyStartupArming(t *testing.T) {
 			t.Fatalf("pushes inside the arming window: %v", got)
 		}
 
-		f.tick()
-		f.src.ch <- blocked // working → blocked, after the window
+		// The snapshot follows the channel: Snapshot() is the registry's
+		// composition, so it lists the run still working.
+		f.src.setSnapshot(localRun(idA, runs.StateRunning))
+		f.tick()            // still inside the window
+		f.src.ch <- blocked // working → blocked: the run is known, so this is an edge
 		waitUntil(t, "the needs push", func() bool {
 			return len(pushesFor(f.send.pushes(), idA)) > 0
 		})
@@ -914,7 +944,71 @@ func TestNotifyStartupArming(t *testing.T) {
 		}
 	})
 
-	t.Run("a non-empty snapshot is armed at once", func(t *testing.T) {
+	t.Run("a run first observed blocked after a populated baseline sends nothing", func(t *testing.T) {
+		// The window always opens, because a non-empty prime races the sources
+		// as well: the hook, tmux and crew sources start feeding the registry
+		// after this notifier. A run that first shows up after such a baseline is
+		// still a first observation — it may have been blocked before houston
+		// started — so it is recorded instead of pushed.
+		f := newNotifyFixture(t) // empty snapshot: the startup case
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.src.setSnapshot(localRun("sess-hook", runs.StateIdle))
+		f.tick()
+		for range 3 {
+			f.tick()
+		}
+		f.n.mu.Lock()
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if !arming {
+			t.Error("the window closed before the bound")
+		}
+
+		f.src.ch <- blocked
+		f.observed(t, idA, runs.StateBlocked)
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes for a first observation inside the window: %v", got)
+		}
+	})
+
+	t.Run("a known run's blocked edge fires inside the window", func(t *testing.T) {
+		// The window disarms exactly one thing, a run's first observation: a run
+		// it already knows is observed normally, so its blocked edge is not
+		// delayed until the bound.
+		f := newNotifyFixture(t)
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.src.ch <- localRun(idA, runs.StateRunning)
+		f.observed(t, idA, runs.StateRunning)
+		f.tick()
+		f.n.mu.Lock()
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if !arming {
+			t.Error("the window closed before the bound")
+		}
+
+		f.src.ch <- blocked
+		waitUntil(t, "the needs push", func() bool {
+			return len(pushesFor(f.send.pushes(), idA)) > 0
+		})
+		got := f.send.pushes()
+		if len(got) != 1 {
+			t.Fatalf("pushes = %d, want 1: %v", len(got), got)
+		}
+		if got[0].event != push.EventNeedsYou {
+			t.Errorf("event = %q, want %q", got[0].event, push.EventNeedsYou)
+		}
+	})
+
+	t.Run("a non-empty snapshot is still armed", func(t *testing.T) {
+		// A non-empty prime races the sources too, so the window opens whatever
+		// the prime held.
 		f := newNotifyFixture(t, localRun("sess-idle-baseline", runs.StateIdle))
 		stop := f.startNoTick(t)
 		defer stop()
@@ -923,15 +1017,128 @@ func TestNotifyStartupArming(t *testing.T) {
 		f.n.mu.Lock()
 		arming := f.n.armPending
 		f.n.mu.Unlock()
-		if arming {
-			t.Fatal("a non-empty baseline armed the startup window")
+		if !arming {
+			t.Fatal("a non-empty baseline did not arm the startup window")
 		}
 
-		// No tick: a run that appears blocked after a real baseline fires.
+		// Once the window is over, a run that appears blocked after the baseline
+		// fires without waiting for a tick.
+		f.closeWindow()
 		f.src.ch <- blocked
 		waitUntil(t, "the needs push", func() bool {
 			return len(pushesFor(f.send.pushes(), idA)) > 0
 		})
+	})
+
+	t.Run("a first-tick dirty resync records the startup baseline", func(t *testing.T) {
+		// The window's first tick resyncs the empty baseline from a fresh
+		// snapshot, so a run that was already blocked before houston started
+		// lands as baseline instead of firing a needs-you edge, and the stamp it
+		// carries is not spent.
+		const idB = "sess-after"
+		f := newNotifyFixture(t) // empty snapshot: the startup case
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.stamp(idB)
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked), localRun(idB, runs.StateIdle))
+		f.src.setDirty()
+		f.tick()
+
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes on the first-tick resync: %v", got)
+		}
+		f.n.mu.Lock()
+		state := f.n.lastState[idA]
+		arming := f.n.armPending
+		_, stamped := f.n.stamps[idB]
+		f.n.mu.Unlock()
+		if state != runs.StateBlocked {
+			t.Errorf("lastState[%s] = %q, want %q", idA, state, runs.StateBlocked)
+		}
+		if !arming {
+			t.Error("the window closed before the bound")
+		}
+		if !stamped {
+			t.Error("the first-tick resync spent a stamp")
+		}
+
+		// The window is still open, but idB is one the window already knows, so its
+		// blocked edge fires inside it: only a first observation is disarmed.
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked), localRun(idB, runs.StateBlocked))
+		f.src.setDirty()
+		f.tick()
+		got := f.send.pushes()
+		if len(got) != 1 {
+			t.Fatalf("pushes after the window = %d, want 1: %v", len(got), got)
+		}
+		if len(pushesFor(got, idB)) != 1 {
+			t.Fatalf("the push was not for %s: %v", idB, got)
+		}
+	})
+
+	t.Run("a run only in the snapshot fires nothing on the first tick", func(t *testing.T) {
+		// The run sources may not have fed the registry by the first tick, so
+		// nothing reports a drop and Dirty stays false. The window must still take
+		// that tick's snapshot as the baseline: clearing on an empty one would
+		// prune nothing but start the next observation from prev == "", which
+		// fires needs-you for an episode that was already in progress.
+		f := newNotifyFixture(t) // empty snapshot: the startup case
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+		f.tick() // no setDirty(): nothing reported a dropped update
+
+		if got := f.send.pushes(); len(got) != 0 {
+			t.Fatalf("pushes on the first tick: %v", got)
+		}
+		f.n.mu.Lock()
+		state := f.n.lastState[idA]
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if state != runs.StateBlocked {
+			t.Errorf("lastState[%s] = %q, want %q", idA, state, runs.StateBlocked)
+		}
+		if !arming {
+			t.Error("the window closed before the bound")
+		}
+	})
+
+	t.Run("an empty fleet ends the window at the bound", func(t *testing.T) {
+		// A genuinely empty fleet must not stay armed forever: that would suppress
+		// a later, genuinely new blocked run rather than an already-running one.
+		f := newNotifyFixture(t) // empty snapshot, and no channel traffic
+		stop := f.startNoTick(t)
+		defer stop()
+		f.armed(t)
+
+		for range armTicksMax {
+			f.tick()
+		}
+		f.n.mu.Lock()
+		arming := f.n.armPending
+		f.n.mu.Unlock()
+		if arming {
+			t.Fatalf("the window was still open after %d ticks on an empty fleet", armTicksMax)
+		}
+
+		// Closed: the same run entering blocked now is an edge, not baseline.
+		f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+		f.src.setDirty()
+		f.tick()
+		got := f.send.pushes()
+		if len(got) != 1 {
+			t.Fatalf("pushes after the bound = %d, want 1: %v", len(got), got)
+		}
+		if len(pushesFor(got, idA)) != 1 {
+			t.Fatalf("the push was not for %s: %v", idA, got)
+		}
+		if got[0].event != push.EventNeedsYou {
+			t.Errorf("event = %q, want %q", got[0].event, push.EventNeedsYou)
+		}
 	})
 }
 
@@ -1002,11 +1209,14 @@ func TestNotifyRemoved(t *testing.T) {
 // TestNotifyDirtyResync covers a lost broadcast: the registry's fan-out drops an
 // update and sets Dirty, so the tick must resync from a fresh snapshot — the
 // dropped update being the blocked edge is exactly the case a receive-only check
-// would miss.
+// would miss. It primes from a real baseline because the startup window's
+// first-tick resync records the baseline instead (TestNotifyStartupArming).
 func TestNotifyDirtyResync(t *testing.T) {
-	f := newNotifyFixture(t)
+	f := newNotifyFixture(t, localRun("sess-baseline", runs.StateIdle))
 	stop := f.start(t)
 	defer stop()
+	f.armed(t)
+	f.closeWindow()
 
 	// The channel is full: a real broadcast would have been dropped and flagged.
 	for i := range 64 {
@@ -1129,11 +1339,11 @@ func TestNotifyNewServerWiring(t *testing.T) {
 	rec := &fakeSender{}
 	s.notifier.mu.Lock()
 	s.notifier.sender = rec
-	// server.go starts the notifier before the run sources, so this registry's
-	// baseline can be empty and the startup window open; this test drives the
-	// steady state, which TestNotifyStartupArming covers.
-	s.notifier.armPending = false
 	s.notifier.mu.Unlock()
+	// server.go starts the notifier before the run sources, so the startup
+	// window is always open here; this test drives the steady state, which
+	// TestNotifyStartupArming covers.
+	s.notifier.closeWindow()
 
 	// Drive the real registry through its own Apply, so the wiring is proven end
 	// to end: a listed local run that starts working, then asks the owner.

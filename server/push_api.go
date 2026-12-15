@@ -62,7 +62,15 @@ func (s *Server) handlePushVapid(w http.ResponseWriter, _ *http.Request) {
 // endpoint in place — which is how a checkbox toggles one trigger and how the
 // UI heals an entry the sender pruned.
 //
-//	POST /api/push/subscribe {"endpoint","keys","events"?} → 204, or 400 with the reason, or 500
+//	POST /api/push/subscribe {"endpoint","keys","events"?} → 200 {"events":{"reply","needsYou"}}, or 400 with the reason, or 500
+//
+// The 200 echoes the trigger pair `Add` returned for that endpoint, read in the
+// same critical section that wrote it: the pair it stored for a new endpoint or a
+// replaced one, and the pair it kept when the body carried nil events for a
+// known endpoint. The mount-time heal cannot learn that pair any other way:
+// rendering the flags it sent (or the both-on defaults) would disagree with the
+// store and the next checkbox toggle would re-arm a trigger the owner switched
+// off.
 //
 // The store validates, so the endpoint's scheme, host and port and both key
 // lengths are checked here or not at all: a refused subscription stores
@@ -79,7 +87,8 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sub := push.Subscription{Endpoint: req.Endpoint, Keys: req.Keys}
-	if err := s.pushes.Add(sub, req.Events); err != nil {
+	events, err := s.pushes.Add(sub, req.Events)
+	if err != nil {
 		// Two classes of failure. A refusal — the endpoint's shape, host or port,
 		// the key lengths, the cap — is the client's to fix, and its text is
 		// written for it, naming at most the endpoint's host. A store write
@@ -96,7 +105,7 @@ func (s *Server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, pushStoreFailed, http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeDispatchJSON(w, http.StatusOK, map[string]push.Events{"events": events})
 }
 
 // handlePushUnsubscribe forgets a subscription. It is idempotent: the sender's

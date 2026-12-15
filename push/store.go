@@ -75,9 +75,9 @@ const (
 // One mutex owns every read-modify-write — subscribe, unsubscribe, the
 // sender's prune on 404/410 — so a whole-file atomic rename can never drop a
 // concurrent update. List, PublicKey and the sender's signingKeys take the same
-// mutex, so a reader never sees a slice that a writer is rewriting. The VAPID
-// pair itself is minted once in Open and never written again; it is read under
-// that one mutex too, so there is only one story about the store's state.
+// mutex, so a reader never sees a slice that a writer is rewriting. The
+// VAPID pair itself is minted once in Open and never written again; it is read
+// under that one mutex too, so there is only one story about the store's state.
 type Store struct {
 	dir   string
 	path  string
@@ -172,18 +172,19 @@ func (s *Store) loadJSON(body []byte) error {
 //
 // The endpoint is validated before anything is touched, so a refused
 // subscription leaves neither memory nor the file changed. For a known
-// endpoint, events nil keeps the flags already stored — the UI re-POSTs the
-// browser's subscription on every app open, and that heal must not re-arm a
-// trigger the owner turned off — while an events object replaces them (a
-// partial one has its defaults filled by Events.UnmarshalJSON). A new endpoint
-// with nil events is the plain default: both triggers on. A known endpoint also
-// keeps its original CreatedAt, so a re-POST neither adds an entry nor ages the
-// device. A new endpoint past maxSubscriptions is refused with an
-// ErrInvalidSubscription naming the cap; it is never stored and never evicts a
-// device.
-func (s *Store) Add(sub Subscription, events *Events) error {
+// endpoint, events nil keeps the flags already stored and an events object
+// replaces them (a partial one has its defaults filled by
+// Events.UnmarshalJSON); a new endpoint with nil events gets both triggers on.
+// A known endpoint also keeps its original CreatedAt, so a re-POST neither adds
+// an entry nor ages the device. A new endpoint past maxSubscriptions is refused
+// with an ErrInvalidSubscription naming the cap; it is never stored and never
+// evicts a device.
+//
+// It returns the trigger pair the store holds for that endpoint after the
+// write, which is what the subscribe route echoes back.
+func (s *Store) Add(sub Subscription, events *Events) (Events, error) {
 	if err := Validate(sub); err != nil {
-		return err
+		return Events{}, err
 	}
 	wanted := defaultEvents()
 	if events != nil {
@@ -206,13 +207,15 @@ func (s *Store) Add(sub Subscription, events *Events) error {
 			// Keep memory and disk agreeing: a failed write must not leave an
 			// update that only List() can see.
 			s.subs[i] = prev
-			return err
+			return Events{}, err
 		}
-		return nil
+		// Read back under the same lock that wrote: this is the pair the store
+		// now holds, replaced or kept.
+		return s.subs[i].Events, nil
 	}
 
 	if len(s.subs) >= maxSubscriptions {
-		return fmt.Errorf("%w: %d subscriptions are stored, the cap is %d; not adding another", ErrInvalidSubscription, len(s.subs), maxSubscriptions)
+		return Events{}, fmt.Errorf("%w: %d subscriptions are stored, the cap is %d; not adding another", ErrInvalidSubscription, len(s.subs), maxSubscriptions)
 	}
 
 	s.subs = append(s.subs, StoredSubscription{
@@ -223,9 +226,9 @@ func (s *Store) Add(sub Subscription, events *Events) error {
 	})
 	if err := s.writeLocked(); err != nil {
 		s.subs = s.subs[:len(s.subs)-1]
-		return err
+		return Events{}, err
 	}
-	return nil
+	return s.subs[len(s.subs)-1].Events, nil
 }
 
 // Delete removes a subscription. It is the only removal — the route's

@@ -145,7 +145,7 @@ func TestOpenStoreCreatesDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open on a missing status dir: %v", err)
 	}
-	if err := s.Add(subAt(t, "one"), nil); err != nil {
+	if _, err := s.Add(subAt(t, "one"), nil); err != nil {
 		t.Fatalf("Add on a store opened over a created dir: %v", err)
 	}
 	if _, err := os.Stat(s.path); err != nil {
@@ -173,7 +173,7 @@ func TestStoreAddList(t *testing.T) {
 	s := newStore(t)
 	sub := subAt(t, "one")
 
-	if err := s.Add(sub, nil); err != nil {
+	if _, err := s.Add(sub, nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -226,7 +226,7 @@ func TestStoreAddUpdatesInPlace(t *testing.T) {
 	s := newStore(t)
 	sub := subAt(t, "one")
 
-	if err := s.Add(sub, &Events{Reply: true, NeedsYou: false}); err != nil {
+	if _, err := s.Add(sub, &Events{Reply: true, NeedsYou: false}); err != nil {
 		t.Fatalf("first Add: %v", err)
 	}
 	first := s.List()
@@ -238,7 +238,7 @@ func TestStoreAddUpdatesInPlace(t *testing.T) {
 	// update, not a second device.
 	updated := sub
 	updated.Keys = altKeys()
-	if err := s.Add(updated, &Events{Reply: false, NeedsYou: true}); err != nil {
+	if _, err := s.Add(updated, &Events{Reply: false, NeedsYou: true}); err != nil {
 		t.Fatalf("second Add: %v", err)
 	}
 
@@ -260,25 +260,30 @@ func TestStoreAddUpdatesInPlace(t *testing.T) {
 	}
 }
 
-// TestStoreAddKeepsEventsWhenNil is the app-open heal: the UI re-POSTs the
-// browser's subscription with no events object on every open, so a nil events
-// must not re-arm a trigger the owner turned off. An explicit events object is
-// still a replace.
+// TestStoreAddKeepsEventsWhenNil is the nothing-remembered fallback of the
+// app-open heal: when localStorage holds no flags for the endpoint, the UI
+// omits the events object, so a nil events must not re-arm a trigger the owner
+// turned off. An explicit events object is still a replace.
 func TestStoreAddKeepsEventsWhenNil(t *testing.T) {
 	s := newStore(t)
 	sub := subAt(t, "one")
 
-	if err := s.Add(sub, &Events{Reply: false, NeedsYou: true}); err != nil {
+	if got, err := s.Add(sub, &Events{Reply: false, NeedsYou: true}); err != nil {
 		t.Fatalf("Add with events: %v", err)
+	} else if got != (Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("Add returned %+v, want the stored pair {reply:false needsYou:true}", got)
 	}
 	first := s.List()
 	if len(first) != 1 {
 		t.Fatalf("List returned %d entries after the first Add, want 1", len(first))
 	}
 
-	// The heal path: same endpoint, no events object, flags kept.
-	if err := s.Add(sub, nil); err != nil {
+	// The heal path: same endpoint, no events object, flags kept — and the
+	// return value says so, since that pair is what the subscribe route echoes.
+	if got, err := s.Add(sub, nil); err != nil {
 		t.Fatalf("re-Add with nil events: %v", err)
+	} else if got != (Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("re-Add with nil events returned %+v, want the kept pair {reply:false needsYou:true}", got)
 	}
 	got := s.List()
 	if len(got) != 1 {
@@ -294,19 +299,25 @@ func TestStoreAddKeepsEventsWhenNil(t *testing.T) {
 		t.Fatalf("file holds %+v after a nil re-Add, want %+v", onDisk, got)
 	}
 
-	// An explicit events object still replaces the stored flags.
-	if err := s.Add(sub, &Events{Reply: true, NeedsYou: false}); err != nil {
+	// An explicit events object still replaces the stored flags, and the return
+	// value reports the new pair.
+	if got, err := s.Add(sub, &Events{Reply: true, NeedsYou: false}); err != nil {
 		t.Fatalf("re-Add with events: %v", err)
+	} else if got != (Events{Reply: true, NeedsYou: false}) {
+		t.Fatalf("re-Add with events returned %+v, want the new pair {reply:true needsYou:false}", got)
 	}
 	got = s.List()
 	if len(got) != 1 || got[0].Events != (Events{Reply: true, NeedsYou: false}) {
 		t.Fatalf("re-Add with events stored %+v, want {reply:true needsYou:false}", got)
 	}
 
-	// A new endpoint with nil events is the plain default: both triggers on.
+	// A new endpoint with nil events is the plain default: both triggers on,
+	// and that is the pair the Add returned.
 	other := subAt(t, "two")
-	if err := s.Add(other, nil); err != nil {
+	if got, err := s.Add(other, nil); err != nil {
 		t.Fatalf("Add a new endpoint with nil events: %v", err)
+	} else if got != (Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("Add of a new endpoint with nil events returned %+v, want both triggers on", got)
 	}
 	listed := s.List()
 	if len(listed) != 2 {
@@ -319,12 +330,140 @@ func TestStoreAddKeepsEventsWhenNil(t *testing.T) {
 	}
 }
 
+// TestStoreAddReturnsThePairItStored is the atomicity proof for the subscribe
+// echo: Add's return value must be the pair the store holds after the write —
+// the same pair List reports and the same pair the file decodes to — because the
+// route answers with it instead of reading the store back in a second step, in
+// which a concurrent sender prune or another subscribe could make the echo report
+// a row that no longer exists. It cannot be written against an Add that returns
+// only an error.
+func TestStoreAddReturnsThePairItStored(t *testing.T) {
+	off := Events{Reply: false, NeedsYou: true}
+	on := Events{Reply: true, NeedsYou: true}
+	replyOnly := Events{Reply: true, NeedsYou: false}
+
+	storeWith := func(t *testing.T, s *Store, events Events) {
+		t.Helper()
+		if _, err := s.Add(subAt(t, "one"), &events); err != nil {
+			t.Fatalf("seed Add with %+v: %v", events, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		// setup seeds the store before the Add under test: it may store, replace
+		// or prune the endpoint, so the Add sees the state that decides the pair.
+		setup  func(t *testing.T, s *Store)
+		events *Events
+		want   Events
+	}{
+		{
+			name: "a new endpoint stores both triggers",
+			want: on,
+		},
+		{
+			name:  "a nil-events heal on a known endpoint returns the kept pair",
+			setup: func(t *testing.T, s *Store) { storeWith(t, s, off) },
+			want:  off,
+		},
+		{
+			name:   "an explicit events object returns the replaced pair",
+			setup:  func(t *testing.T, s *Store) { storeWith(t, s, off) },
+			events: &replyOnly,
+			want:   replyOnly,
+		},
+		{
+			// A sender 404/410 prune removes the row; a later heal that omits
+			// events is a new endpoint to the store, so it re-creates it with both
+			// triggers on and the echo says so instead of soft-pedalling it.
+			name: "a pruned endpoint healed with nil events re-arms both triggers",
+			setup: func(t *testing.T, s *Store) {
+				storeWith(t, s, off)
+				if err := s.Delete(subAt(t, "one").Endpoint); err != nil {
+					t.Fatalf("prune Delete: %v", err)
+				}
+			},
+			want: on,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStore(t)
+			if tc.setup != nil {
+				tc.setup(t, s)
+			}
+
+			got, err := s.Add(subAt(t, "one"), tc.events)
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("Add returned %+v, want %+v", got, tc.want)
+			}
+
+			listed := s.List()
+			if len(listed) != 1 {
+				t.Fatalf("List returned %d entries, want 1", len(listed))
+			}
+			if listed[0].Events != got {
+				t.Fatalf("List reports %+v, Add returned %+v", listed[0].Events, got)
+			}
+
+			onDisk := decodeSubsFile(t, s)
+			if len(onDisk) != 1 {
+				t.Fatalf("%s holds %d entries, want 1", subsTestFileName, len(onDisk))
+			}
+			if onDisk[0].Events != got {
+				t.Fatalf("%s decodes to %+v, Add returned %+v", subsTestFileName, onDisk[0].Events, got)
+			}
+		})
+	}
+
+	// Every error returns the zero pair as well, so a failed Add can never echo
+	// a pair that belongs to something else.
+	t.Run("an invalid endpoint returns the zero pair and an error", func(t *testing.T) {
+		s := newStore(t)
+		lan := subAt(t, "lan")
+		lan.Endpoint = "http://192.168.1.10/push"
+
+		got, err := s.Add(lan, &off)
+		if err == nil {
+			t.Fatal("Add stored a subscription on a LAN endpoint")
+		}
+		if !errors.Is(err, ErrInvalidSubscription) {
+			t.Fatalf("validation error %q is not an ErrInvalidSubscription", err)
+		}
+		if got != (Events{}) {
+			t.Fatalf("a refused Add returned %+v, want the zero pair", got)
+		}
+	})
+
+	t.Run("an Add past the cap returns the zero pair and an error", func(t *testing.T) {
+		s := newStore(t)
+		for i := range maxSubscriptions {
+			if _, err := s.Add(subAt(t, fmt.Sprintf("device-%02d", i)), nil); err != nil {
+				t.Fatalf("Add device %d of %d: %v", i+1, maxSubscriptions, err)
+			}
+		}
+
+		got, err := s.Add(subAt(t, "one-too-many"), &off)
+		if err == nil {
+			t.Fatal("Add past the cap succeeded")
+		}
+		if !errors.Is(err, ErrInvalidSubscription) {
+			t.Fatalf("cap error %q is not an ErrInvalidSubscription", err)
+		}
+		if got != (Events{}) {
+			t.Fatalf("a refused Add past the cap returned %+v, want the zero pair", got)
+		}
+	})
+}
+
 func TestStoreEventDefaults(t *testing.T) {
 	s := newStore(t)
 
 	// A nil events object is a subscription with no stated preferences: both
 	// triggers on.
-	if err := s.Add(subAt(t, "nil"), nil); err != nil {
+	if _, err := s.Add(subAt(t, "nil"), nil); err != nil {
 		t.Fatalf("Add with nil events: %v", err)
 	}
 
@@ -337,7 +476,7 @@ func TestStoreEventDefaults(t *testing.T) {
 	if missingNeedsYou != (Events{Reply: false, NeedsYou: true}) {
 		t.Fatalf("partial events decoded to %+v, want {reply:false needsYou:true}", missingNeedsYou)
 	}
-	if err := s.Add(subAt(t, "partial"), &missingNeedsYou); err != nil {
+	if _, err := s.Add(subAt(t, "partial"), &missingNeedsYou); err != nil {
 		t.Fatalf("Add with partial events: %v", err)
 	}
 
@@ -400,7 +539,7 @@ func TestStoreCap(t *testing.T) {
 	s := newStore(t)
 
 	for i := range maxSubscriptions {
-		if err := s.Add(subAt(t, fmt.Sprintf("device-%02d", i)), nil); err != nil {
+		if _, err := s.Add(subAt(t, fmt.Sprintf("device-%02d", i)), nil); err != nil {
 			t.Fatalf("Add device %d of %d: %v", i+1, maxSubscriptions, err)
 		}
 	}
@@ -409,7 +548,7 @@ func TestStoreCap(t *testing.T) {
 	}
 	before := readSubsFile(t, s)
 
-	err := s.Add(subAt(t, "one-too-many"), nil)
+	_, err := s.Add(subAt(t, "one-too-many"), nil)
 	if err == nil {
 		t.Fatal("Add past the cap succeeded")
 	}
@@ -430,7 +569,7 @@ func TestStoreCap(t *testing.T) {
 
 	// At the cap an existing endpoint still updates: the cap counts devices,
 	// not subscribe calls.
-	if err := s.Add(subAt(t, "device-00"), &Events{Reply: true, NeedsYou: false}); err != nil {
+	if _, err := s.Add(subAt(t, "device-00"), &Events{Reply: true, NeedsYou: false}); err != nil {
 		t.Fatalf("re-subscribe at the cap: %v", err)
 	}
 	if got := len(s.List()); got != maxSubscriptions {
@@ -444,7 +583,7 @@ func TestStoreDelete(t *testing.T) {
 	gone := subAt(t, "gone")
 
 	for _, sub := range []Subscription{keep, gone} {
-		if err := s.Add(sub, nil); err != nil {
+		if _, err := s.Add(sub, nil); err != nil {
 			t.Fatalf("Add %s: %v", sub.Endpoint, err)
 		}
 	}
@@ -490,7 +629,7 @@ func TestStoreRejectsInvalidSubscription(t *testing.T) {
 
 	lan := subAt(t, "lan")
 	lan.Endpoint = "http://192.168.1.10/push"
-	err := s.Add(lan, nil)
+	_, err := s.Add(lan, nil)
 	if err == nil {
 		t.Fatal("Add stored a subscription on a LAN endpoint")
 	}
@@ -507,7 +646,7 @@ func TestStoreRejectsInvalidSubscription(t *testing.T) {
 
 func TestStoreFileMode(t *testing.T) {
 	s := newStore(t)
-	if err := s.Add(subAt(t, "one"), nil); err != nil {
+	if _, err := s.Add(subAt(t, "one"), nil); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -554,7 +693,7 @@ func TestStoreConcurrentAddDelete(t *testing.T) {
 			if i%2 == 0 {
 				sub.Keys = altKeys()
 			}
-			if err := s.Add(sub, &Events{Reply: true, NeedsYou: i%2 == 0}); err != nil {
+			if _, err := s.Add(sub, &Events{Reply: true, NeedsYou: i%2 == 0}); err != nil {
 				t.Errorf("Add device %d: %v", i, err)
 				return
 			}

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/noamsto/houston/mode"
+	"github.com/noamsto/houston/push"
 )
 
 const (
@@ -103,6 +104,31 @@ func pushDeleteBody(t *testing.T, endpoint string) string {
 	return string(b)
 }
 
+// pushSubscribeEvents reads the echoed events of a subscribe answer, which is a
+// 200 carrying exactly {"events":{"reply","needsYou"}} — the pair the store now
+// holds for that endpoint. Anything else (a 204 with no body, extra fields) is
+// a contract change the UI heal would render as a default it does not have.
+func pushSubscribeEvents(t *testing.T, rec *httptest.ResponseRecorder) push.Events {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subscribe: status %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {
+		t.Fatalf("subscribe body is not JSON: %v (body %s)", err, rec.Body.String())
+	}
+	if len(fields) != 1 {
+		t.Fatalf("subscribe body has %d fields, want only events (body %s)", len(fields), rec.Body.String())
+	}
+	var resp struct {
+		Events push.Events `json:"events"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("subscribe body carries no events object: %v (body %s)", err, rec.Body.String())
+	}
+	return resp.Events
+}
+
 func TestPushAPIRequestsWithoutTokenAreRefused(t *testing.T) {
 	f := newPushAPIFixture(t)
 
@@ -128,8 +154,8 @@ func TestPushAPISubscribeListAndUnsubscribe(t *testing.T) {
 	f := newPushAPIFixture(t)
 
 	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, nil))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("subscribe: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want both triggers on for a new endpoint", got)
 	}
 	subs := f.s.pushes.List()
 	if len(subs) != 1 {
@@ -159,17 +185,20 @@ func TestPushAPISubscribeListAndUnsubscribe(t *testing.T) {
 func TestPushAPIResubscribeUpdatesEventsInPlace(t *testing.T) {
 	f := newPushAPIFixture(t)
 
+	// A new endpoint with no events object: the store defaults to both triggers
+	// on, and the echo is that pair rather than nothing at all.
 	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, nil))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("subscribe: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want both triggers on for a new endpoint", got)
 	}
 
+	// An explicit events object replaces the pair, and the echo is that pair.
 	rec = f.do(t, "POST", "/api/push/subscribe",
 		pushSubscribeBody(t, pushAppleURL, map[string]any{
 			"events": map[string]bool{"reply": false, "needsYou": true},
 		}))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("re-subscribe: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want the pair the client sent", got)
 	}
 	subs := f.s.pushes.List()
 	if len(subs) != 1 {
@@ -179,17 +208,112 @@ func TestPushAPIResubscribeUpdatesEventsInPlace(t *testing.T) {
 		t.Fatalf("events = %+v, want reply off and needsYou on", subs[0].Events)
 	}
 
+	// A re-POST with no events object keeps the stored pair — the heal shape — and
+	// the echo must report that kept pair, not the default the request implies.
+	rec = f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, nil))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want the pair kept for a known endpoint", got)
+	}
+	subs = f.s.pushes.List()
+	if len(subs) != 1 || subs[0].Events != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("a nil-events re-POST changed the stored events: %+v", subs)
+	}
+
 	// A partial events object keeps the trigger it does not name.
 	rec = f.do(t, "POST", "/api/push/subscribe",
 		pushSubscribeBody(t, pushAppleURL, map[string]any{
 			"events": map[string]bool{"reply": true},
 		}))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("re-subscribe: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want both triggers on again", got)
 	}
 	subs = f.s.pushes.List()
 	if len(subs) != 1 || !subs[0].Events.Reply || !subs[0].Events.NeedsYou {
 		t.Fatalf("events = %+v, want both triggers on again", subs[0].Events)
+	}
+}
+
+// TestPushAPIHealAfterPruneKeepsEvents is the bug-2 contract: a sender prune
+// removes the row, and the next app open re-creates it. A heal is the only
+// POST that can restore the owner's flags after a prune, so it must carry the
+// remembered events; a bare re-POST would store the new-endpoint defaults and
+// re-arm a trigger the owner turned off.
+func TestPushAPIHealAfterPruneKeepsEvents(t *testing.T) {
+	f := newPushAPIFixture(t)
+	events := map[string]any{"reply": false, "needsYou": true}
+
+	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, map[string]any{"events": events}))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want the pair the client sent", got)
+	}
+
+	// The sender prunes a row its push service reported gone (404/410).
+	rec = f.do(t, "DELETE", "/api/push/subscribe", pushDeleteBody(t, pushAppleURL))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+	if got := f.s.pushes.List(); len(got) != 0 {
+		t.Fatalf("store holds %d subscriptions after the delete, want 0", len(got))
+	}
+
+	// What the UI heal now sends: the same endpoint with the remembered events.
+	rec = f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, map[string]any{"events": events}))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("heal echoed events = %+v, want the remembered pair", got)
+	}
+	subs := f.s.pushes.List()
+	if len(subs) != 1 {
+		t.Fatalf("store holds %d subscriptions after the heal, want 1", len(subs))
+	}
+	if subs[0].Endpoint != pushAppleURL {
+		t.Fatalf("the healed subscription is endpoint %q, want the one the client POSTed", subs[0].Endpoint)
+	}
+	if subs[0].Events != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("events = %+v, want {reply:false needsYou:true} remembered across the prune", subs[0].Events)
+	}
+}
+
+// TestPushAPINilEventsAfterPruneRearmsBothTriggers pins the store's documented
+// new-endpoint rule at the route: once a prune has removed the row, a heal that
+// omits events is no longer a known endpoint, so the store re-creates it with
+// both triggers on and the echo says so. The UI must therefore never omit the
+// pair by guessing — only when the device genuinely remembers none — because
+// omission is not "keep what was there": after a prune it is "turn everything
+// back on".
+func TestPushAPINilEventsAfterPruneRearmsBothTriggers(t *testing.T) {
+	f := newPushAPIFixture(t)
+
+	rec := f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, map[string]any{
+		"events": map[string]bool{"reply": false, "needsYou": true},
+	}))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: false, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want {reply:false needsYou:true}", got)
+	}
+
+	// The prune: the sender removes a subscription its push service reported gone.
+	rec = f.do(t, "DELETE", "/api/push/subscribe", pushDeleteBody(t, pushAppleURL))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+	if got := f.s.pushes.List(); len(got) != 0 {
+		t.Fatalf("store holds %d subscriptions after the prune, want 0", len(got))
+	}
+
+	// A nil-events POST is now a new endpoint to the store: both triggers on, and
+	// the echo reports exactly that rather than the pair the row used to hold.
+	rec = f.do(t, "POST", "/api/push/subscribe", pushSubscribeBody(t, pushAppleURL, nil))
+	if got := pushSubscribeEvents(t, rec); got != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("echoed events = %+v, want both triggers on after a nil-events re-create", got)
+	}
+	subs := f.s.pushes.List()
+	if len(subs) != 1 {
+		t.Fatalf("store holds %d subscriptions after the re-create, want exactly 1", len(subs))
+	}
+	if subs[0].Endpoint != pushAppleURL {
+		t.Fatalf("the re-created subscription is endpoint %q, want the one the client POSTed", subs[0].Endpoint)
+	}
+	if subs[0].Events != (push.Events{Reply: true, NeedsYou: true}) {
+		t.Fatalf("events = %+v, want both triggers on", subs[0].Events)
 	}
 }
 
