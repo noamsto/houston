@@ -130,11 +130,11 @@ func mixAtSNR(wavData []byte, snrDB float64, gen func(sampleRate, n int) ([]floa
 		return nil, err
 	}
 
-	// Guard zero-RMS silence with a small fixed amplitude floor (~ -44 dBFS).
 	if len(noise) != numSamples {
 		return nil, fmt.Errorf("stteval: noise generator returned %d samples, want %d", len(noise), numSamples)
 	}
 
+	// Guard zero-RMS silence with a small fixed amplitude floor (~ -44 dBFS).
 	refRMS := rmsOf(samples)
 	if refRMS == 0 {
 		refRMS = 200.0
