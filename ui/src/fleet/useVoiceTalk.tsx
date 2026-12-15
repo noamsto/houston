@@ -336,6 +336,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
           if (event === 'end') act.current?.endTurn()
         },
         onLost: () => act.current?.stop('the microphone was lost'),
+        onSuspended: () => act.current?.stop('audio was interrupted — turn it on again'),
       })
     } catch {
       act.current?.stop("can't measure the microphone in this browser")
@@ -416,6 +417,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     // composer is off (a draft_key change remounts it) must leave the store's capture alive.
     if (!wasActive.current) return
     wasActive.current = false
+    // Hands-free only pauses for a question: the turn it drops owes no transcript.
+    conversation.current.ended = false
     cancelVoice()
     // Question mode keeps today's cancel, without moving the text into the draft.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -619,7 +622,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   useEffect(() => {
     const hide = () => {
       if (!conversation.current.live) return
-      act.current?.stop('the app was hidden', { keepClip: conversation.current.detector?.heard() === true })
+      const c = conversation.current
+      // A finished turn still uploading, or a sentence under way, is the owner's words: the store puts them in the draft.
+      act.current?.stop('the app was hidden', { keepClip: c.ended || c.detector?.heard() === true })
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') hide()
@@ -666,7 +671,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const toggleConversation = () => {
     if (conversationOn) {
       // A transcript still counting down goes to the draft, never out.
-      if (phase === 'grace' || phase === 'held') saveToDraft()
+      if (phase === 'checking' || phase === 'grace' || phase === 'held') saveToDraft()
       stopConversationNow(null)
       return
     }

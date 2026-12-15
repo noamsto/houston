@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect } from 'react'
 import { LISTEN_IDLE_MS, MAX_EMPTY_TURNS, REOPEN_MS, REPLY_WAIT_MS, useVoiceTalk, type VoiceTalkMechanics } from './useVoiceTalk'
 import { readPendingInput } from '../api/terminal'
+import { appendDraft } from '../components/useComposerDraft'
 import type { Run } from '../api/runs'
 import type { useNarration } from '../hooks/useNarration'
 
@@ -49,7 +50,7 @@ vi.mock('../hooks/useVoiceGender', () => ({ useVoiceGender: () => null }))
 vi.mock('../hooks/useTranscribeEnabled', () => ({ useTranscribeEnabled: () => true }))
 
 // The analyser reads back whatever level the test sets: a constant frame's RMS is that level.
-const mic = vi.hoisted(() => ({ level: 0 }))
+const mic = vi.hoisted(() => ({ level: 0, state: 'running' }))
 const cues = vi.hoisted(() => ({ ready: vi.fn(), sent: vi.fn(), error: vi.fn(), listen: vi.fn(), prime: vi.fn() }))
 vi.mock('./voiceCues', () => ({
   cueReady: cues.ready,
@@ -58,7 +59,7 @@ vi.mock('./voiceCues', () => ({
   cueListen: cues.listen,
   primeVoiceCues: cues.prime,
   voiceAudioContext: () => ({
-    state: 'running',
+    get state() { return mic.state },
     resume: () => Promise.resolve(),
     createMediaStreamSource: () => ({ connect: () => {}, disconnect: () => {} }),
     createAnalyser: () => ({
@@ -91,6 +92,7 @@ beforeEach(() => {
   })
   voice.cancel = vi.fn(() => voice.set({ listening: false, transcribing: false }))
   mic.level = NOISE
+  mic.state = 'running'
   for (const c of Object.values(cues)) c.mockClear()
   // `MediaStreamTrack.stop()` does not fire `ended`; only a real loss does.
   track = Object.assign(new EventTarget(), { stop: () => {} })
@@ -124,6 +126,7 @@ const probe: { mechanics?: VoiceTalkMechanics } = {}
 interface Opts {
   narration?: ReturnType<typeof useNarration>
   onSend?: (text: string) => Promise<string | null>
+  questionMode?: boolean
 }
 
 function Harness({ o }: { o: Opts }) {
@@ -131,7 +134,7 @@ function Harness({ o }: { o: Opts }) {
     run,
     narration: o.narration ?? narration(),
     narrationEnabled: true,
-    questionMode: false,
+    questionMode: o.questionMode ?? false,
     enabled: true,
     onSend: o.onSend ?? (() => Promise.resolve(null)),
     onHold: () => {},
@@ -312,6 +315,60 @@ describe('hands-free conversation', () => {
     // The store finishes it into the draft; the mode is off either way.
     expect(voice.cancel).not.toHaveBeenCalled()
     expect(conversation().getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('keeps a finished turn that is still transcribing when the page is hidden', async () => {
+    setup()
+    await listen()
+    await speak()
+    await tick(2100)
+    expect(voice.snap.transcribing).toBe(true)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(voice.cancel).not.toHaveBeenCalled()
+    expect(conversation().getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('only pauses for a question that arrives while a turn transcribes', async () => {
+    const view = setup()
+    await listen()
+    await speak()
+    await tick(2100)
+    view.update({ questionMode: true })
+    await tick(0)
+    expect(voice.cancel).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('Paused — a question needs you')).toBeTruthy()
+
+    view.update({ questionMode: false })
+    await tick(REOPEN_MS)
+    expect(voice.snap.listening).toBe(true)
+    expect(conversation().getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('sends nothing once turned off while the transcript is being checked', async () => {
+    const onSend = vi.fn<(text: string) => Promise<string | null>>(() => Promise.resolve(null))
+    let answer: (v: { ok: true; text: string }) => void = () => {}
+    vi.mocked(readPendingInput).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    setup({ onSend })
+    await listen()
+    await speak()
+    await tick(2100)
+    await deliver('ship it')
+    fireEvent.click(conversation())
+    await act(async () => { answer({ ok: true, text: '' }) })
+    await tick(10_000)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(appendDraft).toHaveBeenCalledWith('chat:r1', 'ship it')
+  })
+
+  it('stops with a reason when the audio context will not run', async () => {
+    setup()
+    await listen()
+    mic.state = 'interrupted'
+    await tick(1000)
+    expect(voice.cancel).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert').textContent).toBe('Conversation off — audio was interrupted — turn it on again')
   })
 
   it('stops with a reason when the microphone fails', async () => {

@@ -2,12 +2,16 @@ import { voiceAudioContext } from './voiceCues'
 
 /** How often the meter reads the microphone. A timer, not animation frames: those stop while the screen is covered. */
 export const LEVEL_FRAME_MS = 50
+/** A context still not running after this long (a call or Siri interrupted it on iOS) would read silence forever. */
+export const SUSPENDED_MS = 1000
 
 export interface MicLevelSink {
   /** The RMS of the latest frame, 0..1, and when it was read. */
   onLevel(level: number, atMs: number): void
   /** The microphone went away under the recording: permission revoked or the device gone. */
   onLost(): void
+  /** The audio context will not run, so every level would read as silence. */
+  onSuspended(): void
 }
 
 /** Meters a recording's microphone stream for hands-free turn detection. The
@@ -22,7 +26,14 @@ export function watchMicLevel(stream: MediaStream, sink: MicLevelSink): () => vo
   analyser.fftSize = 1024
   source.connect(analyser)
   const frame = new Float32Array(analyser.fftSize)
+  let stalled = 0
   const timer = setInterval(() => {
+    if (ctx.state !== 'running') {
+      stalled += LEVEL_FRAME_MS
+      if (stalled === SUSPENDED_MS) sink.onSuspended()
+      return
+    }
+    stalled = 0
     analyser.getFloatTimeDomainData(frame)
     let sum = 0
     for (const v of frame) sum += v * v
