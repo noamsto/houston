@@ -190,3 +190,32 @@ func TestScanListedFinishedWorkerJoinsAfterPostDoneCompaction(t *testing.T) {
 		t.Errorf("real prompt after done joined: %+v", r)
 	}
 }
+
+// A headless worker has no pane to contradict its roster row. When crew's
+// roster read fails after the worker posted done, the held snapshot still says
+// working; the bus log's terminal status settles the row instead.
+func TestScanHeldWorkerThatFinishedReadsDone(t *testing.T) {
+	bus := writeFinishedBus(t, finishedBus)
+	working := overviewOf(nil, viewWorker("fix/412", "working", "", 1500))
+	views := viewsOn(bus, working)
+	s := crewScanner(map[string]string{"/wt/a": bus}, views, []tmux.WindowOptions{{Session: "h", Window: 1, GitRoot: "/wt/a"}}, nil)
+	if _, ok := s.scan(); !ok {
+		t.Fatal("first scan failed")
+	}
+
+	held := overviewOf(nil)
+	held.GeneratedAt = testViewGen + 60
+	held.Errors = []string{"crew c1: workers: timeout"}
+	views.views[bus] = held
+	got, ok := s.scan()
+	if !ok {
+		t.Fatal("second scan failed")
+	}
+	r, found := got["crew/"+bus+"/fix/412"]
+	if !found {
+		t.Fatalf("held worker missing; keys %v", keysOf(got))
+	}
+	if r.State != StateDone || r.UpdatedAt != 2000 || r.Stale || r.Crew == nil || r.Crew.ViewNotice != "" {
+		t.Errorf("run = %+v crew=%+v, want done at 2000, not stale", r, r.Crew)
+	}
+}
