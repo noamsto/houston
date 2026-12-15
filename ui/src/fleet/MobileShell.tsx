@@ -10,6 +10,7 @@ import { parseDispatchRoute, tabHash, tabsFor, useDetailRoute, useShellTab, type
 import { back, backLabel, openRun, popToRoot, rootLabel, switchRunTab, useNavEntry } from './nav'
 import { activeTab, DETAIL_TAB_LABEL, offeredTabs } from './runTabs'
 import { useKeyboardInset } from '../hooks/useKeyboardInset'
+import { useComposerFocus } from '../hooks/useComposerFocus'
 import { RecordingElsewhere, SavedClipNote, PendingNotice } from '../components/ComposerControls'
 import { dictation } from '../components/dictation'
 import { BackIcon, ChatIcon, CrewIcon, FleetIcon, MediaIcon, TerminalIcon, UsageIcon } from './TabIcons'
@@ -90,6 +91,8 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
     goTab(next, true)
   }
   const keyboardInset = useKeyboardInset()
+  const composerFocused = useComposerFocus()
+  const keyboardOpen = keyboardInset > 0 || composerFocused
   const detailRun = detail && hasSnapshot ? runs.find((r) => r.id === detail.id) : undefined
   const runTabs = detailRun ? offeredTabs(detailRun, mode) : []
   const activeRunTab = detailRun ? activeTab(detailRun, mode, detail?.tab) : 'chat'
@@ -99,7 +102,7 @@ export function MobileShell({ runs, connected, hasSnapshot, now, mode }: ShellDa
 
   return (
     <div
-      className={`shell mocha${keyboardInset > 0 ? ' keyboard-open' : ''}`}
+      className={`shell mocha${keyboardOpen ? ' keyboard-open' : ''}`}
       style={keyboardInset > 0 ? { bottom: keyboardInset } : undefined}
     >
       <div className="shell-body" ref={bodyRef}>
