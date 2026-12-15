@@ -1,0 +1,24 @@
+direction: down
+
+cli: "cmd/stteval/main.go\nrunListModels (generateContent only)\nrunEval (gemini:, openai:)"
+corpus: "internal/stteval/backends.go\nGenerateCorpus + Evaluate\n24 kHz WAV clips (15 clean + 3 noisy)"
+
+batch: "Batch Backends\ninternal/stteval/backends.go" {
+  gemini: "GeminiBackend\nHTTP POST full clip\nwait for full transcript"
+  openai: "OpenAIBackend\nHTTP multipart full clip\nwait for full transcript"
+}
+
+missing: "Missing: Streaming Live Path\nNo bidiGenerateContent WebSocket\nNo 24kHz->16kHz PCM streaming\nNo after_stop or setup metrics" {
+  style.stroke-dash: 4
+}
+
+metrics: "internal/stteval/metrics.go\nBackendSummary + FormatMarkdown\nTotal p50/p90, CER, WER, TechWords"
+report: "docs/design/voice-stt-eval.md\nRound 1 batch results only\nNo Live latency or cost data"
+
+cli -> corpus: "LoadManifest"
+corpus -> batch: "Backend.Transcribe(wav)"
+corpus -> missing: "cannot benchmark\nlive:<model>" {
+  style.stroke-dash: 4
+}
+batch -> metrics: "TranscribeResult\n(Total only)"
+metrics -> report: "FormatMarkdown"

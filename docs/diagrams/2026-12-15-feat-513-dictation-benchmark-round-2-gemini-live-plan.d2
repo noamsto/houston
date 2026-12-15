@@ -1,0 +1,31 @@
+direction: down
+
+cli: "cmd/stteval/main.go\nrunListModels (generateContent + bidiGenerateContent)\nrunEval (gemini:, openai:, live:)"
+corpus: "internal/stteval/backends.go\nGenerateCorpus + Evaluate\n24 kHz WAV clips (15 clean + 3 noisy)"
+
+batch: "Batch Backends\ninternal/stteval/backends.go" {
+  gemini: "GeminiBackend (kind=batch)\nHTTP POST full clip"
+  openai: "OpenAIBackend (kind=batch)\nHTTP multipart full clip"
+}
+
+live: "LiveBackend (NEW, kind=live)\ninternal/stteval/live.go" {
+  style.fill: "#e8f5e9"
+  resample: "ResamplePCM16Mono\n24 kHz -> 16 kHz PCM"
+  ws: "BidiGenerateContent WS\nsetup + 100ms chunks + audioStreamEnd"
+  reader: "Concurrent Reader\nassemble inputTranscription\nmeasure setup & after_stop"
+  resample -> ws -> reader
+}
+
+metrics: "internal/stteval/metrics.go (UPDATED)\nBackendSummary + FormatMarkdown\nTotal, After-Stop p50/p90, Setup p50" {
+  style.fill: "#e8f5e9"
+}
+report: "Round 2 Outputs (UPDATED)\ndocs/design/voice-stt-eval.md\ndocs/design/voice-stt-eval-round2.json" {
+  style.fill: "#e8f5e9"
+}
+
+cli -> corpus: "LoadManifest"
+corpus -> batch: "Transcribe(wav)"
+corpus -> live: "Transcribe(wav)"
+batch -> metrics: "TranscribeResult"
+live -> metrics: "TranscribeResult\n(Total, Setup, AfterStop)"
+metrics -> report: "Markdown + JSON"
