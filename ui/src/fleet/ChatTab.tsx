@@ -919,18 +919,19 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
                 </div>
               )}
             </div>
+          </div>
 
-            <div className="chat-owner-jump" role="group" aria-label="Your messages">
-              <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}>▲</button>
-              <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}>●</button>
-              <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}>▼</button>
-            </div>
-
+          <div className="chat-jump-bar">
             {!stuck && (
               <button type="button" className="chat-latest" onClick={scrollToLatest}>
                 ↓ Latest
               </button>
             )}
+            <div className="chat-owner-jump" role="group" aria-label="Your messages">
+              <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}>▲</button>
+              <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}>●</button>
+              <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}>▼</button>
+            </div>
           </div>
 
           <Composer key={run.draft_key ?? run.id} run={run} suggestion={suggestion} questionMode={questionMode} onSend={handleSend} voiceTalk={{ narration, narrationEnabled: narrationOn, enabled: voiceOn, onHold: setHold }} />

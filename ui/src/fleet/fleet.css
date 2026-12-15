@@ -475,8 +475,9 @@
   flex: 1; min-width: 0; font-family: var(--font-mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* In-flow row under the transcript: the controls never overlay a bubble. */
+.chat-jump-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--tap); padding: 0 8px; }
 .chat-latest {
-  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
   min-height: var(--tap); padding: 0 16px; border-radius: 999px;
   border: 1px solid var(--line-strong); background: var(--bg-raised);
   color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
@@ -484,7 +485,7 @@
 }
 
 .chat-owner-jump {
-  position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column;
+  margin-left: auto; display: flex; flex-direction: row;
   border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg-raised);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); overflow: hidden; opacity: 0.92;
 }

@@ -3284,6 +3284,15 @@ describe('ChatTab jump to my messages', () => {
     expect(timeline.scrollTop).toBe(700)
   })
 
+  it('keeps the jump controls in a row after the transcript, not overlaid on it', async () => {
+    const { timeline } = await setup()
+    const wrap = timeline.closest('.chat-timeline-wrap') as HTMLElement
+    const group = screen.getByRole('group', { name: 'Your messages' })
+    expect(wrap.contains(group)).toBe(false)
+    expect(group.parentElement?.className).toBe('chat-jump-bar')
+    expect(wrap.nextElementSibling).toBe(group.parentElement)
+  })
+
   it('steps with Alt+Arrow keys', async () => {
     const { scrollTo } = await setup()
     fireEvent.keyDown(window, { key: 'ArrowUp', altKey: true, shiftKey: true })
