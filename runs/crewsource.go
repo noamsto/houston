@@ -544,6 +544,10 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 			routed.Worktree = worktreeFor(joinBus, branch, wins, s.crewDir)
 			if spliced[rowKey{b.Crew.Name, b.Branch}] {
 				routed.Stale, routed.Crew.ViewNotice = true, crewRosterHeldNote
+				if finishedWhileHeld(&routed, ids[branch]) {
+					b.State, b.UpdatedAt = routed.State, routed.UpdatedAt
+					routed.Stale, routed.Crew.ViewNotice = false, ""
+				}
 			}
 			paneID, candidates := resolvePaneWith(joinBus, branch, b.State, b.UpdatedAt, b.session, b.CrewSession, hookPanes, wins, panes, s.crewDir, s.procStart, false, promptFree)
 			// A crew that lists its finished workers leaves the log-only
@@ -633,6 +637,23 @@ func (s *CrewSource) scan() (map[string]Run, bool) {
 		homes: homes, liveByCrew: liveWorkers, wins: wins, panes: panes, hookPanes: hookPanes, promptFree: promptFree,
 	}))
 	return out, true
+}
+
+// finishedWhileHeld settles a held row (spliceHeld) the bus log has since seen
+// finish. A headless worker has no pane to contradict the snapshot, so the row
+// would read working until crewStaleAfter. It reports whether it moved r.
+func finishedWhileHeld(r *Run, id crewIdentity) bool {
+	switch id.state {
+	case "done", "failed", "exited", "reaped":
+	default:
+		return false
+	}
+	if id.crew != r.Crew.Name || id.statusTS/1000 < r.UpdatedAt || !unfinishedWorker(*r) {
+		return false
+	}
+	r.State, r.UpdatedAt, r.Question, r.Crew.Detail = FromCrewState(id.state), id.statusTS/1000, nil, ""
+	r.Attention, r.AttentionNote, r.Crew.Attention = "", "", nil
+	return true
 }
 
 // unfinishedWorker reports whether a crew worker row is still on its way to a

@@ -7,8 +7,9 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 const mocha = read('./mocha.css')
 const fleet = read('../fleet/fleet.css')
 
-// Only the mocha theme exists under src/theme/.
-const themes = { mocha }
+// Latte is the .light override of the same file: its raw palette replaces Mocha's.
+const latteBlock = mocha.slice(mocha.indexOf('.light .mocha {'))
+const themes = { mocha, latte: mocha.replace(/\.light \.mocha \{[^}]*\}/, '') + latteBlock.replace('.light .mocha {', '').replace('}', '') }
 
 function declarations(css: string): Map<string, string> {
   const vars = new Map<string, string>()

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { initAppearance } from './theme/appearance'
 import { startPresence } from './fleet/presence'
 import { listenForNotificationTaps } from './fleet/swNavigate'
 
@@ -20,6 +21,8 @@ export function registerServiceWorker(): void {
 }
 
 export { startPresence }
+
+initAppearance()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

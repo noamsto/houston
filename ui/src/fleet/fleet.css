@@ -23,6 +23,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 8px;
   padding: calc(12px + env(safe-area-inset-top)) 14px 12px;
   background: color-mix(in srgb, var(--bg) 92%, transparent);
   backdrop-filter: blur(12px);
@@ -1741,3 +1743,11 @@ button.drive-transcript { width: 100%; }
   text-align: center;
   text-decoration: none;
 }
+
+/* Appearance: System / Light / Dark, a segmented control in the header's action row. */
+.fleet-appearance { flex: 0 0 100%; display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.fleet-appearance button {
+  flex: 1; min-height: 36px; padding: 0 10px; border: 0; background: var(--bg-raised);
+  color: var(--text-faint); font: inherit; font-size: 12px; cursor: pointer;
+}
+.fleet-appearance button.on { background: var(--accent); color: var(--bg); font-weight: 600; }
