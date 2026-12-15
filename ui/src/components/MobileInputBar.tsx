@@ -288,6 +288,8 @@ export function MobileInputBar({ address, choices, inputText, agent, runAgent, r
               <textarea
                 className="composer-field"
                 dir="auto"
+                name="message"
+                autoComplete="off"
                 ref={textareaRef}
                 value={text}
                 readOnly={voice.transcribing}

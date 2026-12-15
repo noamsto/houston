@@ -510,7 +510,7 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
             {typedInTerminal && (
               <div className="chat-pending-input">
                 <div className="chat-pending-input-label">Already typed in the terminal</div>
-                <pre className="chat-pending-input-text">{typedInTerminal}</pre>
+                <pre className="chat-pending-input-text" title={typedInTerminal}>{typedInTerminal}</pre>
                 <div className="chat-pending-input-choice">
                   <button type="button" aria-pressed={!clearFirst} className="composer-btn" style={{ minHeight: COMPOSER_TAP_PX }} onClick={() => setClearFirst(false)}>
                     Keep (append)
@@ -524,6 +524,8 @@ function Composer({ run, suggestion, questionMode, onSend, voiceTalk }: {
             <textarea
               className="composer-field chat-composer-textarea"
               dir="auto"
+              name="message"
+              autoComplete="off"
               ref={textareaRef}
               value={text}
               disabled={disabled}

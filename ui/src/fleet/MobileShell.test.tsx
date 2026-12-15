@@ -84,6 +84,42 @@ describe('MobileShell on-screen keyboard', () => {
   })
 })
 
+describe('MobileShell composer focus', () => {
+  function renderChat(coarse: boolean) {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: coarse && q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+    const { container } = render(
+      <MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />,
+    )
+    const shell = container.querySelector('.shell') as HTMLElement
+    const field = document.createElement('textarea')
+    const composer = document.createElement('div')
+    composer.className = 'composer'
+    composer.append(field)
+    document.body.append(composer)
+    return { shell, field, composer }
+  }
+
+  it('drops the tab bar on composer focus with a zero inset, and restores it on blur', () => {
+    fakeVisualViewport(window.innerHeight)
+    const { shell, field, composer } = renderChat(true)
+    expect(shell.classList.contains('keyboard-open')).toBe(false)
+    act(() => field.focus())
+    expect(shell.classList.contains('keyboard-open')).toBe(true)
+    expect(shell.style.bottom).toBe('')
+    act(() => field.blur())
+    expect(shell.classList.contains('keyboard-open')).toBe(false)
+    composer.remove()
+  })
+
+  it('leaves the tab bar alone on a fine pointer', () => {
+    fakeVisualViewport(window.innerHeight)
+    const { shell, field, composer } = renderChat(false)
+    act(() => field.focus())
+    expect(shell.classList.contains('keyboard-open')).toBe(false)
+    composer.remove()
+  })
+})
+
 describe('MobileShell tabs', () => {
   it('bars Fleet, Crew and Usage in dispatcher mode', () => {
     render(<MobileShell runs={[]} connected hasSnapshot now={0} mode="dispatcher" />)
