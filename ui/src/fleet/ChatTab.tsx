@@ -333,8 +333,10 @@ function OptimisticBubble({ bubble, canResend, canSendNow, onSendNow, onResend, 
     return () => clearTimeout(t)
   }, [confirming])
   // Sending now cuts the agent's current step, so the first tap only asks.
+  const sendNowShown = state === 'queued' && canSendNow
   const handleSendNow = async () => {
     if (!confirming) {
+      setSendNowError(null)
       setConfirming(true)
       return
     }
@@ -347,15 +349,15 @@ function OptimisticBubble({ bubble, canResend, canSendNow, onSendNow, onResend, 
     <div className={`chat-bubble chat-user chat-optimistic ${state}`} dir={textDir(bubble.text)} data-id={bubble.key}>
       <CollapsibleText text={stripVoiceMarker(bubble.text)} />
       {flagged && <span className="chat-optimistic-flag" role="status">{flag}</span>}
-      {sendNowError && <span className="chat-optimistic-flag" role="alert">{`Not sent now: ${sendNowError}`}</span>}
-      {state === 'queued' && canSendNow && (
+      {sendNowShown && sendNowError && <span className="chat-optimistic-flag" role="alert">{`Not sent now: ${sendNowError}`}</span>}
+      {sendNowShown && (
         <span className="chat-optimistic-actions">
           <button type="button" className="chat-optimistic-btn" aria-label={`${confirming ? 'Interrupt and send' : 'Send now'}: ${label}`} disabled={sending} onClick={() => void handleSendNow()}>
             {confirming ? 'Interrupt and send' : 'Send now'}
           </button>
         </span>
       )}
-      {confirming && <span className="chat-optimistic-flag" role="status">Cuts the agent's current step</span>}
+      {sendNowShown && confirming && <span className="chat-optimistic-flag" role="status">Cuts the agent's current step</span>}
       {dismissable && (
         <span className="chat-optimistic-actions">
           {resend && <button type="button" className="chat-optimistic-btn" aria-label={`Resend: ${label}`} onClick={onResend}>Resend</button>}
