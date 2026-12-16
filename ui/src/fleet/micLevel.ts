@@ -1,4 +1,5 @@
 import { voiceAudioContext } from './voiceCues'
+import { isVoiceFrame } from './voiceBand'
 
 /** How often the meter reads the microphone. A timer, not animation frames: those stop while the screen is covered. */
 export const LEVEL_FRAME_MS = 50
@@ -6,8 +7,9 @@ export const LEVEL_FRAME_MS = 50
 export const SUSPENDED_MS = 1000
 
 export interface MicLevelSink {
-  /** The RMS of the latest frame, 0..1, and when it was read. */
-  onLevel(level: number, atMs: number): void
+  /** The RMS of the latest frame, 0..1, when it was read, and whether its spectrum looks like a
+   *  voice (undefined where the browser cannot read a spectrum). */
+  onLevel(level: number, atMs: number, voiced?: boolean): void
   /** The microphone went away under the recording: permission revoked or the device gone. */
   onLost(): void
   /** The audio context will not run, so every level would read as silence. */
@@ -26,6 +28,8 @@ export function watchMicLevel(stream: MediaStream, sink: MicLevelSink): () => vo
   analyser.fftSize = 1024
   source.connect(analyser)
   const frame = new Float32Array(analyser.fftSize)
+  const spectrum = typeof analyser.getFloatFrequencyData === 'function' ? new Float32Array(analyser.frequencyBinCount) : null
+  const binHz = ctx.sampleRate / analyser.fftSize
   let stalled = 0
   const timer = setInterval(() => {
     if (ctx.state !== 'running') {
@@ -37,7 +41,12 @@ export function watchMicLevel(stream: MediaStream, sink: MicLevelSink): () => vo
     analyser.getFloatTimeDomainData(frame)
     let sum = 0
     for (const v of frame) sum += v * v
-    sink.onLevel(Math.sqrt(sum / frame.length), Date.now())
+    let voiced: boolean | undefined
+    if (spectrum) {
+      analyser.getFloatFrequencyData(spectrum)
+      voiced = isVoiceFrame(spectrum, binHz)
+    }
+    sink.onLevel(Math.sqrt(sum / frame.length), Date.now(), voiced)
   }, LEVEL_FRAME_MS)
   // `stop()` on a track does not fire `ended`; only a loss the page did not ask for does.
   const tracks = stream.getAudioTracks()

@@ -11,6 +11,8 @@ import { useTranscribeEnabled } from '../hooks/useTranscribeEnabled'
 import { useVoiceGender } from '../hooks/useVoiceGender'
 import { useWakeLock } from '../hooks/useWakeLock'
 import { watchBargeIn } from './bargeIn'
+import { holdMic, releaseMic } from './micSession'
+import { isNoiseTranscript } from './transcriptFilter'
 import { nameLabel } from './format'
 import { watchMicLevel } from './micLevel'
 import { createTurnDetector, type TurnDetector } from './turnDetector'
@@ -50,6 +52,8 @@ export const REPLY_WAIT_MS = 20_000
 export const LISTEN_IDLE_MS = 60_000
 /** Hands-free: this many turns in a row that transcribe to nothing stop the mode rather than loop. */
 export const MAX_EMPTY_TURNS = 3
+/** How long "Didn't catch that" stays up. */
+export const DROPPED_NOTICE_MS = 2000
 export const NEEDS_TRANSCRIPTION = 'needs server transcription'
 
 type Phase = 'none' | 'checking' | 'grace' | 'held' | 'sending' | 'failed' | 'handed-off'
@@ -70,6 +74,8 @@ interface Conversation {
   /** The next open is a restart after an idle turn, which gets no cue. */
   quiet: boolean
   emptyTurns: number
+  /** Voiced speech heard in the turn silence ended, read when its transcript arrives. */
+  voiceMs: number | undefined
 }
 
 interface ConversationActions {
@@ -182,8 +188,11 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const [heard, setHeard] = useState(false)
   // The owner cut a reply off by speaking: it was dropped, and Replay is how to hear it again.
   const [interrupted, setInterrupted] = useState(false)
+  // A turn the transcript filter dropped, shown briefly.
+  const [dropped, setDropped] = useState(false)
+  const droppedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [silenceMs, setSilenceMs] = useState(loadConversationSilence)
-  const conversation = useRef<Conversation>({ live: false, detector: null, floor: undefined, stopMeter: null, idle: undefined, ended: false, awaitingReply: false, quiet: false, emptyTurns: 0 })
+  const conversation = useRef<Conversation>({ live: false, detector: null, floor: undefined, stopMeter: null, idle: undefined, ended: false, awaitingReply: false, quiet: false, emptyTurns: 0, voiceMs: undefined })
   const transcribeKnown = useTranscribeEnabled() !== null
   // The meter, timers, listeners and effects reach the newest render's recorder state and
   // actions through these, never a stale closure; both are set after every render.
@@ -270,9 +279,18 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
 
   const onTranscript = (spoken: string) => {
     if (spoken.trim() === '') return onVoiceError('no speech detected')
+    const c = conversation.current
+    if (c.live && c.ended && isNoiseTranscript(spoken, c.voiceMs ?? Infinity)) {
+      // Words nobody said, or too little voice for the words: nothing is sent, listening goes on.
+      setDropped(true)
+      clearTimeout(droppedTimer.current)
+      droppedTimer.current = setTimeout(() => setDropped(false), DROPPED_NOTICE_MS)
+      return onVoiceError('no speech detected')
+    }
     recorderSeen.current = false
     conversation.current.ended = false
     conversation.current.emptyTurns = 0
+    setDropped(false)
     const t: Transcript = { text: spoken, sending: false }
     clearTimeout(timer.current)
     current.current = t
@@ -321,6 +339,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // Silence ended the turn: the clip stops and is transcribed like a released Talk.
   const endTurn = () => {
     if (!voiceRef.current?.listening) return
+    conversation.current.voiceMs = conversation.current.detector?.voiceMs()
     stopMeter(conversation.current)
     conversation.current.ended = true
     voiceRef.current?.toggle()
@@ -335,9 +354,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setHeard(false)
     try {
       c.stopMeter = watchMicLevel(stream, {
-        onLevel: (level, at) => {
+        onLevel: (level, at, voiced) => {
           if (c.detector !== detector) return
-          const event = detector.push(level, at)
+          const event = detector.push(level, at, voiced)
           c.floor = detector.floor() ?? c.floor
           if (event === 'speech') {
             clearTimeout(c.idle)
@@ -615,6 +634,16 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     conversation.current.live = conversationOn
   })
 
+  // One microphone stream for the whole conversation, so the phone asks for permission once.
+  // Leaving the mode (or the app being hidden, which stops it) stops the stream with it.
+  useEffect(() => {
+    if (!conversationOn) return
+    holdMic()
+    return releaseMic
+  }, [conversationOn])
+
+  useEffect(() => () => clearTimeout(droppedTimer.current), [])
+
   // Every way out of a recording stops the meter with it: a cancel, a question, a lost device.
   useEffect(() => {
     if (voice.listening) return
@@ -719,7 +748,9 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     ? null
     : !active
       ? 'Paused — a question needs you'
-      : stage === 'recording'
+      : dropped && stage !== 'grace' && stage !== 'sending'
+        ? "Didn't catch that"
+        : stage === 'recording'
         ? heard ? 'Heard you — pause to send' : interrupted && narrationQuiet ? 'Reply stopped — Replay brings it back' : 'Listening…'
         : stage === 'transcribing' || stage === 'checking' || panel || stage === 'handed-off'
           ? null

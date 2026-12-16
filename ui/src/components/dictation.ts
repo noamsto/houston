@@ -1,4 +1,5 @@
 import { transcribeClip } from '../api/transcribe'
+import { acquireMic, stopOwnMic } from '../fleet/micSession'
 import { pendingClips, resetPendingClipsForTest } from './pendingClips'
 import { appendDraft } from './useComposerDraft'
 
@@ -56,7 +57,7 @@ export function setMinRecordingMsForTest(ms: number): void {
 export { MIN_RECORDING_MS }
 
 function stopTracks(stream: MediaStream) {
-  stream.getTracks().forEach((t) => t.stop())
+  stopOwnMic(stream)
 }
 
 export type DictationSink = {
@@ -298,7 +299,7 @@ async function startClip(handle: DictationHandle, label: string, generation: num
   const key = handle.key
   let stream: MediaStream
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    stream = await acquireMic()
   } catch (e) {
     if (generation !== generationOf(key)) return
     live = null

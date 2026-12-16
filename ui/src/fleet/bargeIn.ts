@@ -1,3 +1,4 @@
+import { acquireMic, stopOwnMic } from './micSession'
 import { watchMicLevel } from './micLevel'
 import { createTurnDetector } from './turnDetector'
 
@@ -19,8 +20,8 @@ export interface BargeSink {
   onSpeech(): void
 }
 
-/** Listens for the owner's voice while a reply is read aloud. It opens its own echo-cancelled
- *  microphone stream, only meters it (nothing is recorded), and calibrates on the playback
+/** Listens for the owner's voice while a reply is read aloud. It meters an echo-cancelled microphone
+ *  stream (the conversation's own, when one is held), never records it (nothing is recorded), and calibrates on the playback
  *  itself. A browser or device that cannot do this just never fires. Returns the stop function. */
 export function watchBargeIn(sink: BargeSink): () => void {
   let stopped = false
@@ -30,26 +31,26 @@ export function watchBargeIn(sink: BargeSink): () => void {
     stopped = true
     stopMeter?.()
     stopMeter = null
-    stream?.getTracks().forEach((t) => t.stop())
+    if (stream) stopOwnMic(stream)
     stream = null
   }
   void (async () => {
     let s: MediaStream
     try {
-      s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      s = await acquireMic(true)
     } catch {
       return
     }
     if (stopped) {
-      s.getTracks().forEach((t) => t.stop())
+      stopOwnMic(s)
       return
     }
     stream = s
     const detector = createTurnDetector({ endSilenceMs: Infinity, onRatio: BARGE_ON_RATIO, minSpeechMs: BARGE_MIN_SPEECH_MS, fall: BARGE_FALL, minLevel: BARGE_MIN_LEVEL })
     try {
       stopMeter = watchMicLevel(s, {
-        onLevel: (level, at) => {
-          if (stopped || detector.push(level, at) !== 'speech') return
+        onLevel: (level, at, voiced) => {
+          if (stopped || detector.push(level, at, voiced) !== 'speech') return
           stop()
           sink.onSpeech()
         },
