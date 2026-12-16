@@ -40,7 +40,7 @@ describe('ModelChip', () => {
     expect(screen.getByRole('button', { name: 'Opus' }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'high' }))
     await waitFor(() => expect(sendModelSetting).toHaveBeenCalledWith({ kind: 'run', id: 'r1' }, { effort: 'high' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Model and effort' })).toBeNull())
   })
 
   it('sends a model switch', async () => {
@@ -57,12 +57,19 @@ describe('ModelChip', () => {
     fireEvent.click(screen.getByRole('button', { name: /Opus/ }))
     fireEvent.click(screen.getByRole('button', { name: 'low' }))
     expect((await screen.findByRole('alert')).textContent).toContain('run is working')
+    expect(screen.queryByRole('group', { name: 'Model and effort' })).not.toBeNull()
+    const chip = screen.getByRole('button', { name: /Opus · medium/ })
+    fireEvent.click(chip)
+    fireEvent.click(chip)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('disables the choices while the run is not idle', () => {
     render(<ModelChip run={run({ state: 'running' })} />)
     fireEvent.click(screen.getByRole('button', { name: /Opus/ }))
     expect((screen.getByRole('button', { name: 'high' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Sonnet' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Switching needs an idle prompt.')).toBeTruthy()
   })
 
   it('is read-only for an engine without a verified command', () => {

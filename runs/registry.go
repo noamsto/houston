@@ -775,7 +775,10 @@ func mergeInto(dst *Run, src Run) {
 		dst.Context = src.Context
 	}
 	if src.Model != "" {
-		dst.Model, dst.Effort = src.Model, src.Effort
+		dst.Model = src.Model
+		if src.Effort != "" {
+			dst.Effort = src.Effort
+		}
 	}
 	if src.SpendUSD != nil {
 		dst.SpendUSD = src.SpendUSD

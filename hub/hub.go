@@ -1054,7 +1054,10 @@ func applyTranscriptEvent(s *Session, ev TranscriptEvent) {
 		s.view.ContextLimit = contextLimit(ev.Model, s.maxCtx)
 	}
 	if ev.Model != "" && ev.Model != syntheticModel {
-		s.view.Model, s.view.Effort = ev.Model, ev.Effort
+		if ev.Effort != "" || ev.Model != s.view.Model {
+			s.view.Effort = ev.Effort
+		}
+		s.view.Model = ev.Model
 	}
 	if ev.CostUSD != nil {
 		total := *ev.CostUSD

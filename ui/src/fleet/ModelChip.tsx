@@ -23,17 +23,19 @@ function modelShortName(id: string): string {
 export function ModelChip({ run }: { run: Run }) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
   if (!run.model) return null
 
   const label = [modelShortName(run.model), run.effort].filter(Boolean).join(' · ')
-  const canSwitch = isClaudeAgent(run.agent) && run.caps.terminal && run.state === 'idle'
   if (!isClaudeAgent(run.agent) || !run.caps.terminal) {
     return <div className="run-status-line"><span className="model-chip readonly">{label}</span></div>
   }
 
+  const canSwitch = run.state === 'idle' && !pending
   const choose = async (setting: { model: string } | { effort: string }) => {
     setError(null)
-    const err = await sendModelSetting({ kind: 'run', id: run.id }, setting)
+    setPending(true)
+    const err = await sendModelSetting({ kind: 'run', id: run.id }, setting).finally(() => setPending(false))
     if (err) {
       setError(err)
       return
@@ -48,15 +50,17 @@ export function ModelChip({ run }: { run: Run }) {
         type="button"
         className="model-chip"
         aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setError(null)
+          setOpen((o) => !o)
+        }}
       >
         {label}
         <Icon name={open ? 'up' : 'down'} size={12} aria-hidden="true" />
       </button>
       {open && (
-        <div className="model-sheet" role="dialog" aria-label="Model and effort">
-          {!canSwitch && <p className="model-sheet-note">Switching needs an idle prompt.</p>}
+        <div className="model-sheet" role="group" aria-label="Model and effort">
+          {run.state !== 'idle' && <p className="model-sheet-note">Switching needs an idle prompt.</p>}
           <div className="model-sheet-group" role="group" aria-label="Model">
             {MODEL_CHOICES.map((m) => (
               <button
