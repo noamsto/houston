@@ -21,6 +21,9 @@ type Delta struct {
 	Key    string // correlation key — the tmux pane id where there is one
 	Run    Run
 	Gone   bool // this source no longer describes Key
+	// Ready marks Source's first complete scan as applied: every Delta it sent
+	// before this one is already in the registry. It carries no Key or Run.
+	Ready bool
 }
 
 // Source produces Deltas until ctx is cancelled.
@@ -60,6 +63,7 @@ type Registry struct {
 	lastSig    map[string]signature      // key -> signature of the last broadcast update
 	subs       map[chan Run]*sub
 	started    map[string]startStamp // key -> start time of a listed run
+	ready      map[string]bool       // source -> its first scan has been applied
 	now        func() time.Time
 }
 
@@ -83,12 +87,19 @@ func NewRegistry(order []string) *Registry {
 		lastSig:    map[string]signature{},
 		subs:       map[chan Run]*sub{},
 		started:    map[string]startStamp{},
+		ready:      map[string]bool{},
 		now:        time.Now,
 	}
 }
 
 // Apply records a source's layer and broadcasts the recomposed run.
 func (r *Registry) Apply(d Delta) {
+	if d.Ready {
+		r.mu.Lock()
+		r.ready[d.Source] = true
+		r.mu.Unlock()
+		return
+	}
 	r.mu.Lock()
 	keys := []string{d.Key}
 	// A layer that names a session can shadow that session's history card, so
@@ -795,6 +806,15 @@ func (r *Registry) Snapshot() []Run {
 		}
 	}
 	return out
+}
+
+// Ready reports whether source's first scan has been applied. Deltas are applied
+// in the order they were sent, so every run that scan listed is already in
+// Snapshot once this is true.
+func (r *Registry) Ready(source string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.ready[source]
 }
 
 func (r *Registry) Subscribe() chan Run {

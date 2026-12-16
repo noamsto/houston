@@ -2811,3 +2811,37 @@ func TestResolvePaneSkipsTheSuperPane(t *testing.T) {
 		t.Errorf("super pane alone: got (%q, %d), want no candidate", pane, n)
 	}
 }
+
+// TestCrewSourceAnnouncesReadinessOnlyAfterAScanListed pins the readiness delta:
+// a failed first scan announces nothing, and the first successful one announces
+// once, after the deltas it listed.
+func TestCrewSourceAnnouncesReadinessOnlyAfterAScanListed(t *testing.T) {
+	lister := &fakeLister{steps: []fakeStep{{err: errors.New("tmux down")}, {}, {}}}
+	s := NewCrewSource(lister, nil, nil, nil, time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(chan Delta, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.Run(ctx, out)
+	}()
+
+	select {
+	case d := <-out:
+		if !d.Ready || d.Source != "crew" {
+			t.Fatalf("first delta = %+v, want crew Ready", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no readiness delta after a successful scan")
+	}
+	// Later scans announce nothing more.
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	<-done
+	for len(out) > 0 {
+		if d := <-out; d.Ready {
+			t.Fatalf("a second readiness delta: %+v", d)
+		}
+	}
+}

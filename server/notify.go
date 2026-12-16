@@ -36,14 +36,19 @@ const (
 	// issue and no branch (a solo session).
 	shortRunIDMax = 12
 
-	// armTicksMax bounds the startup window (armPending) in ticks: fifteen
-	// ticks, thirty seconds on the default notifyTick. It is a budget, not a
-	// proof — no notifier-side observation can show that every run source has
-	// reported — so it is set past the crew source's worst-case first scan (it
-	// scans once before its 3s ticker, and a scan is bounded by 5s per repo dir
-	// plus 10s per bus). It stays finite so that a genuinely empty fleet cannot
-	// stay armed forever, suppressing a later, genuinely new blocked run.
+	// armTicksMax bounds the startup window (armPending) in ticks when no source
+	// can signal readiness (tmux mode: no crew source): fifteen ticks, thirty
+	// seconds on the default notifyTick. It stays finite so that a genuinely empty
+	// fleet cannot stay armed forever, suppressing a later, genuinely new blocked
+	// run.
 	armTicksMax = 15
+
+	// armTicksReadyMax is the same bound when the window waits for a source's
+	// readiness signal instead: the crew source's first scan walks every git root
+	// serially (up to 5s each plus 10s per bus), so a host with many worktrees
+	// outlasts armTicksMax. This is only the backstop for a source that never
+	// completes a scan (tmux down); five minutes on the default notifyTick.
+	armTicksReadyMax = 150
 )
 
 // runsSource is the slice of runs.Registry the notifier reads: subscribe, prime
@@ -55,6 +60,8 @@ type runsSource interface {
 	Unsubscribe(chan runs.Run)
 	Snapshot() []runs.Run
 	Dirty(chan runs.Run) bool
+	// Ready reports whether the named source's first scan has been applied.
+	Ready(source string) bool
 }
 
 // presenceSource reports whether any houston client is visible at now. The
@@ -103,10 +110,14 @@ type notifier struct {
 	// run sources feed the registry, so even a non-empty prime races them. It
 	// disarms exactly one thing — a run's first observation, recorded as baseline
 	// instead of pushed — while a run it already knows fires its edges normally.
-	// It closes at the bound, armTicksMax.
+	// It closes once awaitSource's first scan is replayed, else at armTicksMax.
 	armPending bool
-	// armTicks counts the ticks spent inside the window, for armTicksMax.
+	// armTicks counts the ticks spent inside the window, for the bound.
 	armTicks int
+	// awaitSource, when set, is the run source whose first completed scan closes
+	// the window (once a resync has replayed it) instead of the tick count. Set
+	// before run starts; empty means the fixed armTicksMax bound.
+	awaitSource string
 }
 
 // newNotifier builds a notifier over src. sender may be nil (push unavailable),
@@ -185,7 +196,9 @@ func (n *notifier) run(ctx context.Context) {
 }
 
 // onTick is the ticker's work: it replays the snapshot, then closes the startup
-// window once its bound is reached. While the window is open the resync is
+// window once the awaited source's first scan is in (readiness is read before the
+// resync, so the replay already holds every run that scan listed) or the bound is
+// reached. While the window is open the resync is
 // unconditional, because Dirty alone would miss a source that has not fed the
 // registry yet. The resync runs while the window is still armed, so the runs it
 // replays land as baseline instead of as blocked edges. It is a method rather
@@ -197,6 +210,7 @@ func (n *notifier) onTick(ch chan runs.Run) {
 
 	n.mu.Lock()
 	armed := n.armPending
+	ready := n.awaitSource != "" && n.src.Ready(n.awaitSource)
 	n.mu.Unlock()
 
 	// Dirty clears on read, so it is consumed on every tick, armed or not.
@@ -208,7 +222,11 @@ func (n *notifier) onTick(ch chan runs.Run) {
 	n.mu.Lock()
 	if armed {
 		n.armTicks++
-		if n.armTicks >= armTicksMax {
+		bound := armTicksMax
+		if n.awaitSource != "" {
+			bound = armTicksReadyMax
+		}
+		if ready || n.armTicks >= bound {
 			n.armPending = false
 		}
 	}

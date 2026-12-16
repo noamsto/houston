@@ -506,6 +506,9 @@ func New(cfg Config) (*Server, error) {
 	// contract is that nothing writes there once that WaitGroup is waited.
 	if s.pushSender != nil {
 		s.notifier = newNotifier(reg, s.pushSender, s.presence, s.superName)
+		if cfg.Mode != mode.Tmux {
+			s.notifier.awaitSource = "crew"
+		}
 		s.sourcesWG.Go(func() { s.notifier.run(ctx) })
 	}
 

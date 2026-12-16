@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { fetchVapidKey, isEvents, subscribe, unsubscribe, type PushEvents, type PushSubscriptionJSON } from '../api/push'
 
@@ -130,6 +130,11 @@ export function NotificationsControl() {
   const [events, setEvents] = useState<Events | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Counts the owner's writes (enable, toggle, disable). A request that started
+  // earlier applies its echo only if no later write has begun: the mount heal
+  // and a toggle are in flight while the controls stay live, and a late, stale
+  // echo must not overwrite what the owner just chose.
+  const writeGen = useRef(0)
 
   // On mount, if this browser already holds a subscription, re-POST it: the
   // server prunes an endpoint a push service rejected (404/410), and only the
@@ -143,6 +148,7 @@ export function NotificationsControl() {
     if (!supportsPush() || window.isSecureContext === false) return
     if (Notification.permission !== 'granted') return
     let cancelled = false
+    const gen = writeGen.current
     void (async () => {
       try {
         const existing = await currentSubscription()
@@ -155,13 +161,13 @@ export function NotificationsControl() {
             ? { endpoint: saved.endpoint, keys: saved.keys, events: remembered }
             : { endpoint: saved.endpoint, keys: saved.keys },
         )
-        if (cancelled) return
+        if (cancelled || writeGen.current !== gen) return
         setActive({ endpoint: saved.endpoint, keys: saved.keys })
         const applied = echo ?? remembered
         setEvents(applied)
         if (applied && echo) saveEvents(saved.endpoint, echo)
       } catch (err) {
-        if (!cancelled) setError(errorText(err))
+        if (!cancelled && writeGen.current === gen) setError(errorText(err))
       }
     })()
     return () => {
@@ -170,6 +176,7 @@ export function NotificationsControl() {
   }, [])
 
   async function enable() {
+    writeGen.current++
     setPending(true)
     setError(null)
     try {
@@ -222,6 +229,7 @@ export function NotificationsControl() {
       setError('this device could not remember the change; nothing was sent')
       return
     }
+    const gen = ++writeGen.current
     setEvents(updated)
     setPending(true)
     setError(null)
@@ -234,12 +242,13 @@ export function NotificationsControl() {
     void send()
       .catch(send)
       .then((echo) => {
-        if (echo) {
+        if (echo && writeGen.current === gen) {
           setEvents(echo)
           saveEvents(active.endpoint, echo)
         }
       })
       .catch((err: unknown) => {
+        if (writeGen.current !== gen) return
         setEvents(null)
         setError(errorText(err))
       })
@@ -248,6 +257,7 @@ export function NotificationsControl() {
 
   async function disable() {
     if (!active) return
+    writeGen.current++
     setPending(true)
     setError(null)
     try {
