@@ -17,8 +17,7 @@ const (
 	hebrewHint = "Hebrew speech with English technical terms; write product and tool names in Latin script; prefer the software-development sense of ambiguous words."
 )
 
-// hebrewJargon lists Hebrew developer words Hebrew speech models mis-hear
-// ("ייפרס" came back as "נטרף").
+// hebrewJargon lists Hebrew developer words speech models mis-hear.
 var hebrewJargon = []string{
 	"נפרס", "ייפרס", "לפרוס", "פריסה", "מיזוג", "למזג", "מרג'נו", "ריפו",
 	"וורקר", "באג", "קומיט", "ענף", "תור", "הרצה",
