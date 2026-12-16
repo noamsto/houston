@@ -63,6 +63,7 @@ var (
 	fwdTerminal       = peerRoute{suffix: "terminal", method: http.MethodGet, kind: forwardWS}
 	fwdInput          = peerRoute{suffix: "input", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxInputBody}
 	fwdModel          = peerRoute{suffix: "model", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxModelBody}
+	fwdSendNow        = peerRoute{suffix: "send-now", method: http.MethodPost}
 	fwdAnswer         = peerRoute{suffix: "answer", method: http.MethodPost, headers: []string{"Content-Type"}, limit: maxAnswerBody}
 	fwdPrompt         = peerRoute{suffix: "prompt", method: http.MethodGet}
 	fwdPendingInput   = peerRoute{suffix: "pending-input", method: http.MethodGet}

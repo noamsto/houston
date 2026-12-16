@@ -92,6 +92,8 @@ interface FetchOpts {
   // null: the pane shows no dialog for the call (404).
   questionState?: QuestionState | null
   prompt?: Prompt
+  // Status the send-now route refuses with; absent means 204.
+  sendNow?: number
   // Text on the agent's terminal prompt; a number is an HTTP error status.
   pendingInput?: string | number
   // Each pending-input read takes the next entry (the last repeats); overrides pendingInput.
@@ -124,6 +126,7 @@ function installFetch(opts: FetchOpts): ReturnType<typeof vi.fn> {
       if (typeof opts.pendingInput === 'number') return Promise.resolve({ status: opts.pendingInput, ok: false, json: async () => ({}) } as Response)
       return Promise.resolve(jsonResponse({ text: opts.pendingInput ?? '' }))
     }
+    if (url.includes('/send-now')) return Promise.resolve(opts.sendNow ? ({ status: opts.sendNow, ok: false, text: async () => 'no message is queued' } as Response) : okResponse())
     if (url.includes('/input')) {
       if (!opts.inputReply) return Promise.resolve(okResponse())
       const { status, body = '' } = opts.inputReply
@@ -659,6 +662,30 @@ describe('ChatTab', () => {
       // anchorTs is the enqueue row's ts, so only a later enqueue matches.
       act(() => { fake.instances[0].emit('updates', [enqueue('q2', 2, 'later')]) })
       await waitFor(() => expect(document.querySelector('.chat-optimistic.queued .chat-optimistic-flag')?.textContent).toBe(QUEUED))
+    })
+
+    it('a queued bubble on a Claude run offers Send now, asking before it interrupts', async () => {
+      const { fetchMock } = await renderReady({}, { page: page('e1', [enqueue('q1', 1, 'typed there')]) })
+      const url = `/api/runs/${encodeURIComponent('r1')}/send-now`
+      const calls = () => fetchMock.mock.calls.filter(([u]) => String(u) === url)
+      fireEvent.click(screen.getByRole('button', { name: 'Send now: typed there' }))
+      expect(calls()).toHaveLength(0)
+      expect(screen.getByText("Cuts the agent's current step")).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Interrupt and send: typed there' }))
+      await waitFor(() => expect(calls()).toHaveLength(1))
+      expect(calls()[0][1]).toMatchObject({ method: 'POST' })
+    })
+
+    it('shows why Send now was refused', async () => {
+      await renderReady({}, { page: page('e1', [enqueue('q1', 1, 'typed there')]), sendNow: 409 })
+      fireEvent.click(screen.getByRole('button', { name: 'Send now: typed there' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Interrupt and send: typed there' }))
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Not sent now'))
+    })
+
+    it('offers no Send now on a run that is not Claude', async () => {
+      await renderReady({ agent: 'pi' }, { page: page('e1', [enqueue('q1', 1, 'typed there')]) })
+      expect(screen.queryByRole('button', { name: /^Send now/ })).toBeNull()
     })
 
     it('a terminal-typed queue entry renders without a bubble of ours, undelivered once the session ends', async () => {

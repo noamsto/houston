@@ -1,0 +1,9 @@
+earlier output
+
+✻ Drizzling… (2s · thinking)
+❯ second queued msg
+  ⎿  Queued · ctrl+x ctrl+s to send now
+────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────
+  ~/git/proj  main

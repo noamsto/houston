@@ -192,6 +192,19 @@ const busyLines = 4
 // busy footer, which means a turn is running even when the hook state has not
 // caught up. width is the pane's width in cells.
 func Busy(capture string, width int) bool {
+	return aboveBoxContains(capture, width, "esc to interrupt")
+}
+
+// QueuedHint reports whether claude shows its "Queued · ctrl+x ctrl+s to send
+// now" hint directly above the input box: a message is queued behind a running
+// turn and the chord would deliver it.
+func QueuedHint(capture string, width int) bool {
+	return aboveBoxContains(capture, width, "ctrl+x ctrl+s to send now")
+}
+
+// aboveBoxContains reports whether one of the busyLines non-blank lines above
+// the input box's top rule contains needle; older scrollback may merely quote it.
+func aboveBoxContains(capture string, width int, needle string) bool {
 	lines := captureLines(capture)
 	bottom := -1
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -212,7 +225,7 @@ func Busy(capture string, width int) bool {
 		if strings.TrimSpace(lines[i]) == "" {
 			continue
 		}
-		if strings.Contains(lines[i], "esc to interrupt") {
+		if strings.Contains(lines[i], needle) {
 			return true
 		}
 		seen++

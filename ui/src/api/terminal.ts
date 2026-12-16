@@ -117,3 +117,10 @@ export function sendModelSetting(a: TerminalAddress, setting: ModelSetting): Pro
     headers: { 'Content-Type': 'application/json' },
   })
 }
+
+// Delivers the messages queued behind a running Claude turn at once. Claude
+// interrupts the current step to do it; the server sends the chord only while
+// the pane shows its "send now" hint and answers 409 otherwise.
+export function sendNow(a: TerminalAddress): Promise<string | null> {
+  return request(`/api/runs/${encodeURIComponent(a.id)}/send-now`, { method: 'POST' })
+}
