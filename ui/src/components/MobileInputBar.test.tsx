@@ -382,8 +382,11 @@ describe('MobileInputBar staged attachment', () => {
     await waitFor(() => expect(screen.getByTestId('staged-image')).toBeTruthy())
   }
   const sendWithImage = async () => {
+    const before = vi.mocked(fetch).mock.calls.length
     await act(async () => {
       fireEvent.click(sendBtn())
+      // The image is read before the POST, so the delay a loaded run needs varies.
+      await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(before))
       await new Promise((r) => setTimeout(r, 20))
     })
   }
