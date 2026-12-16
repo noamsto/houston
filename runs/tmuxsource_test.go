@@ -413,3 +413,19 @@ func TestTmuxSourceModeIgnoresSuperPane(t *testing.T) {
 		t.Fatal("timed out waiting for a delta")
 	}
 }
+
+func TestDeltasFromTmuxSuperPaneInDispatcherWindowKeepsNoRepoData(t *testing.T) {
+	wins := []tmux.WindowOptions{{Session: "super", Window: 0, CrewName: dispatcherCrewName, GitRoot: "/r/tmux-og", Branch: "feat/x", PRNumber: "541", IssueID: "541"}}
+	panes := []tmux.PaneOptions{{PaneID: "%9", Target: "super:0", ClaudeStatus: "waiting", CrewRole: tmux.CrewRoleSuper}}
+	got := deltasFromTmux(wins, panes, func(root string) string { return filepath.Base(root) })
+	if len(got) != 1 {
+		t.Fatalf("deltas = %d, want 1", len(got))
+	}
+	r := got[0].Run
+	if r.Project != "" || r.Repo != "" || r.Worktree != "" || r.Branch != "" || r.PR != nil || r.Issue != nil {
+		t.Errorf("super run = %+v, want no repo, project, branch, issue or PR from its window", r)
+	}
+	if r.Role != RoleDispatcher || r.Crew == nil || r.Crew.Codename != dispatcherCrewName {
+		t.Errorf("super run = role %q crew %+v, want a dispatcher", r.Role, r.Crew)
+	}
+}

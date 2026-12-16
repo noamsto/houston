@@ -132,7 +132,7 @@ func newSuperEnv(t *testing.T) *superEnv {
 }
 
 func superPane(cwd string, panePID int) tmux.PaneOptions {
-	return tmux.PaneOptions{PaneID: "%9", Target: "super:0", CrewRole: tmux.CrewRoleSuper, Cwd: cwd, PanePID: panePID, ClaudeStatus: "idle 1 "}
+	return tmux.PaneOptions{PaneID: "%9", Target: "super:0", CrewRole: tmux.CrewRoleSuper, Cwd: cwd, StartPath: cwd, PanePID: panePID, ClaudeStatus: "idle 1 "}
 }
 
 func (e *superEnv) scanner() *CrewSource {
@@ -198,6 +198,27 @@ func TestScanFindsTheSuperPaneInAnyWindow(t *testing.T) {
 			t.Errorf("super pane = %+v, want no pin", d)
 		}
 	})
+}
+
+// The agent moves into repos as it works: discovery must follow the launch
+// folder, not the cwd, and the card must keep no project from that repo.
+func TestScanPinsTheSuperPaneWhoseCwdIsInsideARepo(t *testing.T) {
+	e := newSuperEnv(t)
+	repo := t.TempDir()
+	e.panes[0].Cwd = repo
+	e.wins[0].GitRoot, e.wins[0].Branch = repo, "feat/x"
+	e.wins[0].PRNumber = "541"
+	got := scanAt(t, e.scanner(), time.UnixMilli(busFixtureNow))
+	d := got["%9"]
+	if d.Crew == nil || !d.Crew.Super || d.Crew.Name != superCrewID {
+		t.Fatalf("super pane = %+v, want it pinned to %s", d, superCrewID)
+	}
+	if d.Project != "" || d.Repo != "" || d.PR != nil || d.Branch != "" {
+		t.Errorf("super pane keeps repo data %q/%q/%v/%q from its cwd", d.Project, d.Repo, d.PR, d.Branch)
+	}
+	if dirs := e.runner.listings(); !slices.Equal(dirs, []string{e.cwd}) {
+		t.Errorf("crew crews ran in %v, want the start path %s", dirs, e.cwd)
+	}
 }
 
 func TestScanNestsSuperWorkersFromTwoRepos(t *testing.T) {
@@ -329,8 +350,8 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 		e.panes = []tmux.PaneOptions{superPane(gone, superPanePID)}
 		s := e.scanner()
 		scanAt(t, s, t0)
-		if got := s.supers["%9"].err; got != "super pane cwd is missing: "+gone {
-			t.Errorf("err = %q, want the missing cwd named", got)
+		if got := s.supers["%9"].err; got != "super pane start path is missing: "+gone {
+			t.Errorf("err = %q, want the missing start path named", got)
 		}
 		if n := len(e.runner.listings()); n != 0 {
 			t.Errorf("crew crews ran %d times with no cwd, want 0", n)
