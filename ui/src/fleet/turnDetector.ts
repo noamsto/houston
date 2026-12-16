@@ -6,7 +6,7 @@
 
 /** Frames before this only seed the floor; a floor carried from the previous turn skips it. */
 export const CALIBRATE_MS = 300
-/** Voiced (and loud) for this long, without a dip, before a turn counts as speech: a click or a bump is shorter. */
+/** Voiced (and loud) for this long, dips under `DIP_MS` allowed, before a turn counts as speech: a click or a bump is shorter. */
 export const MIN_SPEECH_MS = 250
 /** Speech starts above `floor * ON_RATIO` and counts as quiet again below `floor * OFF_RATIO`. */
 export const ON_RATIO = 3
@@ -21,6 +21,8 @@ const RISE_IN_TURN_MS = 6000
 const FALL = 0.5
 /** A frame after a stall (a throttled timer) counts for no more than this, so one late frame is not a long speech. */
 const MAX_FRAME_MS = 100
+/** Voiced time carries over a dip this short (the gap between two words); a longer one starts the count again. */
+const DIP_MS = 300
 
 export type TurnEvent = 'quiet' | 'speech' | 'end'
 
@@ -50,6 +52,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
   let quietSince: number | undefined
   let heard = false
   let voicedMs = 0
+  let dipSince: number | undefined
 
   const follow = (level: number, dt: number) => {
     if (floor === undefined) return
@@ -77,6 +80,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     if (level >= on) {
       loudSince ??= at
       quietSince = undefined
+      dipSince = undefined
       if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
       if (at - loudSince >= RESEAT_MS) {
         floor = level
@@ -89,7 +93,8 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     loudSince = undefined
     follow(level, dt)
     if (!heard) {
-      voicedMs = 0
+      dipSince ??= at
+      if (at - dipSince >= DIP_MS) voicedMs = 0
       return 'quiet'
     }
     if (level >= off) {

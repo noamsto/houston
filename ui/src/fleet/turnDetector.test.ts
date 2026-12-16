@@ -107,4 +107,26 @@ describe('createTurnDetector', () => {
     feed(d, NOISE, 500, at)
     expect(d.voiceMs()).toBeLessThan(1100)
   })
+  it('hears syllabic speech whose bursts are short and separated by brief dips', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    // 200 ms voiced bursts with a 50 ms dip between them: words, not a held vowel.
+    for (let i = 0; i < 6; i++) {
+      for (let t = 0; t < 200; t += FRAME) d.push(SPEECH, at + t, true)
+      at += 200
+      d.push(NOISE, at, true)
+      at += FRAME
+    }
+    expect(d.heard()).toBe(true)
+  })
+  it('starts the voiced count again after a dip of 300 ms or more', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    for (let i = 0; i < 2; i++) {
+      for (let t = 0; t < 200; t += FRAME) d.push(SPEECH, at + t, true)
+      at += 200
+      at = feed(d, NOISE, 350, at).at
+    }
+    expect(d.heard()).toBe(false)
+  })
 })
