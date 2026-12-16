@@ -52,6 +52,8 @@ type SessionView struct {
 	OutputTokens   int         `json:"output_tokens"`
 	ContextUsed    int         `json:"context_used,omitempty"`  // latest assistant message: uncached + cached input
 	ContextLimit   int         `json:"context_limit,omitempty"` // 0 when the model's window is unknown
+	Model          string      `json:"model,omitempty"`         // latest assistant message's model id
+	Effort         string      `json:"effort,omitempty"`        // latest assistant message's recorded effort
 	SpendUSD       *float64    `json:"spend_usd,omitempty"`     // pi only: sum of recorded per-message cost
 	TranscriptPath string      `json:"transcript_path,omitempty"`
 	Agent          string      `json:"agent"`
@@ -676,6 +678,7 @@ func (s *Session) setTranscriptPath(p string) bool {
 	s.transcriptAt = 0
 	s.spend, s.maxCtx = nil, 0
 	s.view.ContextUsed, s.view.ContextLimit, s.view.SpendUSD = 0, 0, nil
+	s.view.Model, s.view.Effort = "", ""
 	s.resetTools()
 	s.transcriptPath = p
 	if s.chat != nil {
@@ -927,6 +930,8 @@ func viewSignature(v SessionView) string {
 	b.WriteByte('|')
 	b.WriteString(strconv.Itoa(v.ContextLimit))
 	b.WriteByte('|')
+	b.WriteString(v.Model + "\x00" + v.Effort)
+	b.WriteByte('|')
 	if v.SpendUSD != nil {
 		b.WriteString(strconv.FormatFloat(*v.SpendUSD, 'g', -1, 64))
 	}
@@ -1047,6 +1052,12 @@ func applyTranscriptEvent(s *Session, ev TranscriptEvent) {
 		s.maxCtx = max(s.maxCtx, ev.ContextTokens)
 		s.view.ContextUsed = ev.ContextTokens
 		s.view.ContextLimit = contextLimit(ev.Model, s.maxCtx)
+	}
+	if ev.Model != "" && ev.Model != syntheticModel {
+		if ev.Effort != "" || ev.Model != s.view.Model {
+			s.view.Effort = ev.Effort
+		}
+		s.view.Model = ev.Model
 	}
 	if ev.CostUSD != nil {
 		total := *ev.CostUSD

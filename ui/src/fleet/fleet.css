@@ -1716,3 +1716,24 @@ button.drive-transcript { width: 100%; }
   color: var(--text-faint); font: inherit; font-size: 12px; cursor: pointer;
 }
 .fleet-appearance button.on { background: var(--accent); color: var(--bg); font-weight: 600; }
+
+.model-chip {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px;
+  color: var(--text-secondary); font-size: 12px; font-family: var(--font-mono);
+}
+button.model-chip { cursor: pointer; min-height: 32px; }
+.model-chip.readonly { color: var(--text-faint); }
+.model-sheet {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 10px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px;
+}
+.model-sheet-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.model-sheet-option {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: 12px;
+  color: var(--text-secondary); font-size: 14px; font-family: var(--font-mono); cursor: pointer;
+}
+.model-sheet-option[aria-pressed='true'] { border-color: var(--text-secondary); color: var(--text-primary, inherit); }
+.model-sheet-option:disabled { opacity: 0.5; cursor: default; }
+.model-sheet-note, .model-sheet-error { margin: 0; font-size: 13px; color: var(--text-secondary); }

@@ -151,6 +151,8 @@ export interface Run {
   question?: Question
   tokens: Tokens
   context?: ContextUsage // Claude Code and pi: how full the context window is
+  model?: string // latest assistant message's model id, from the transcript
+  effort?: string // Claude only: the effort that message recorded
   spend_usd?: number // pi only: sum of the cost pi recorded per message
   background?: BackgroundTask[] // outstanding background shells/monitors (Claude only)
   started_at?: number // unix seconds the run was first seen; never changes while it lives (`since` is when its current state began)

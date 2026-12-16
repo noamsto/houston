@@ -397,7 +397,7 @@ const unknownOutcome = "peer did not answer in time — it may still be running;
 // from the request may answer "may still be running".
 func TestForwardRouteModes(t *testing.T) {
 	routes := map[string]peerRoute{
-		"terminal": fwdTerminal, "input": fwdInput, "answer": fwdAnswer, "prompt": fwdPrompt, "pending-input": fwdPendingInput,
+		"terminal": fwdTerminal, "input": fwdInput, "model": fwdModel, "answer": fwdAnswer, "prompt": fwdPrompt, "pending-input": fwdPendingInput,
 		"chat": fwdChat, "chat/stream": fwdChatStream, "chat/tool": fwdChatTool, "reply": fwdReply,
 		"media": fwdMedia, "media/<id>/<variant>": fwdMediaFile,
 		"crew/feed": fwdCrewFeed, "crew/feed/stream": fwdCrewFeedStream, "restart": fwdRestart, "close": fwdClose,

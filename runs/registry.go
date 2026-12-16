@@ -462,6 +462,7 @@ type signature struct {
 	background string
 
 	ctxUsed, ctxLimit int
+	model, effort     string
 	spend             float64
 
 	startedAt int64
@@ -508,6 +509,7 @@ func runSignature(r Run) signature {
 	if r.Context != nil {
 		s.ctxUsed, s.ctxLimit = r.Context.Used, r.Context.Limit
 	}
+	s.model, s.effort = r.Model, r.Effort
 	if r.SpendUSD != nil {
 		s.spend = *r.SpendUSD
 	}
@@ -771,6 +773,12 @@ func mergeInto(dst *Run, src Run) {
 	}
 	if src.Context != nil {
 		dst.Context = src.Context
+	}
+	if src.Model != "" {
+		dst.Model = src.Model
+		if src.Effort != "" {
+			dst.Effort = src.Effort
+		}
 	}
 	if src.SpendUSD != nil {
 		dst.SpendUSD = src.SpendUSD

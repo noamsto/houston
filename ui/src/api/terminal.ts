@@ -106,3 +106,14 @@ const imageSendTimeoutMs = 60000
 export function sendImages(a: TerminalAddress, text: string, images: TerminalImage[], opts?: SendOpts): Promise<string | null> {
   return runInput(a.id, { type: 'image', text, images, ...(opts?.clearFirst ? { clear_first: true } : {}) }, longSendTimeout, imageSendTimeoutMs)
 }
+
+export type ModelSetting = { model: string } | { effort: string }
+
+// Switches a Claude run's model or effort; the server types the slash command
+// only into an idle, empty prompt and answers 409 otherwise.
+export function sendModelSetting(a: TerminalAddress, setting: ModelSetting): Promise<string | null> {
+  return request(`/api/runs/${encodeURIComponent(a.id)}/model`, {
+    body: JSON.stringify(setting),
+    headers: { 'Content-Type': 'application/json' },
+  })
+}

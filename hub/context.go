@@ -2,6 +2,10 @@ package hub
 
 import "strings"
 
+// syntheticModel is the model id Claude Code stamps on messages it wrote itself
+// (an interrupt notice), which say nothing about the session's model.
+const syntheticModel = "<synthetic>"
+
 const (
 	contextWindow   = 200_000
 	contextWindow1M = 1_000_000

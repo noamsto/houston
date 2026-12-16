@@ -47,7 +47,11 @@ type Run struct {
 	// Context and SpendUSD come from the transcript. SpendUSD is pi only: it
 	// is the sum of the cost pi recorded per message, and nothing is priced
 	// for other engines.
-	Context  *Context `json:"context,omitempty"`
+	Context *Context `json:"context,omitempty"`
+	// Model and Effort are the latest assistant message's, as the transcript
+	// recorded them. Effort is Claude only.
+	Model    string   `json:"model,omitempty"`
+	Effort   string   `json:"effort,omitempty"`
 	SpendUSD *float64 `json:"spend_usd,omitempty"`
 
 	// Background lists the background shells and monitors a Claude Code run
