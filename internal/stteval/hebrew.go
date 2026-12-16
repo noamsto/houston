@@ -59,9 +59,14 @@ func AppendHebrewClips(ctx context.Context, dir string, g *speech.Gemini, ttsMod
 	if err != nil {
 		return nil, err
 	}
-	m.Clips = slices.DeleteFunc(m.Clips, func(c Clip) bool { return c.ID != "" && c.ID[0] == 'h' })
+	prompts := HebrewPrompts()
+	ours := make(map[string]bool, 2*len(prompts))
+	for _, spec := range prompts {
+		ours[spec.ID], ours[spec.ID+"-noisy"] = true, true
+	}
+	m.Clips = slices.DeleteFunc(m.Clips, func(c Clip) bool { return ours[c.ID] })
 
-	for idx, spec := range HebrewPrompts() {
+	for idx, spec := range prompts {
 		cleanFile := spec.ID + ".wav"
 		cleanPath := filepath.Join(dir, cleanFile)
 		wav, err := os.ReadFile(cleanPath) //nolint:gosec // G304: caller-supplied corpus dir

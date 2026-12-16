@@ -199,7 +199,7 @@ type BackendSummary struct {
 // FormatMarkdown renders a Markdown comparison table across backend summaries.
 func FormatMarkdown(summaries []BackendSummary) string {
 	hasLive := slices.ContainsFunc(summaries, func(s BackendSummary) bool { return s.Kind == "live" })
-	if slices.ContainsFunc(summaries, func(s BackendSummary) bool { return s.HebrewTotal > 0 }) {
+	if !hasLive && slices.ContainsFunc(summaries, func(s BackendSummary) bool { return s.HebrewTotal > 0 }) {
 		return formatHebrewMarkdown(summaries)
 	}
 	var b strings.Builder

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/noamsto/houston/speech"
 )
 
 func TestHebrewPromptsAreScoreable(t *testing.T) {
@@ -95,5 +97,40 @@ func TestEvaluateCountsHebrewTerms(t *testing.T) {
 	}
 	if got := sums[0].Results[0]; got.HebrewHits != 1 || got.HebrewTotal != 2 {
 		t.Errorf("clip hebrew = %d/%d, want 1/2", got.HebrewHits, got.HebrewTotal)
+	}
+}
+
+func TestAppendHebrewClipsIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	wav := buildTestWAV(24000, 2400, func(i int) int16 { return int16(i % 200) })
+	for _, p := range HebrewPrompts() {
+		if err := os.WriteFile(filepath.Join(dir, p.ID+".wav"), wav, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := &Manifest{Version: 1, Clips: []Clip{{ID: "p01", File: "p01.wav", Text: "x"}}}
+	if err := SaveManifest(filepath.Join(dir, "manifest.json"), base); err != nil {
+		t.Fatal(err)
+	}
+	g := speech.NewGemini("http://127.0.0.1:1/unused", "k", time.Second)
+	var m *Manifest
+	for range 2 {
+		var err error
+		if m, err = AppendHebrewClips(t.Context(), dir, g, "tts", "voice", 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := 1 + len(HebrewPrompts()) + len(HebrewNoisyIndices)
+	if len(m.Clips) != want || m.Clips[0].ID != "p01" {
+		t.Fatalf("clips = %d (first %s), want %d starting with p01", len(m.Clips), m.Clips[0].ID, want)
+	}
+	noisy := 0
+	for _, c := range m.Clips {
+		if c.Noisy {
+			noisy++
+		}
+	}
+	if noisy != 2 {
+		t.Errorf("noisy clips = %d, want 2", noisy)
 	}
 }
