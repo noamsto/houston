@@ -91,3 +91,19 @@ func TestContextLimitDroppedForGoodAfterPassingWindow(t *testing.T) {
 		t.Errorf("used=%d limit=%d, want 30000 and no limit", s.view.ContextUsed, s.view.ContextLimit)
 	}
 }
+
+func TestModelAndEffortFollowTheLatestAssistantMessage(t *testing.T) {
+	line := `{"type":"assistant","effort":"high","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":5,"output_tokens":1}}}`
+	evs := parseLine(line, 0)
+	s := &Session{}
+	for _, ev := range evs {
+		applyTranscriptEvent(s, ev)
+	}
+	if s.view.Model != "claude-opus-5-5" || s.view.Effort != "high" {
+		t.Fatalf("model=%q effort=%q", s.view.Model, s.view.Effort)
+	}
+	applyTranscriptEvent(s, TranscriptEvent{Model: syntheticModel, ContextTokens: 1})
+	if s.view.Model != "claude-opus-5-5" {
+		t.Errorf("a synthetic message replaced the model: %q", s.view.Model)
+	}
+}

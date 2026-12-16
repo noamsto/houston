@@ -4,6 +4,7 @@ import { agoLabel } from './format'
 import { ReplyComposer } from './ReplyComposer'
 import { switchRunTab } from './nav'
 import { isFresh, needsYou } from './staleness'
+import { ModelChip } from './ModelChip'
 
 type Task = NonNullable<Run['background']>[number]
 
@@ -105,6 +106,7 @@ export function RunStatusStrip({ run, now }: { run: Run; now: number }) {
           <span>{agoLabel(run.updated_at, now)}</span>
         </span>
       </div>
+      {run.model && <ModelChip run={run} />}
       {(run.context || run.spend_usd !== undefined) && <ContextMeter context={run.context} spend={run.spend_usd} />}
       {!!run.background?.length && <BackgroundTasks tasks={run.background} now={now} />}
       {crew && (crewInfo || detail || (crew.codename && run.role !== 'dispatcher')) && (

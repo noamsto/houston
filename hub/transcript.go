@@ -56,7 +56,9 @@ type TranscriptEvent struct {
 	// message that carries usage. ContextTokens is everything the model read
 	// for that message (uncached + cached input); CostUSD is pi's recorded
 	// per-message cost, nil for engines that record none.
-	Model         string
+	Model string
+	// Effort is the reasoning effort Claude Code recorded on the message.
+	Effort        string
 	ContextTokens int
 	CostUSD       *float64
 
@@ -82,6 +84,7 @@ type jsonlRecord struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
 	IsMeta    bool            `json:"isMeta,omitempty"`
+	Effort    string          `json:"effort,omitempty"`
 
 	// queue-operation records carry the queued text as a bare string.
 	Operation string          `json:"operation,omitempty"`
@@ -264,6 +267,7 @@ func parseLine(line string, offset int64) []TranscriptEvent {
 		last.CacheWriteTokens = u.CacheCreationInputTokens + u.PiCacheWrite
 		last.ContextTokens = last.InputTokens + last.CacheReadTokens + last.CacheWriteTokens
 		last.Model = rec.Message.Model
+		last.Effort = rec.Effort
 		if u.PiCost != nil {
 			last.CostUSD = u.PiCost.Total
 		}

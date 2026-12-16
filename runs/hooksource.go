@@ -479,6 +479,7 @@ func runFromSessionView(v hub.SessionView, project string) (string, Run) {
 		r.Context = &Context{Used: v.ContextUsed, Limit: v.ContextLimit}
 	}
 	r.SpendUSD = v.SpendUSD
+	r.Model, r.Effort = v.Model, v.Effort
 	for _, c := range v.Trail {
 		r.Activity.Trail = append(r.Activity.Trail, TrailChip{
 			Tool: c.Tool, Hint: c.Hint, Done: c.Done, IsError: c.IsError,
