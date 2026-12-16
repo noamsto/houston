@@ -6,8 +6,8 @@
 
 /** Frames before this only seed the floor; a floor carried from the previous turn skips it. */
 export const CALIBRATE_MS = 300
-/** Loud for this long, without a dip, before a turn counts as speech: a click or a bump is shorter. */
-export const MIN_SPEECH_MS = 150
+/** Voiced (and loud) for this long, without a dip, before a turn counts as speech: a click or a bump is shorter. */
+export const MIN_SPEECH_MS = 250
 /** Speech starts above `floor * ON_RATIO` and counts as quiet again below `floor * OFF_RATIO`. */
 export const ON_RATIO = 3
 export const OFF_RATIO = 2
@@ -19,15 +19,20 @@ export const RESEAT_MS = 6000
 const RISE_MS = 2000
 const RISE_IN_TURN_MS = 6000
 const FALL = 0.5
+/** A frame after a stall (a throttled timer) counts for no more than this, so one late frame is not a long speech. */
+const MAX_FRAME_MS = 100
 
 export type TurnEvent = 'quiet' | 'speech' | 'end'
 
 export interface TurnDetector {
-  push(level: number, atMs: number): TurnEvent
+  /** `voiced` is whether the frame's spectrum looks like a voice; undefined (unknown) counts as voiced. */
+  push(level: number, atMs: number, voiced?: boolean): TurnEvent
   /** The noise floor, to carry into the next turn of the same conversation; undefined while calibrating. */
   floor(): number | undefined
   /** Speech has been heard in this turn. */
   heard(): boolean
+  /** How long voiced speech has been heard in this turn, for judging a transcript of it. */
+  voiceMs(): number
 }
 
 export function createTurnDetector(opts: { endSilenceMs: number; floor?: number; onRatio?: number; minSpeechMs?: number; fall?: number; minLevel?: number }): TurnDetector {
@@ -44,6 +49,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
   let loudSince: number | undefined
   let quietSince: number | undefined
   let heard = false
+  let voicedMs = 0
 
   const follow = (level: number, dt: number) => {
     if (floor === undefined) return
@@ -54,7 +60,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     floor += (level - floor) * (1 - Math.exp(-dt / (heard ? RISE_IN_TURN_MS : RISE_MS)))
   }
 
-  const push = (level: number, at: number): TurnEvent => {
+  const push = (level: number, at: number, voiced?: boolean): TurnEvent => {
     start ??= at
     const dt = Math.max(0, at - last)
     last = at
@@ -71,24 +77,29 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     if (level >= on) {
       loudSince ??= at
       quietSince = undefined
+      if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
       if (at - loudSince >= RESEAT_MS) {
         floor = level
         loudSince = undefined
         return heard ? 'speech' : 'quiet'
       }
-      if (!heard && at - loudSince >= minSpeechMs) heard = true
+      if (!heard && voicedMs >= minSpeechMs) heard = true
       return heard ? 'speech' : 'quiet'
     }
     loudSince = undefined
     follow(level, dt)
-    if (!heard) return 'quiet'
+    if (!heard) {
+      voicedMs = 0
+      return 'quiet'
+    }
     if (level >= off) {
       quietSince = undefined
+      if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
       return 'speech'
     }
     quietSince ??= at
     return at - quietSince >= opts.endSilenceMs ? 'end' : 'speech'
   }
 
-  return { push, floor: () => (calibrated ? floor : undefined), heard: () => heard }
+  return { push, floor: () => (calibrated ? floor : undefined), heard: () => heard, voiceMs: () => voicedMs }
 }

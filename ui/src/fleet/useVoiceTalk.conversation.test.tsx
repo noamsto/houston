@@ -202,6 +202,21 @@ describe('hands-free conversation', () => {
     expect(onSend).toHaveBeenCalledWith('[voice] merge the pull request')
   })
 
+  it('drops a hallucinated transcript, says so, sends nothing and keeps listening', async () => {
+    const onSend = vi.fn<(text: string) => Promise<string | null>>(() => Promise.resolve(null))
+    setup({ onSend })
+    await listen()
+    await speak()
+    await tick(2100)
+    await deliver('Thank you.')
+    expect(screen.getByText("Didn't catch that")).toBeTruthy()
+    expect(vi.mocked(readPendingInput)).not.toHaveBeenCalled()
+    await tick(REOPEN_MS)
+    expect(voice.snap.listening).toBe(true)
+    await tick(5000)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('keeps a pause shorter than the threshold inside the same turn', async () => {
     setup()
     await listen()
@@ -481,7 +496,9 @@ describe('hands-free conversation', () => {
       await tick(300)
       expect(n.interrupt).toHaveBeenCalledTimes(1)
       expect(voice.snap.listening).toBe(true)
-      expect(track.stop).toHaveBeenCalled()
+      // The conversation's one stream stays open for the turn and the next barge-in watch.
+      expect(track.stop).not.toHaveBeenCalled()
+      expect(getUserMedia).toHaveBeenCalledTimes(1)
     })
 
     it('never resumes the interrupted reply after the new turn is sent', async () => {
@@ -524,10 +541,27 @@ describe('hands-free conversation', () => {
       expect(voice.snap.listening).toBe(false)
     })
 
-    it('listens only while a reply plays, and lets go of the mic when it ends', async () => {
+    it('listens only while a reply plays, and keeps the one mic stream until the mode ends', async () => {
       const view = await startPlaying()
       expect(getUserMedia).toHaveBeenCalledTimes(1)
       view.update({ narration: narration() })
+      await tick(0)
+      expect(track.stop).not.toHaveBeenCalled()
+      fireEvent.click(conversation())
+      await tick(0)
+      expect(track.stop).toHaveBeenCalled()
+    })
+
+    it('reuses one stream across barge-in watches and releases it when the app is hidden', async () => {
+      const n = playing()
+      const view = await startPlaying(n)
+      view.update({ narration: narration() })
+      await tick(0)
+      view.update({ narration: n })
+      await tick(0)
+      expect(getUserMedia).toHaveBeenCalledTimes(1)
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
       await tick(0)
       expect(track.stop).toHaveBeenCalled()
     })

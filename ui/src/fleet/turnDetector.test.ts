@@ -84,4 +84,27 @@ describe('createTurnDetector', () => {
     feed(d, NOISE, CALIBRATE_MS + FRAME, FRAME)
     expect(d.floor()).toBeCloseTo(NOISE)
   })
+
+  it('starts no turn on loud frames that are not voiced, however long', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    // Bumps: loud, 500 ms, unvoiced; then steady rumble that is louder than the floor.
+    for (let t = 0; t < 500; t += FRAME) expect(d.push(SPEECH, at + t, false)).toBe('quiet')
+    at += 500
+    at = feed(d, NOISE, 1000, at).at
+    for (let t = 0; t < 4000; t += FRAME) expect(d.push(SPEECH, at + t, false)).toBe('quiet')
+    expect(d.heard()).toBe(false)
+  })
+
+  it('counts voiced frames toward speech and reports how long the voice lasted', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    const events: TurnEvent[] = []
+    for (let t = 0; t < 1000; t += FRAME) events.push(d.push(SPEECH, at + t, true))
+    expect(events).toContain('speech')
+    expect(d.voiceMs()).toBeGreaterThanOrEqual(900)
+    at += 1000
+    feed(d, NOISE, 500, at)
+    expect(d.voiceMs()).toBeLessThan(1100)
+  })
 })
