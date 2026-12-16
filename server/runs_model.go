@@ -17,9 +17,8 @@ const maxModelBody = 1 << 10
 // `/model <alias>` and `/effort <level>` arguments; a client string never
 // reaches the pane unless it is one of these.
 var (
-	modelAliases  = []string{"opus", "sonnet", "fable"}
-	effortLevels  = []string{"low", "medium", "high", "xhigh"}
-	modelCmdPlain = map[string]string{"model": "/model ", "effort": "/effort "}
+	modelAliases = []string{"opus", "sonnet", "fable"}
+	effortLevels = []string{"low", "medium", "high", "xhigh"}
 )
 
 type runModelRequest struct {
@@ -32,9 +31,9 @@ type runModelRequest struct {
 func (m runModelRequest) command() string {
 	switch {
 	case m.Model != "" && m.Effort == "" && slices.Contains(modelAliases, m.Model):
-		return modelCmdPlain["model"] + m.Model
+		return "/model " + m.Model
 	case m.Effort != "" && m.Model == "" && slices.Contains(effortLevels, m.Effort):
-		return modelCmdPlain["effort"] + m.Effort
+		return "/effort " + m.Effort
 	}
 	return ""
 }
