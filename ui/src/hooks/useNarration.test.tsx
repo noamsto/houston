@@ -509,7 +509,7 @@ describe('useNarration replies that land around a recording', () => {
 })
 
 describe('useNarration identity changes', () => {
-  it('a same-pane handoff keeps the clip playing and the queue, and narrates the successor’s replies', async () => {
+  it('a same-pane handoff lets the clip finish, drops replies named by the old epoch, and narrates the successor’s', async () => {
     const m = mount()
     act(() => m.result.current.toggleListen())
     m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
@@ -526,14 +526,13 @@ describe('useNarration identity changes', () => {
     expect(m.result.current.listening).toBe(true)
     expect(ids(player())).toEqual(['a'])
 
-    // The clip in progress finishes, then the reply queued before the handoff, under its own epoch.
+    // The clip in progress finishes untouched; 'b' (old epoch) is not requested, 'b2' is.
     await finishPlay(player())
-    expect(player().play).toHaveBeenLastCalledWith({ id: 'b', epoch: 'e1', seq: 2 })
-    await finishPlay(player())
+    expect(ids(player())).toEqual(['a', 'b2'])
     expect(player().play).toHaveBeenLastCalledWith({ id: 'b2', epoch: 'e2', seq: 6 })
   })
 
-  it('an epoch change with no handoff still stops playback and clears the queue', async () => {
+  it('an epoch change after the handoff window expires still stops playback and clears the queue', async () => {
     const m = mount()
     act(() => m.result.current.toggleListen())
     m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })

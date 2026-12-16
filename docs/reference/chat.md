@@ -129,9 +129,10 @@ narration reads them, while the composer still types into the live pane.
   marker loaded and nothing earlier to load (`more`). A non-super dispatcher's handoff is not stitched
   (its prompt names no crew), so it keeps the link.
 - **Narration across a handoff**: `useNarration` takes the run's `continued_from`; the first epoch change
-  within a minute of it changing is the successor's thread arriving, and carries the clip playing and
-  the queue over (each queued reply keeps the epoch it was read under, since seqs differ per epoch).
-  Any other epoch change still stops and clears.
+  within a minute of it changing is the successor's thread arriving. The clip playing is not stopped and
+  auto-narration carries on with the successor's replies. Replies still queued behind the clip are
+  dropped: they are named by the old epoch's seqs and `/chat/speech` answers 409 `chat restarted` for
+  them. Any other epoch change still stops and clears.
 - **Chain source** (`server/chat_chain.go`): scan the live session's transcript directory (the
   parent of the hub's `Session.transcriptPath`) for `*.jsonl` files whose **first user turn** opens
   with the launcher's fixed handoff prompt `Handoff: you are a fresh dispatcher session for crew

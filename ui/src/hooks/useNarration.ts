@@ -12,12 +12,6 @@ const BUSY_RECHECK_MS = 1000
 // session's thread arriving rather than a reset of the one that was playing.
 const HANDOFF_EPOCH_MS = 60_000
 
-interface Queued {
-  item: AssistantItem
-  // The epoch the item was read under: its seq means nothing under another one.
-  epoch: string
-}
-
 interface Options {
   enabled: boolean
   runId: string
@@ -61,7 +55,7 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
   const listening = enabled && (listeningState || forced === true)
   const state = useSyncExternalStore(player.subscribe, player.getState)
 
-  const queue = useRef<Queued[]>([])
+  const queue = useRef<AssistantItem[]>([])
   const narrated = useRef(new Map<string, Set<string>>())
   const sinceSeq = useRef(0)
   const holdRef = useRef(hold)
@@ -94,8 +88,9 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
   useEffect(() => () => player.dispose(), [player])
 
   // A same-pane handoff swaps the thread (a new epoch and seq axis) under the same run. The clip
-  // playing and the replies queued behind it belong to the owner's session, not to the old
-  // thread, so the first epoch change after one carries them over.
+  // playing is the owner's, not the old thread's, so the first epoch change after one lets it
+  // finish. Replies queued behind it are named by the old epoch's seqs, which the server now
+  // refuses, so they are dropped; the successor's replies queue under the new epoch.
   const lastHandoff = useRef(handoff)
   const handoffUntil = useRef(0)
   useEffect(() => {
@@ -106,13 +101,19 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
 
   useEffect(() => clearQueue, [enabled, player, clearQueue])
 
+  // A pump that outlives a handoff must name what it plays under the epoch now served.
+  const epochRef = useRef(epoch)
   const lastEpoch = useRef<string | null>(null)
   useEffect(() => {
     const carried = lastEpoch.current !== null && epoch !== null && lastEpoch.current !== epoch && Date.now() < handoffUntil.current
     lastEpoch.current = epoch
+    epochRef.current = epoch
     sinceSeq.current = 0
     if (carried) {
       handoffUntil.current = 0
+      queue.current = []
+      interimIds.current.clear()
+      setWaiting(0)
       return
     }
     clearQueue()
@@ -121,13 +122,13 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
   }, [enabled, epoch, player, clearQueue])
 
   const pump = useCallback(
-    async (force = false) => {
+    async (ep: string, force = false) => {
       if (pumping.current || (holdRef.current && !force)) return
       pumping.current = true
       const gen = generation.current
       for (let next = queue.current.shift(); next; next = holdRef.current ? undefined : queue.current.shift()) {
         setWaiting(queue.current.length)
-        await player.play({ id: next.item.id, epoch: next.epoch, seq: next.item.seq })
+        await player.play({ id: next.id, epoch: epochRef.current ?? ep, seq: next.seq })
         if (gen !== generation.current) return
         if (player.getState().phase !== 'error') quietSince.current = Date.now()
       }
@@ -139,7 +140,7 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
   // A final reply never waits behind an interim note that has not started: drop the queued ones and cut one still loading.
   const dropInterim = useCallback((seen: Set<string>) => {
     for (const item of interimCandidates(itemsRef.current, liveIdsRef.current, seen, sinceSeq.current)) seen.add(item.id)
-    queue.current = queue.current.filter((q) => !interimIds.current.has(q.item.id))
+    queue.current = queue.current.filter((q) => !interimIds.current.has(q.id))
     const { id, phase } = player.getState()
     if (id !== null && phase === 'loading' && interimIds.current.has(id)) {
       generation.current++
@@ -159,10 +160,10 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
       if (finals.length > 0) dropInterim(seen)
       for (const item of finals) {
         seen.add(item.id)
-        queue.current.push({ item, epoch })
+        queue.current.push(item)
       }
       setWaiting(queue.current.length)
-      void pump()
+      void pump(epoch)
     }, SETTLE_MS)
     return () => clearTimeout(timer)
   }, [items, liveIds, runState, listening, epoch, pump, dropInterim])
@@ -196,9 +197,9 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
       if (!newest) return
       for (const note of notes) seen.add(note.id)
       interimIds.current.add(newest.id)
-      queue.current.push({ item: newest, epoch: ep })
+      queue.current.push(newest)
       setWaiting(queue.current.length)
-      void pump()
+      void pump(ep)
     }
     if (interimCandidates(items, liveIds, narrated.current.get(ep) ?? new Set(), sinceSeq.current).length > 0) {
       arm(Math.max(0, quietSince.current + QUIET_MS - Date.now()))
@@ -209,7 +210,7 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
   // The hold ending is what starts what queued behind it, even while the next turn already works.
   useEffect(() => {
     if (hold || !listening || epoch === null || queue.current.length === 0) return
-    void pump()
+    void pump(epoch)
   }, [hold, listening, epoch, pump])
 
   // Entering forced listening speaks only replies that arrive afterwards, and re-bumps after the
@@ -227,12 +228,12 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
     // Restarting the pump replaces the running clip; the old pump sees the new generation and returns.
     generation.current++
     pumping.current = false
-    queue.current = [{ item, epoch }, ...queue.current.filter((q) => q.item.id !== item.id)]
+    queue.current = [item, ...queue.current.filter((q) => q.id !== item.id)]
     setWaiting(queue.current.length)
     let seen = narrated.current.get(epoch)
     if (!seen) narrated.current.set(epoch, (seen = new Set()))
     seen.add(item.id)
-    void pump()
+    void pump(epoch)
   }
 
   const stop = () => {
@@ -247,7 +248,7 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
     generation.current++
     pumping.current = false
     player.stop()
-    void pump(true)
+    void pump(epoch, true)
   }
 
   // `stop` is re-created every render, so listing it would re-run this effect on every
