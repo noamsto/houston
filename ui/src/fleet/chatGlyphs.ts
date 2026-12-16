@@ -1,28 +1,29 @@
-// Monochrome text glyphs only: none of these codepoints has an emoji
-// presentation, and none needs a Nerd Font the phone won't have.
+// Tool-kind and status marks as icon names (`components/icons.tsx`): no text glyph
+// draws the same on every platform.
+import type { IconName } from '../components/icons'
 
 export const TOOL_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'other'] as const
 export type ToolKind = (typeof TOOL_KINDS)[number]
 
-export const KIND_GLYPH: Record<ToolKind, string> = {
-  read: '▤',
-  edit: '⎀',
-  delete: '⌫',
-  move: '⇄',
-  search: '⌕',
-  execute: '❯',
-  think: '∴',
-  fetch: '⇣',
-  other: '◇',
+export const KIND_ICON: Record<ToolKind, IconName> = {
+  read: 'read',
+  edit: 'edit',
+  delete: 'delete',
+  move: 'move',
+  search: 'search',
+  execute: 'execute',
+  think: 'think',
+  fetch: 'fetch',
+  other: 'diamond',
 }
 
-export function kindGlyph(kind: string | undefined): string {
-  return KIND_GLYPH[TOOL_KINDS.find((k) => k === kind) ?? 'other']
+export function kindIcon(kind: string | undefined): IconName {
+  return KIND_ICON[TOOL_KINDS.find((k) => k === kind) ?? 'other']
 }
 
-export function statusGlyph(status: string | undefined): string | undefined {
-  if (status === 'completed') return '✓'
-  if (status === 'failed') return '✗'
-  if (status === 'pending' || status === 'in_progress') return '◌'
+export function statusIcon(status: string | undefined): IconName | undefined {
+  if (status === 'completed') return 'check'
+  if (status === 'failed') return 'failed'
+  if (status === 'pending' || status === 'in_progress') return 'pending'
   return undefined
 }

@@ -290,7 +290,7 @@ describe('ChatTab', () => {
     expect(Array.from(rows).map((r) => r.querySelector('.chat-tool-name')?.textContent)).toEqual(['Read', 'Read', 'Edit'])
   })
 
-  it('prefixes tool rows with aria-hidden kind glyphs and marks a failed call with ✗', async () => {
+  it('prefixes tool rows with aria-hidden kind icons and marks a failed call with a failed icon', async () => {
     const { container } = await renderReady({}, {
       page: page('e1', [
         toolCall('t1', 1, 'Read', { kind: 'read' }),
@@ -301,19 +301,19 @@ describe('ChatTab', () => {
     })
 
     const toggle = screen.getByRole('button', { name: 'Read ×2 · Bash · Mystery' })
-    expect(toggle.textContent).toBe('▤Read ×2 · ❯Bash✗ · ◇Mystery')
-    const hidden = Array.from(toggle.querySelectorAll('[aria-hidden="true"]')).map((el) => el.textContent)
-    expect(hidden).toEqual(['▤', '❯', '✗', '◇'])
+    expect(toggle.textContent).toBe('Read ×2 · Bash · Mystery')
+    const hidden = Array.from(toggle.querySelectorAll('svg[aria-hidden="true"]')).map((el) => el.getAttribute('data-icon'))
+    expect(hidden).toEqual(['read', 'execute', 'failed', 'diamond'])
 
     fireEvent.click(toggle)
     const calls = within(container.querySelector('.chat-tools-calls')!)
     const failedRow = calls.getByRole('button', { name: 'Bash failed' })
-    expect(failedRow.querySelector('.chat-tool-kind')?.textContent).toBe('❯')
+    expect(failedRow.querySelector('.chat-tool-kind svg')?.getAttribute('data-icon')).toBe('execute')
     const status = failedRow.querySelector('.chat-tool-status')!
     expect(status.getAttribute('data-status')).toBe('failed')
-    expect(status.querySelector('[aria-hidden="true"]')?.textContent).toBe('✗')
-    expect(calls.getAllByRole('button', { name: 'Read completed' })[0].querySelector('.chat-tool-status [aria-hidden="true"]')?.textContent).toBe('✓')
-    expect(calls.getByRole('button', { name: 'Mystery in_progress' }).querySelector('.chat-tool-status [aria-hidden="true"]')?.textContent).toBe('◌')
+    expect(status.querySelector('svg[aria-hidden="true"]')?.getAttribute('data-icon')).toBe('failed')
+    expect(calls.getAllByRole('button', { name: 'Read completed' })[0].querySelector('.chat-tool-status svg')?.getAttribute('data-icon')).toBe('check')
+    expect(calls.getByRole('button', { name: 'Mystery in_progress' }).querySelector('.chat-tool-status svg')?.getAttribute('data-icon')).toBe('pending')
   })
 
   it('gives the subagent tag, divider and working line aria-hidden glyphs', async () => {
@@ -325,15 +325,15 @@ describe('ChatTab', () => {
     })
 
     const divider = container.querySelector('[data-id="d1"]')!
-    expect(divider.querySelector('[aria-hidden="true"]')?.textContent).toBe('✦')
+    expect(divider.querySelector('svg[aria-hidden="true"]')?.getAttribute('data-icon')).toBe('sparkle')
 
     fireEvent.click(screen.getByRole('button', { name: 'Task' }))
     const row = within(container.querySelector('.chat-tools-calls')!).getByRole('button', { name: 'Task completed subagent' })
-    expect(row.querySelector('.chat-tool-subagent [aria-hidden="true"]')?.textContent).toBe('⑂')
+    expect(row.querySelector('.chat-tool-subagent svg[aria-hidden="true"]')?.getAttribute('data-icon')).toBe('fork')
 
     const working = container.querySelector('.chat-working')!
     expect(working.querySelector('.chat-working-dot')?.getAttribute('aria-hidden')).toBe('true')
-    expect(working.textContent).toBe('●working…')
+    expect(working.textContent).toBe('working…')
   })
 
   it('fetches and shows a diff when an edit call is tapped', async () => {
@@ -2616,6 +2616,19 @@ describe('narration', () => {
       expect(actions?.querySelector('[aria-label="Attach image"]')).not.toBeNull()
       fireEvent.click(toggle)
       expect(screen.getByRole('dialog', { name: 'Driving mode' })).toBeTruthy()
+    })
+
+    it('draws every button in the composer and the driving view with svg icons, no emoji', async () => {
+      speech.enabled = true
+      await renderReady(superRun, { page: page('e1', turn) })
+      const emoji = /\p{Extended_Pictographic}/u
+      const buttonsText = () => Array.from(document.querySelectorAll('button')).map((b) => b.textContent ?? '')
+      expect(buttonsText().filter((t) => emoji.test(t))).toEqual([])
+      expect(document.querySelector('.chat-composer button svg[data-icon]')).not.toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+      const dialog = screen.getByRole('dialog', { name: 'Driving mode' })
+      expect(Array.from(dialog.querySelectorAll('button')).some((b) => emoji.test(b.textContent ?? ''))).toBe(false)
+      expect(dialog.querySelector('.drive-talk svg[data-icon="mic"]')).not.toBeNull()
     })
 
     it('stays in driving mode when a same-pane successor session replaces the run’s session', async () => {

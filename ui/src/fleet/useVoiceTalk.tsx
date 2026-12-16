@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Run } from '../api/runs'
 import { readPendingInput } from '../api/terminal'
@@ -780,7 +781,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         aria-pressed={narration.listening}
         onClick={narration.toggleListen}
       >
-        <span aria-hidden="true">🔊</span>
+        <Icon name="speaker" size={22} />
       </button>
     ),
     talk: (
@@ -811,7 +812,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
           press()
         }}
       >
-        <span aria-hidden="true">🎤</span>
+        <Icon name="mic" size={22} />
       </button>
     ),
     panel: (
@@ -862,7 +863,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
         disabled={!run.caps.terminal || questionMode || (!conversationOn && stage !== 'none' && stage !== 'handed-off')}
         onClick={toggleConversation}
       >
-        <span aria-hidden="true">🗣</span>
+        <Icon name="talk" size={22} />
       </button>
     ),
     mechanics,
