@@ -38,6 +38,12 @@ func TestClockSentenceBoundaries(t *testing.T) {
 		{"dotted am marker", "10:30 a.m.", false, "half past ten in the morning."},
 		{"four field number stays", "00:11:22:33", false, "00:11:22:33"},
 		{"three digit seconds stay", "1:23:456", false, "1:23:456"},
+		{"10:00 PM at night", "10:00 PM", false, "ten at night"},
+		{"22:00 at night", "22:00", false, "ten at night"},
+		{"1:00 AM at night", "1:00 AM", false, "one at night"},
+		{"01:00 at night", "01:00", false, "one at night"},
+		{"11:58 stays morning", "11:58", false, "almost twelve in the morning"},
+		{"hebrew 10:00 PM at night", "10:00 PM", true, "עשר בלילה"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

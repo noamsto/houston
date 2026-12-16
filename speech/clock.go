@@ -100,6 +100,12 @@ func marker(s string, m []int) string {
 }
 
 func clockWords(hours, minutes int, meridian string, hebrew bool) string {
+	switch meridian {
+	case "AM":
+		hours %= 12
+	case "PM":
+		hours = hours%12 + 12
+	}
 	total := hours*60 + minutes
 	raw := (total + 2) / 5 * 5
 	spoken := raw % (24 * 60) / 60
@@ -109,7 +115,7 @@ func clockWords(hours, minutes int, meridian string, hebrew bool) string {
 	if raw != total {
 		phrase = approx(raw > total, hebrew) + phrase
 	}
-	phrase += " " + clockPeriod(hours, spoken, meridian, hebrew)
+	phrase += " " + clockPeriod(hours, spoken, hebrew)
 	if meridian == "Z" || meridian == "UTC" {
 		phrase += " UTC"
 	}
@@ -169,33 +175,19 @@ func clockPhrase(this, next, minute int, hebrew bool) string {
 	return englishCount(left) + " to " + count(next, hebrew)
 }
 
-// clockPeriod names the half of the day, from an AM/PM marker when there is
-// one and from the spoken 24-hour hour otherwise. hours is the time as written
-// and spoken the rounded hour, so "11:58 AM" stays in the morning.
-func clockPeriod(hours, spoken int, meridian string, hebrew bool) string {
-	switch meridian {
-	case "AM":
-		if hours == 12 {
-			return night(hebrew)
-		}
-		return morning(hebrew)
-	case "PM":
-		if hours == 12 {
-			return noon(spoken, hebrew)
-		}
-		if hours%12 <= 5 {
-			return afternoon(hebrew)
-		}
-		return evening(hebrew)
-	}
+// clockPeriod names the part of day from the unrounded 24-hour hour, one
+// table for marked and unmarked times. hours is the time as written (a marked
+// hour already converted to 24-hour form) and spoken the rounded hour, so
+// "11:58 AM" and "11:58" both stay in the morning.
+func clockPeriod(hours, spoken int, hebrew bool) string {
 	switch {
-	case spoken < 5 || spoken >= 22:
+	case hours < 5 || hours >= 22:
 		return night(hebrew)
-	case spoken < 12:
+	case hours < 12:
 		return morning(hebrew)
-	case spoken < 15:
+	case hours < 15:
 		return noon(spoken, hebrew)
-	case spoken < 18:
+	case hours < 18:
 		return afternoon(hebrew)
 	}
 	return evening(hebrew)
