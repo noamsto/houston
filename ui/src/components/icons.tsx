@@ -3,7 +3,7 @@ import type { ReactNode, SVGProps } from 'react'
 // Hand-drawn 24x24 icons. Emoji and Unicode symbols draw differently (or not at all)
 // per platform; these follow `currentColor` and look the same everywhere.
 
-const STROKE: Record<string, ReactNode> = {
+const STROKE = {
   attach: <path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7" />,
   mic: (
     <>
@@ -91,20 +91,21 @@ const STROKE: Record<string, ReactNode> = {
   execute: <path d="M5 7l5 5-5 5M12 18h7" />,
   think: <path d="M12 3a6 6 0 0 0-4 10.5V16h8v-2.5A6 6 0 0 0 12 3zM9.5 19.5h5" />,
   fetch: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
-}
+} satisfies Record<string, ReactNode>
 
-const FILLED: Record<string, ReactNode> = {
+const FILLED = {
   dot: <circle cx="12" cy="12" r="5" />,
   up: <path d="M12 7l6 10H6z" />,
   down: <path d="M12 17L6 7h12z" />,
   play: <path d="M8 5l11 7-11 7z" />,
   square: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
-}
+} satisfies Record<string, ReactNode>
 
 export type IconName = keyof typeof STROKE | keyof typeof FILLED
 
 export function Icon({ name, size = '1em', ...rest }: { name: IconName; size?: number | string } & Omit<SVGProps<SVGSVGElement>, 'name'>) {
-  const filled = name in FILLED
+  const isFilled = (n: IconName): n is keyof typeof FILLED => n in FILLED
+  const filled = isFilled(name)
   return (
     <svg
       className="icon"
@@ -121,7 +122,7 @@ export function Icon({ name, size = '1em', ...rest }: { name: IconName; size?: n
       focusable="false"
       {...rest}
     >
-      {filled ? FILLED[name] : STROKE[name]}
+      {isFilled(name) ? FILLED[name] : STROKE[name]}
     </svg>
   )
 }
