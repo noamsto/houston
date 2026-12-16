@@ -507,7 +507,15 @@ describe('hands-free conversation', () => {
     it('does not fire on the playback alone, or on a short bump', async () => {
       const n = playing()
       await startPlaying(n)
-      await tick(20_000)
+      // The reply's own speech has pauses: the baseline must hold through them.
+      for (let i = 0; i < 40; i++) {
+        mic.level = LEAK
+        await tick(700)
+        mic.level = 0.001
+        await tick(250)
+      }
+      mic.level = LEAK
+      await tick(1000)
       mic.level = SPEECH
       await tick(300)
       mic.level = LEAK

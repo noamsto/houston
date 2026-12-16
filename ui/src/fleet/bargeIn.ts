@@ -8,6 +8,12 @@ export const BARGE_ON_RATIO = 4
  *  peak is not a barge-in; a word the owner means is longer. */
 export const BARGE_MIN_SPEECH_MS = 400
 
+/** The baseline falls this slowly (per frame), so the pauses of the reply's own speech do not
+ *  drop it to the room's silence and let the echo of the next word count as the owner. */
+export const BARGE_FALL = 0.01
+/** Below this nothing counts, however quiet the baseline looked. */
+export const BARGE_MIN_LEVEL = 0.02
+
 export interface BargeSink {
   /** The owner began speaking over the reply; the watcher has already stopped itself. */
   onSpeech(): void
@@ -39,7 +45,7 @@ export function watchBargeIn(sink: BargeSink): () => void {
       return
     }
     stream = s
-    const detector = createTurnDetector({ endSilenceMs: Infinity, onRatio: BARGE_ON_RATIO, minSpeechMs: BARGE_MIN_SPEECH_MS })
+    const detector = createTurnDetector({ endSilenceMs: Infinity, onRatio: BARGE_ON_RATIO, minSpeechMs: BARGE_MIN_SPEECH_MS, fall: BARGE_FALL, minLevel: BARGE_MIN_LEVEL })
     try {
       stopMeter = watchMicLevel(s, {
         onLevel: (level, at) => {
