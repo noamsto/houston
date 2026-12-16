@@ -226,7 +226,9 @@ func (n *notifier) onTick(ch chan runs.Run) {
 		if n.awaitSource != "" {
 			bound = armTicksReadyMax
 		}
-		if ready || n.armTicks >= bound {
+		// Readiness only extends the window: the other sources (hooks, tmux)
+		// report on their own schedule, so the old floor still applies.
+		if (ready && n.armTicks >= armTicksMax) || n.armTicks >= bound {
 			n.armPending = false
 		}
 	}

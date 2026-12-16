@@ -176,7 +176,6 @@ export function NotificationsControl() {
   }, [])
 
   async function enable() {
-    writeGen.current++
     setPending(true)
     setError(null)
     try {
@@ -204,6 +203,9 @@ export function NotificationsControl() {
           : { endpoint: saved.endpoint, keys: saved.keys },
       )
       const applied = echo ?? remembered
+      // Bumped only here, once enable has something to apply: a failed enable
+      // must leave a heal that succeeded free to show the subscription.
+      writeGen.current++
       // Rendered and remembered as the server holds them, so the next open
       // agrees with the store; with no echo the remembered pair is all there is.
       setActive({ endpoint: saved.endpoint, keys: saved.keys })

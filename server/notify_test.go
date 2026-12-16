@@ -1483,3 +1483,34 @@ func TestNotifyStartupWaitsForSourceReadiness(t *testing.T) {
 		t.Fatalf("pushes after the window closed = %d, want 1: %v", len(got), got)
 	}
 }
+
+// TestNotifyReadinessNeverShortensTheWindow covers a fast crew scan: the other
+// sources (hooks, tmux) report on their own schedule, so a blocked run one of
+// them lists after crew is ready is still baseline inside the armTicksMax floor.
+func TestNotifyReadinessNeverShortensTheWindow(t *testing.T) {
+	const idA = "sess-blocked-hook-late"
+
+	f := newNotifyFixture(t)
+	f.n.awaitSource = "crew"
+	f.src.setReady("crew")
+	stop := f.startNoTick(t)
+	defer stop()
+	f.armed(t)
+
+	f.tick()
+	f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+	f.src.setDirty()
+	f.tick()
+	if got := f.send.pushes(); len(got) != 0 {
+		t.Fatalf("a late hook run fired inside the floor: %v", got)
+	}
+	for range armTicksMax {
+		f.tick()
+	}
+	f.n.mu.Lock()
+	arming := f.n.armPending
+	f.n.mu.Unlock()
+	if arming {
+		t.Fatal("the window stayed open past the floor with crew ready")
+	}
+}
