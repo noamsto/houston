@@ -121,7 +121,7 @@ describe('ChatTab inline media', () => {
     // A newer-than-every-item entry is also placed on the last item by
     // mediaForItem; it still renders exactly one strip.
     const strip = strips(container)[0]
-    expect(strip.querySelector('.media-badge')?.textContent).toBe('✦')
+    expect(strip.querySelector('.media-badge svg')?.getAttribute('data-icon')).toBe('sparkle')
     expect(thumbImg(strip).getAttribute('src')).toBe('/api/runs/r1/media/diag-1/dark')
     // After the assistant bubble, before the working row.
     expect(strip.previousElementSibling?.className).toContain('chat-assistant')

@@ -1,3 +1,4 @@
+import { Icon, type IconName } from './icons'
 import type { AgentType, ResultType, WSMeta } from '../api/types'
 
 interface Props {
@@ -8,10 +9,10 @@ interface Props {
   onResize?: () => void
 }
 
-const AGENT_ICONS: Record<AgentType, string> = {
-  'claude-code': '✦',
-  'amp': '⚡',
-  'generic': '◆',
+const AGENT_ICONS: Record<AgentType, IconName> = {
+  'claude-code': 'sparkle',
+  'amp': 'bolt',
+  'generic': 'diamond',
 }
 
 function statusColor(status: ResultType | undefined): string {
@@ -26,7 +27,7 @@ function statusColor(status: ResultType | undefined): string {
 }
 
 export function PaneHeader({ target, meta, connected, onClose, onResize }: Props) {
-  const icon = meta ? (AGENT_ICONS[meta.agent] ?? '◆') : '·'
+  const icon = meta ? <Icon name={AGENT_ICONS[meta.agent] ?? 'diamond'} size={12} /> : '·'
   const color = connected ? statusColor(meta?.status) : 'var(--accent-error)'
   const modeBadge = meta?.mode === 'normal' ? 'NOR' : meta?.mode === 'insert' ? 'INS' : null
   // Primary: session + window name (e.g. "mono — pl-521-add-user...")

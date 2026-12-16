@@ -179,7 +179,7 @@ describe('MediaTab', () => {
 
     const img = container.querySelector('.media-tile img') as HTMLImageElement
     expect(img.getAttribute('src')).toBe('/api/runs/run-1/media/diag/dark')
-    expect(container.querySelector('.media-badge')?.textContent).toBe('✦')
+    expect(container.querySelector('.media-badge svg')?.getAttribute('data-icon')).toBe('sparkle')
 
     cleanup()
     document.documentElement.classList.add('light')

@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { Icon } from '../components/icons'
 import type { Run } from '../api/runs'
 import { mediaURL } from '../api/media'
 import { newestFirst, pickVariant, useOpenMedia, useThemeLight } from './mediaModel'
@@ -63,7 +64,7 @@ export function MediaTab({ run }: MediaTabProps) {
               />
               {item.kind === 'diagram' && (
                 <span className="media-badge" aria-hidden="true">
-                  ✦
+                  <Icon name="sparkle" size={12} />
                 </span>
               )}
             </span>

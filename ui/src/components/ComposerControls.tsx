@@ -1,12 +1,13 @@
 import './composer.css'
 import { COMPOSER_TAP_PX } from './composerHooks'
+import { Icon } from './icons'
 
 const tapSize = { minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }
 
 export function AttachButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" className="composer-btn" style={tapSize} title="Attach image" aria-label="Attach image" disabled={disabled} onClick={onClick}>
-      <span aria-hidden="true">📎</span>
+      <Icon name="attach" size={22} />
     </button>
   )
 }
@@ -25,7 +26,7 @@ export function VoiceButton({ listening, busy, onClick, disabled }: { listening:
       disabled={disabled || busy}
       onClick={onClick}
     >
-      <span aria-hidden="true">🎤</span>
+      <Icon name="mic" size={22} />
     </button>
   )
 }
@@ -119,7 +120,7 @@ export function SendButton({ onClick, disabled }: { onClick: () => void; disable
       onClick={onClick}
     >
       <span className="composer-send-label">Send</span>
-      <span className="composer-send-icon" aria-hidden="true">↑</span>
+      <Icon name="send" size={22} className="icon composer-send-icon" />
     </button>
   )
 }

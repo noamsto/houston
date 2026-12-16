@@ -1,3 +1,4 @@
+import { Icon } from '../components/icons'
 import { mediaURL, type MediaItem } from '../api/media'
 import { pickVariant, useOpenMedia, useThemeLight } from './mediaModel'
 import { MediaLightbox } from './MediaLightbox'
@@ -10,7 +11,7 @@ function MediaThumb({ item, runId, onOpen }: { item: MediaItem; runId: string; o
     <button type="button" className="media-thumb" aria-label={`Open ${item.name}`} onClick={onOpen}>
       <img src={mediaURL(runId, item, pickVariant(item, light))} alt={item.name} loading="lazy" decoding="async" draggable={false} />
       {item.kind === 'diagram' && (
-        <span className="media-badge" aria-hidden="true">✦</span>
+        <span className="media-badge" aria-hidden="true"><Icon name="sparkle" size={12} /></span>
       )}
     </button>
   )

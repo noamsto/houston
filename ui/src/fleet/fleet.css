@@ -1152,6 +1152,7 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   .composer-btn--recording { animation: none; }
 }
 
+.icon { flex: none; vertical-align: -0.15em; }
 .chat-glyph { display: inline-block; margin-right: 0.35em; font-style: normal; }
 .chat-glyph-after { display: inline-block; margin-left: 0.3em; }
 .chat-tool-kind { flex: none; width: 1.1em; text-align: center; color: var(--text-dim); }
@@ -1348,7 +1349,6 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   flex: none; min-height: 64px; min-width: 64px; padding: 0 16px; display: flex; align-items: center; justify-content: center; gap: 8px;
   font-size: 18px; font-weight: 600; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--text);
 }
-.drive-handsfree-glyph { font-size: 22px; line-height: 1; }
 .drive-handsfree:disabled, .drive-handsfree[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 /* A phone keeps the status band readable: the toggle shrinks to its glyph, still 64 px square. */
 @media (max-width: 640px) {
@@ -1369,7 +1369,7 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   font-size: 20px; font-weight: 600; line-height: 1.1; color: var(--text); overflow: hidden;
 }
 .drive-status-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.drive-status::before { content: attr(data-glyph); flex: none; font-size: 22px; }
+.drive-status > .icon { flex: none; }
 .drive-status[data-state="listening"], .drive-status[data-state="answer"] { color: var(--accent); border-color: var(--accent); }
 .drive-status[data-state="speaking"], .drive-status[data-state="ready"], .drive-status[data-state="working"] {
   color: var(--state-running); border-color: var(--state-running); background: color-mix(in srgb, var(--state-running) 14%, var(--bg-raised));
@@ -1401,7 +1401,6 @@ button.drive-transcript { width: 100%; }
 }
 .drive-talk[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised)); }
 .drive-talk[data-unavailable] { opacity: 0.5; }
-.drive-talk .drive-glyph { font-size: 44px; line-height: 1; }
 .drive-talk-label { text-align: center; overflow-wrap: anywhere; }
 
 /* The desk-side entry toggle in the Chat header: the one 44 px control here. */
@@ -1698,7 +1697,7 @@ button.drive-transcript { width: 100%; }
   .chat-head .run-status-bg-wrap:has(.run-status-bg) { flex-basis: 100%; max-width: none; }
   .chat-driving-toggle { flex: none; min-width: var(--tap); padding: 0; align-self: center; }
   .chat-driving-label { display: none; }
-  .chat-driving-icon { display: inline; font-size: 20px; line-height: 1; }
+  .chat-driving-icon { display: inline; }
 }
 
 .chat-continued {

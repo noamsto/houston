@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { Icon, type IconName } from '../components/icons'
 import { dictation } from '../components/dictation'
 import type { Run } from '../api/runs'
 import type { useNarration } from '../hooks/useNarration'
@@ -28,10 +29,10 @@ interface DrivingViewProps {
   handsFree: boolean
 }
 
-/** One glyph per state, so the band reads without its words. */
-const GLYPH: Record<DriveState, string> = {
-  offline: '⊘', ended: '■', 'needs-you': '!', listening: '●', transcribing: '…', sending: '↑', held: '❚❚', failed: '✕',
-  saved: '⇩', error: '✕', ready: '♪', speaking: '▶', paused: '❚❚', answer: '?', working: '◐', workers: '⋯', 'your-turn': '✓',
+/** One icon per state, so the band reads without its words. */
+const STATE_ICON: Record<DriveState, IconName> = {
+  offline: 'offline', ended: 'square', 'needs-you': 'alert', listening: 'dot', transcribing: 'dots', sending: 'send', held: 'pause', failed: 'cross',
+  saved: 'download', error: 'cross', ready: 'speaker', speaking: 'play', paused: 'pause', answer: 'help', working: 'loader', workers: 'dots', 'your-turn': 'check',
 }
 
 /** The overlay is a modal `<dialog>`: the top layer paints it above every
@@ -127,7 +128,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   return (
     <DriveDialog onExit={exit}>
       <div className="drive-top">
-        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} data-glyph={GLYPH[status.state]}><span className="drive-status-label">{status.label}</span></p>
+        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} ><Icon name={STATE_ICON[status.state]} size={22} /><span className="drive-status-label">{status.label}</span></p>
         <button
           type="button"
           className="drive-handsfree"
@@ -138,7 +139,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
           disabled={!converse.on && !mechanics.canTalk}
           onClick={converse.toggle}
         >
-          <span className="drive-handsfree-glyph" aria-hidden="true">🗣</span>
+          <Icon name="talk" size={22} />
           <span className="drive-handsfree-label">Hands-free</span>
         </button>
         <button type="button" className="drive-exit" ref={exitRef} onClick={exit}>Exit</button>
@@ -192,7 +193,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
           disabled={!converse.listening}
           onClick={converse.endTurn}
         >
-          <span className="drive-glyph" aria-hidden="true">🎤</span>
+          <Icon name="mic" size={44} />
           <span className="drive-talk-label">{talkLabel}</span>
         </button>
       ) : (
@@ -211,7 +212,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
           onClick={mechanics.press.click}
           onContextMenu={(e) => e.preventDefault()}
         >
-          <span className="drive-glyph" aria-hidden="true">🎤</span>
+          <Icon name="mic" size={44} />
           <span className="drive-talk-label">{talkLabel}</span>
         </button>
       )}

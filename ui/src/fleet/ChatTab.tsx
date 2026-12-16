@@ -18,7 +18,8 @@ import { useSpeechEnabled } from '../hooks/useSpeechEnabled'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { buildItems, deriveBubbles, newestTs, normalizeText, provisionalTool, toolRowLabel } from './chatModel'
 import type { AssistantItem, Bubble, ChatItem, DividerItem, Optimistic, QuestionItem, ToolCall, ToolsItem, UserItem } from './chatModel'
-import { kindGlyph, statusGlyph } from './chatGlyphs'
+import { Icon } from '../components/icons'
+import { kindIcon, statusIcon } from './chatGlyphs'
 import { previewText } from './chatPreview'
 import { ownerJumpTarget, ownerMessageTops, type OwnerJump } from './ownerJump'
 import { DrivingView } from './DrivingView'
@@ -72,7 +73,7 @@ function Divider({ item }: { item: DividerItem }) {
   const [open, setOpen] = useState(false)
   const label = (
     <>
-      <span className="chat-glyph" aria-hidden="true">✦</span>
+      <span className="chat-glyph"><Icon name="sparkle" /></span>
       {item.text}
     </>
   )
@@ -125,7 +126,7 @@ function SpeakRow({ speak }: { speak: Speak }) {
         onClick={active ? speak.onStop : speak.onPlay}
       >
         <span className={state.phase === 'loading' ? 'chat-speak-spinner' : 'chat-speak-glyph'} aria-hidden="true">
-          {state.phase === 'loading' ? '' : active ? '\u25A0' : '\u25B6'}
+          {state.phase === 'loading' ? '' : <Icon name={active ? 'square' : 'play'} size={14} />}
         </span>
       </button>
       {state.phase === 'playing' && state.truncated && <span className="chat-speak-note">narration shortened</span>}
@@ -197,7 +198,7 @@ type ToolDetailState = { status: 'idle' } | { status: 'loading' } | { status: 'e
 function ToolCallRow({ call, runId }: { call: ToolCall; runId: string }) {
   const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState<ToolDetailState>({ status: 'idle' })
-  const status = statusGlyph(call.status)
+  const status = statusIcon(call.status)
 
   const handleClick = () => {
     const next = !open
@@ -213,18 +214,18 @@ function ToolCallRow({ call, runId }: { call: ToolCall; runId: string }) {
   return (
     <div className="chat-tool-call">
       <button type="button" className="chat-tool-call-row" aria-expanded={open} onClick={handleClick}>
-        <span className="chat-tool-kind" aria-hidden="true">{kindGlyph(call.kind)}</span>
+        <span className="chat-tool-kind" aria-hidden="true"><Icon name={kindIcon(call.kind)} /></span>
         <span className="chat-tool-name">{call.tool}</span>
         {call.title && <span className="chat-tool-title" dir="auto">{call.title}</span>}
         {call.status && (
           <span className="chat-tool-status" data-status={call.status}>
-            {status && <span className="chat-glyph" aria-hidden="true">{status}</span>}
+            {status && <span className="chat-glyph"><Icon name={status} /></span>}
             {call.status}
           </span>
         )}
         {call.subagent && (
           <span className="chat-tool-subagent">
-            <span className="chat-glyph" aria-hidden="true">⑂</span>
+            <span className="chat-glyph"><Icon name="fork" /></span>
             subagent
           </span>
         )}
@@ -263,9 +264,9 @@ function ToolsRow({ item, runId }: { item: ToolsItem; runId: string }) {
         {item.rows.map((row, i) => (
           <Fragment key={i}>
             {i > 0 && ' · '}
-            <span className="chat-glyph" aria-hidden="true">{kindGlyph(row.kind)}</span>
+            <span className="chat-glyph"><Icon name={kindIcon(row.kind)} /></span>
             {toolRowLabel(row)}
-            {row.failed && <span className="chat-glyph-after" aria-hidden="true">✗</span>}
+            {row.failed && <span className="chat-glyph-after"><Icon name="failed" /></span>}
           </Fragment>
         ))}
       </button>
@@ -857,7 +858,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
               onClick={() => setDrivingMode(!drivingOn)}
             >
               <span className="chat-driving-label">Driving</span>
-              <span className="chat-driving-icon" aria-hidden="true">🚗</span>
+              <Icon name="car" size={22} className="icon chat-driving-icon" />
             </button>
           )}
         </div>
@@ -958,13 +959,13 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
                 <div className="chat-provisional" data-id="provisional">
                   <span className="chat-tool-name">{provisional.tool}</span>
                   {provisional.hint && <span className="chat-hint">{provisional.hint}</span>}
-                  <span className="chat-provisional-marker" aria-hidden="true">⋯</span>
+                  <span className="chat-provisional-marker" aria-hidden="true"><Icon name="dots" /></span>
                 </div>
               )}
 
               {working && (
                 <div className="chat-working">
-                  <span className="chat-working-dot" aria-hidden="true">●</span>
+                  <Icon name="dot" size={8} className="icon chat-working-dot" />
                   working…
                 </div>
               )}
@@ -977,9 +978,9 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
                 </button>
               )}
               <div className="chat-owner-jump" role="group" aria-label="Your messages">
-                <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}>▲</button>
-                <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}>●</button>
-                <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}>▼</button>
+                <button type="button" aria-label="Previous message of mine" title="Previous message of mine (Alt+↑)" onClick={() => jumpOwner('prev')}><Icon name="up" size={14} /></button>
+                <button type="button" aria-label="My latest message" title="My latest message (Alt+Shift+↑)" onClick={() => jumpOwner('latest')}><Icon name="dot" size={14} /></button>
+                <button type="button" aria-label="Next message of mine" title="Next message of mine (Alt+↓)" onClick={() => jumpOwner('next')}><Icon name="down" size={14} /></button>
               </div>
             </div>
           </div>

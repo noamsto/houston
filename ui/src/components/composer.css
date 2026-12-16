@@ -21,6 +21,7 @@
 }
 .composer-btn[aria-pressed="true"], .composer-btn[aria-expanded="true"] { color: var(--text, var(--text-primary)); }
 .composer-send-icon { display: none; }
+.composer .icon { flex: none; }
 .composer-btn--send {
   min-width: 88px; border-color: transparent; background: var(--accent-working, var(--accent));
   color: #fff; font-size: 15px; font-weight: 600;
@@ -84,8 +85,9 @@
 /* Phone: Send is an arrow so it shares the button row instead of wrapping onto its own. */
 @media (max-width: 640px) {
   .composer { gap: 6px; padding: 6px 8px; }
-  .composer-actions { gap: 6px; }
+  .composer-actions { gap: 4px; flex-wrap: nowrap; }
+  .composer-btn { padding: 0; }
   .composer-btn--send { min-width: var(--tap, 44px); padding: 0; }
   .composer-btn--send .composer-send-label { display: none; }
-  .composer-btn--send .composer-send-icon { display: inline; font-size: 22px; line-height: 1; }
+  .composer-btn--send .composer-send-icon { display: inline; }
 }

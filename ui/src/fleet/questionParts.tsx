@@ -1,9 +1,12 @@
+import { Icon, type IconName } from '../components/icons'
 import { useEffect, useRef } from 'react'
 import type { ToolCall } from './chatModel'
 import type { Stage } from './questionStage'
 import { runHash } from './routes'
 import { LinkifiedText } from './LinkifiedText'
 import { onAppLink, switchRunTab } from './nav'
+
+const markerIcon = (multi: boolean, on: boolean): IconName => (multi ? (on ? 'checkbox-on' : 'checkbox') : on ? 'radio-on' : 'radio')
 
 export interface QuestionOption {
   label: string
@@ -42,7 +45,7 @@ export function QuestionBlock({ q, chosen }: { q: Question; chosen?: string[] })
           return (
             <li key={o.label} className={`chat-question-option${picked ? ' chosen' : ''}`}>
               <span className="chat-question-marker" aria-hidden="true">
-                {q.multiSelect ? (picked ? '☑' : '☐') : picked ? '●' : '○'}
+                <Icon name={markerIcon(q.multiSelect, picked)} size={18} />
               </span>
               <span className="chat-question-option-body" dir="auto">
                 <span className="chat-question-option-label">{o.label}</span>
@@ -70,7 +73,7 @@ export function PickerBlock({ q, stage, disabled, showHeader = true, onOption, o
   onText: (text: string) => void
 }) {
   const role = q.multiSelect ? 'checkbox' : 'radio'
-  const marker = (on: boolean) => (q.multiSelect ? (on ? '☑' : '☐') : on ? '●' : '○')
+  const marker = (on: boolean) => <Icon name={markerIcon(q.multiSelect, on)} size={18} />
   const otherIndex = q.options.length
   const checked = stage.otherOn ? otherIndex : (stage.options[0] ?? 0)
   // Single-select is a radiogroup: one tab stop, arrows move it (WAI-ARIA).
