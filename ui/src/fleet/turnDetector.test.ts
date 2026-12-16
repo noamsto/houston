@@ -119,4 +119,14 @@ describe('createTurnDetector', () => {
     }
     expect(d.heard()).toBe(true)
   })
+  it('starts the voiced count again after a dip of 300 ms or more', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    for (let i = 0; i < 2; i++) {
+      for (let t = 0; t < 200; t += FRAME) d.push(SPEECH, at + t, true)
+      at += 200
+      at = feed(d, NOISE, 350, at).at
+    }
+    expect(d.heard()).toBe(false)
+  })
 })
