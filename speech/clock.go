@@ -21,6 +21,9 @@ var (
 	hebrewUnits  = [...]string{"", "אחת", "שתיים", "שלוש", "ארבע", "חמש", "שש", "שבע", "שמונה", "תשע", "עשר"}
 	englishUnits = [...]string{"", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
 		"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"}
+	// hebrewMinutes holds the colloquial masculine minute words a clock uses
+	// after the hour ("שתיים וחמישה", "עשרים לשתיים").
+	hebrewMinutes = map[int]string{5: "חמישה", 10: "עשרה", 20: "עשרים", 25: "עשרים וחמישה"}
 )
 
 // speakClocks rewrites each clock time in s into the words a person says for
@@ -96,69 +99,85 @@ func marker(s string, m []int) string {
 	return strings.ToUpper(strings.ReplaceAll(s[m[8]:m[9]], ".", ""))
 }
 
-// clockWords spells one time in 12-hour words. A Z/UTC marker is spoken as
-// "UTC"; an AM/PM marker names the half of the day itself, and otherwise a
-// period word is added only for the 24-hour hours that make it clear (13-23
-// and 0-5).
+// clockWords spells one time the way a person says it: rounded to the nearest
+// five-minute mark, with "just after" or "almost" when it was not exact. A
+// Z/UTC marker is spoken as "UTC"; an AM/PM marker names the half of the day
+// itself, and otherwise the 24-hour hour does.
 func clockWords(hours, minutes int, meridian string, hebrew bool) string {
-	this := hours % 12
-	if this == 0 {
-		this = 12
-	}
-	next := this + 1
-	if next > 12 {
-		next = 1
-	}
+	total := hours*60 + minutes
+	raw := (total + 2) / 5 * 5
+	spoken := raw % (24 * 60) / 60
+	rm := raw % 60
 
-	var phrase string
-	switch {
-	case minutes == 0:
-		phrase = count(this, hebrew)
-	case minutes == 15:
-		if hebrew {
-			phrase = count(this, hebrew) + " ורבע"
-		} else {
-			phrase = "a quarter past " + count(this, hebrew)
-		}
-	case minutes == 30:
-		if hebrew {
-			phrase = count(this, hebrew) + " וחצי"
-		} else {
-			phrase = "half past " + count(this, hebrew)
-		}
-	case minutes == 45:
-		if hebrew {
-			phrase = "רבע ל" + count(next, hebrew)
-		} else {
-			phrase = "a quarter to " + count(next, hebrew)
-		}
-	case minutes < 30:
-		if hebrew {
-			phrase = count(this, hebrew) + " ו" + count(minutes, hebrew)
-		} else {
-			phrase = count(minutes, hebrew) + " past " + count(this, hebrew)
-		}
-	default:
-		left := 60 - minutes
-		if hebrew {
-			phrase = count(left, hebrew) + " ל" + count(next, hebrew)
-		} else {
-			phrase = count(left, hebrew) + " to " + count(next, hebrew)
-		}
+	phrase := clockPhrase(hour12(spoken), hour12(spoken+1), rm, hebrew)
+	if raw != total {
+		phrase = approx(raw > total || rm > 30, hebrew) + phrase
 	}
-	if period := clockPeriod(hours, meridian, hebrew); period != "" {
-		phrase += " " + period
-	}
+	phrase += " " + clockPeriod(hours, spoken, meridian, hebrew)
 	if meridian == "Z" || meridian == "UTC" {
 		phrase += " UTC"
 	}
 	return phrase
 }
 
+// approx is the prefix for a time that was rounded. "to" marks read as
+// "almost" even when the time is past them, since "just after a quarter to"
+// is not how anyone says it.
+func approx(almost, hebrew bool) string {
+	switch {
+	case almost && hebrew:
+		return "כמעט "
+	case almost:
+		return "almost "
+	case hebrew:
+		return "קצת אחרי "
+	}
+	return "just after "
+}
+
+// clockPhrase spells a five-minute mark: "this" is the hour just passed and
+// "next" the one after it.
+func clockPhrase(this, next, minute int, hebrew bool) string {
+	switch minute {
+	case 0:
+		return count(this, hebrew)
+	case 15:
+		if hebrew {
+			return count(this, hebrew) + " ורבע"
+		}
+		return "a quarter past " + count(this, hebrew)
+	case 30:
+		if hebrew {
+			return count(this, hebrew) + " וחצי"
+		}
+		return "half past " + count(this, hebrew)
+	case 45:
+		if hebrew {
+			return "רבע ל" + count(next, hebrew)
+		}
+		return "a quarter to " + count(next, hebrew)
+	case 35:
+		if hebrew {
+			return count(this, hebrew) + " שלושים וחמש"
+		}
+		return count(this, hebrew) + " thirty-five"
+	case 5, 10, 20, 25:
+		if hebrew {
+			return count(this, hebrew) + " ו" + hebrewMinutes[minute]
+		}
+		return englishCount(minute) + " past " + count(this, hebrew)
+	}
+	left := 60 - minute
+	if hebrew {
+		return hebrewMinutes[left] + " ל" + count(next, hebrew)
+	}
+	return englishCount(left) + " to " + count(next, hebrew)
+}
+
 // clockPeriod names the half of the day, from an AM/PM marker when there is
-// one and from the 24-hour hour otherwise. It returns "" for the hours a
-// period word would only make ambiguous.
-func clockPeriod(hours int, meridian string, hebrew bool) string {
+// one and from the spoken 24-hour hour otherwise. hours is the time as written
+// and spoken the rounded hour, so "11:58 AM" stays in the morning.
+func clockPeriod(hours, spoken int, meridian string, hebrew bool) string {
 	switch meridian {
 	case "AM":
 		if hours == 12 {
@@ -166,20 +185,33 @@ func clockPeriod(hours int, meridian string, hebrew bool) string {
 		}
 		return morning(hebrew)
 	case "PM":
+		if hours == 12 {
+			return noon(spoken, hebrew)
+		}
 		if hours%12 <= 5 {
 			return afternoon(hebrew)
 		}
 		return evening(hebrew)
 	}
 	switch {
-	case hours >= 13 && hours <= 17:
-		return afternoon(hebrew)
-	case hours >= 18 && hours <= 21:
-		return evening(hebrew)
-	case hours >= 22 || hours <= 5:
+	case spoken < 5 || spoken >= 22:
 		return night(hebrew)
+	case spoken < 12:
+		return morning(hebrew)
+	case spoken < 15:
+		return noon(spoken, hebrew)
+	case spoken < 18:
+		return afternoon(hebrew)
 	}
-	return ""
+	return evening(hebrew)
+}
+
+// hour12 is the 12-hour clock hour for a 24-hour one.
+func hour12(h int) int {
+	if h%12 == 0 {
+		return 12
+	}
+	return h % 12
 }
 
 func morning(hebrew bool) string {
@@ -187,6 +219,16 @@ func morning(hebrew bool) string {
 		return "בבוקר"
 	}
 	return "in the morning"
+}
+
+func noon(spoken int, hebrew bool) string {
+	if hebrew {
+		return "בצהריים"
+	}
+	if spoken == 12 {
+		return "at noon"
+	}
+	return "in the early afternoon"
 }
 
 func afternoon(hebrew bool) string {
