@@ -1751,8 +1751,12 @@ func TestRunChatSuperPaneStitchesBeforeTheCrewRecordIsBack(t *testing.T) {
 	s := newReplyServer(t, nil, deltas...)
 	s.chat = fx.src
 	base := chatRunPath(t, s)
-	if run := s.runs.Snapshot()[0]; run.Crew != nil {
-		t.Fatalf("composed run crew = %+v, want none", run.Crew)
+	snap := s.runs.Snapshot()
+	if len(snap) != 1 {
+		t.Fatalf("registry holds %d listed runs, want 1", len(snap))
+	}
+	if snap[0].Crew != nil {
+		t.Fatalf("composed run crew = %+v, want none", snap[0].Crew)
 	}
 
 	th := superChatThread(t, fx.src, fx)
@@ -1789,7 +1793,11 @@ func TestRunChatSuccessorSessionStitchesWithoutSuperPane(t *testing.T) {
 
 	s := newReplyServer(t, nil, deltas...)
 	s.chat = fx.src
-	if run := s.runs.Snapshot()[0]; run.SuperPane || run.ContinuedFrom == "" {
+	snap := s.runs.Snapshot()
+	if len(snap) != 1 {
+		t.Fatalf("registry holds %d listed runs, want 1", len(snap))
+	}
+	if run := snap[0]; run.SuperPane || run.ContinuedFrom == "" {
 		t.Fatalf("composed run = super_pane %v continued_from %q, want a successor on a plain pane", run.SuperPane, run.ContinuedFrom)
 	}
 	th := superChatThread(t, fx.src, fx)
