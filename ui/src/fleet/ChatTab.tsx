@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Run } from '../api/runs'
 import { fetchTool } from '../api/chat'
 import type { ChatToolDetail } from '../api/chat'
-import { fetchPendingInput, sendImages, sendKey, sendText, type SendOpts } from '../api/terminal'
+import { fetchPendingInput, sendImages, sendKey, sendNow, sendText, type SendOpts } from '../api/terminal'
 import type { TerminalAddress } from '../api/terminal'
 import { AttachButton, DropOverlay, SendButton, TranscribingPanel, VoiceButton } from '../components/ComposerControls'
 import { COMPOSER_TAP_PX, autoGrow, blurOnTouch, useVoiceInput } from '../components/composerHooks'
@@ -308,9 +308,13 @@ const BUBBLE_FLAGS: Partial<Record<Bubble['state'], string>> = {
   undelivered: 'Not delivered \u2014 the session ended first',
 }
 
-function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
+const SEND_NOW_CONFIRM_MS = 4000
+
+function OptimisticBubble({ bubble, canResend, canSendNow, onSendNow, onResend, onDismiss }: {
   bubble: Bubble
   canResend: boolean
+  canSendNow: boolean
+  onSendNow: () => Promise<string | null>
   onResend: () => void
   onDismiss: () => void
 }) {
@@ -320,10 +324,38 @@ function OptimisticBubble({ bubble, canResend, onResend, onDismiss }: {
   const dismissable = state === 'failed' || state === 'undelivered' || state === 'unconfirmed'
   const resend = dismissable && canResend
   const label = previewText(stripVoiceMarker(bubble.text)).preview
+  const [confirming, setConfirming] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sendNowError, setSendNowError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!confirming) return
+    const t = setTimeout(() => setConfirming(false), SEND_NOW_CONFIRM_MS)
+    return () => clearTimeout(t)
+  }, [confirming])
+  // Sending now cuts the agent's current step, so the first tap only asks.
+  const handleSendNow = async () => {
+    if (!confirming) {
+      setConfirming(true)
+      return
+    }
+    setConfirming(false)
+    setSending(true)
+    setSendNowError(await onSendNow())
+    setSending(false)
+  }
   return (
     <div className={`chat-bubble chat-user chat-optimistic ${state}`} dir={textDir(bubble.text)} data-id={bubble.key}>
       <CollapsibleText text={stripVoiceMarker(bubble.text)} />
       {flagged && <span className="chat-optimistic-flag" role="status">{flag}</span>}
+      {sendNowError && <span className="chat-optimistic-flag" role="alert">{`Not sent now: ${sendNowError}`}</span>}
+      {state === 'queued' && canSendNow && (
+        <span className="chat-optimistic-actions">
+          <button type="button" className="chat-optimistic-btn" aria-label={`${confirming ? 'Interrupt and send' : 'Send now'}: ${label}`} disabled={sending} onClick={() => void handleSendNow()}>
+            {confirming ? 'Interrupt and send' : 'Send now'}
+          </button>
+        </span>
+      )}
+      {confirming && <span className="chat-optimistic-flag" role="status">Cuts the agent's current step</span>}
       {dismissable && (
         <span className="chat-optimistic-actions">
           {resend && <button type="button" className="chat-optimistic-btn" aria-label={`Resend: ${label}`} onClick={onResend}>Resend</button>}
@@ -946,6 +978,8 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
                   key={b.key}
                   bubble={b}
                   canResend={canAnswer}
+                  canSendNow={answerable}
+                  onSendNow={() => sendNow({ kind: 'run', id: run.id })}
                   onResend={() => handleResend(b)}
                   onDismiss={() => dropBubble(b)}
                 />

@@ -56,6 +56,23 @@ func TestBusy(t *testing.T) {
 	}
 }
 
+func TestQueuedHint(t *testing.T) {
+	for name, want := range map[string]bool{
+		"claude-queued":          true,
+		"claude-busy":            false,
+		"claude-empty":           false,
+		"queued-only-scrollback": false,
+	} {
+		b, err := os.ReadFile(filepath.Join("testdata", "pending", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := QueuedHint(string(b), fixtureWidth); got != want {
+			t.Errorf("QueuedHint(%s) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestPendingInputNarrowPane(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("testdata", "pending", "claude-single.txt"))
 	if err != nil {

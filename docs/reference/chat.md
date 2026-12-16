@@ -241,6 +241,13 @@ A user bubble (transcript or optimistic) with more than 8 lines or 600 character
     in seq order; `remove` deletes the first entry with the same normalized text, no match is
     a no-op; `popAll` empties). Matching uses normalized text and `entry.ts > anchorTs`,
     oldest bubble first, each entry once. Flag: "Queued — sends when the agent's turn ends".
+    Claude runs with a terminal (`answerable`) also show **Send now**; the first tap turns it into
+    "Interrupt and send" (4 s, with "Cuts the agent's current step") because Claude Code's chord
+    interrupts the running step and submits the whole queue. `POST /api/runs/{id}/send-now`
+    (`server/runs_sendnow.go`) types `C-x` `C-s` only when the pane shows `Queued · ctrl+x ctrl+s to send now`
+    just above the input box (`answer.QueuedHint`) and the box holds no draft; otherwise 409 and nothing is typed.
+    Verified live on Claude Code 2.1.346. At a tool boundary Claude injects the queue itself and draws no hint, so no
+    button action is possible then. pi and other engines have no equivalent: no button.
   - `undelivered`: the chat epoch differs from the bubble's, or the session ended (run state
     `done`/`failed`) while the bubble is matched to a queue entry; an unmatched bubble stays
     `pending`/`unconfirmed` on a session end alone. Flag: "Not delivered — the session ended

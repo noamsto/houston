@@ -42,6 +42,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `POST /api/runs/:id/input` | Send text / key / image (text and image take `clear_first`) |
 | `GET /api/runs/:id/pending-input` | Unsent text in a Claude/pi terminal prompt, `{"text":""}` when none |
 | `POST /api/runs/:id/model` | Switch a Claude run's model or effort by typing `/model`/`/effort` into an idle prompt (allowlisted values; 409 otherwise) |
+| `POST /api/runs/:id/send-now` | Deliver messages queued behind a running Claude turn now (sends Claude's ctrl+x ctrl+s, which interrupts the current step; 409 unless the pane shows the "send now" hint) (both modes; forwarded to peers) |
 | `POST /api/runs/:id/answer`, `GET /api/runs/:id/prompt` | Answer a question/permission dialog; read the dialog |
 | `GET /api/runs/:id/chat*` | Chat page, SSE stream, tool detail |
 | `GET /api/runs/:id/chat/speech` | Spoken clip (`audio/wav`) of one assistant message, by `epoch`+`seq`+`part` (both modes; local runs only, never forwarded) |
