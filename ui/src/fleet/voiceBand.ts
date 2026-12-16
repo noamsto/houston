@@ -1,9 +1,5 @@
-/** Tells a voice from a bump or road rumble in one analyser frame, from its spectrum alone.
- *
- *  A neural VAD (Silero, via onnxruntime-web) was weighed and left out: the runtime's wasm plus
- *  the model is several MB for a phone PWA, iOS Safari runs the wasm single-threaded and slow,
- *  and it adds a dependency whose hash the nix build must pin. A spectral check plus a longer minimum speech time catches the reported cases
- *  (bumps, doors, engine and road noise, which sit below the voice band or are flat across it). */
+/** Tells a voice from a bump or road rumble in one analyser frame, from its spectrum alone:
+ *  rumble sits below the voice band, and broadband noise is flat across it. */
 
 /** The band human speech carries its energy in. */
 export const VOICE_LOW_HZ = 300
