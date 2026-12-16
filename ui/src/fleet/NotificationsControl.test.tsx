@@ -437,6 +437,37 @@ describe('NotificationsControl', () => {
     expect(browser.pushManager.subscribe).not.toHaveBeenCalled()
   })
 
+  it('a heal echo that lands after the owner enabled and toggled does not overwrite the toggle', async () => {
+    fakeBrowser({ permission: 'granted', existing: true })
+    setInstalled(true)
+    // The heal's POST is held open, so its echo can arrive after the owner acts.
+    let releaseHeal: (pair: { reply: boolean; needsYou: boolean }) => void = () => undefined
+    post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseHeal = resolve
+        }),
+    )
+    render(<NotificationsControl />)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+
+    // The control still offers Enable while the heal is in flight.
+    post.mockImplementation(async (sub) => sub.events ?? { reply: true, needsYou: true })
+    press('Enable notifications')
+    await screen.findByText('Notifications are on')
+    toggle('Reply finished')
+    await waitFor(() => expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false))
+    await waitFor(() => expect((screen.getByLabelText('Needs me') as HTMLInputElement).disabled).toBe(false))
+
+    // The heal's stale echo (sent before the toggle) arrives last.
+    releaseHeal({ reply: true, needsYou: true })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect((screen.getByLabelText('Reply finished') as HTMLInputElement).checked).toBe(false)
+    expect(JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null')).toEqual({ reply: false, needsYou: true })
+  })
+
   it('lets the heal\u2019s echo win over a different remembered pair', async () => {
     fakeBrowser({ permission: 'granted', existing: true })
     setInstalled(true)

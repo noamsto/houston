@@ -756,3 +756,45 @@ func TestStoreConcurrentAddDelete(t *testing.T) {
 		t.Fatalf("reopened store lists %d entries, List says %d", len(again), len(listed))
 	}
 }
+
+// TestStoreAddReturnsThePairItStoredUnderConcurrentWrites pins that the pair Add
+// returns is read under the lock that wrote it. Writers racing on one endpoint
+// each store a distinct pair; a shape that wrote under the lock but read the pair
+// back in a second critical section would hand a writer the other's pair.
+func TestStoreAddReturnsThePairItStoredUnderConcurrentWrites(t *testing.T) {
+	s := newStore(t)
+	sub := subAt(t, "one")
+	if _, err := s.Add(sub, &Events{Reply: true, NeedsYou: true}); err != nil {
+		t.Fatalf("seed Add: %v", err)
+	}
+
+	const writers, rounds = 8, 200
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan string, writers)
+	for w := range writers {
+		// Pairs that differ from every other writer's neighbour, so a swapped
+		// read-back is visible.
+		want := Events{Reply: w%2 == 0, NeedsYou: w%4 < 2}
+		wg.Go(func() {
+			<-start
+			for range rounds {
+				got, err := s.Add(sub, &want)
+				if err != nil {
+					errs <- fmt.Sprintf("writer %d: Add: %v", w, err)
+					return
+				}
+				if got != want {
+					errs <- fmt.Sprintf("writer %d: Add returned %+v, stored %+v", w, got, want)
+					return
+				}
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
+	}
+}

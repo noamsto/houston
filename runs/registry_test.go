@@ -1921,3 +1921,23 @@ func TestComposedDispatcherCarriesLiveWorkers(t *testing.T) {
 		t.Errorf("crew JSON %s (%v), want live_workers 3", b, err)
 	}
 }
+
+// TestRegistryReadyMarksOnlyItsOwnSource pins the readiness signal: a Ready delta
+// marks its own source and lists no run.
+func TestRegistryReadyMarksOnlyItsOwnSource(t *testing.T) {
+	r := NewRegistry(DefaultOrder)
+	if r.Ready("crew") {
+		t.Fatal("crew ready before any delta")
+	}
+	r.Apply(Delta{Source: "tmux", Ready: true})
+	if r.Ready("crew") {
+		t.Fatal("another source's Ready marked crew")
+	}
+	r.Apply(Delta{Source: "crew", Ready: true})
+	if !r.Ready("crew") {
+		t.Fatal("crew not ready after its Ready delta")
+	}
+	if got := r.Snapshot(); len(got) != 0 {
+		t.Fatalf("a Ready delta listed runs: %v", got)
+	}
+}

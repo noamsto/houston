@@ -23,6 +23,7 @@ type fakeRunsSource struct {
 	mu      sync.Mutex
 	snap    []runs.Run
 	dirty   bool
+	ready   map[string]bool
 	primed  bool
 	primeCh chan struct{}
 	unsub   chan struct{}
@@ -69,6 +70,21 @@ func (f *fakeRunsSource) Dirty(chan runs.Run) bool {
 	d := f.dirty
 	f.dirty = false
 	return d
+}
+
+func (f *fakeRunsSource) Ready(source string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ready[source]
+}
+
+func (f *fakeRunsSource) setReady(source string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ready == nil {
+		f.ready = map[string]bool{}
+	}
+	f.ready[source] = true
 }
 
 func (f *fakeRunsSource) setSnapshot(rs ...runs.Run) {
@@ -1380,5 +1396,121 @@ func TestNotifyNewServerWiring(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if after := len(pushesFor(rec.pushes(), id)); after != before {
 		t.Fatalf("the notifier still reads the registry after Close: %d new pushes", after-before)
+	}
+}
+
+// TestNotifyResyncSkipsPruneWhileArmed pins resync's prune skip directly: while
+// the startup window is armed a run absent from the snapshot keeps its baseline
+// and stamp, and the same resync prunes it once the window has closed.
+func TestNotifyResyncSkipsPruneWhileArmed(t *testing.T) {
+	f := newNotifyFixture(t)
+	f.stamp("sess-gone")
+	f.n.observe(localRun("sess-gone", runs.StateRunning))
+	f.n.observe(localRun("sess-open", runs.StateRunning))
+	f.src.setSnapshot(localRun("sess-open", runs.StateRunning))
+
+	f.n.mu.Lock()
+	f.n.armPending = true
+	f.n.mu.Unlock()
+	f.n.resync()
+
+	f.n.mu.Lock()
+	_, stateKept := f.n.lastState["sess-gone"]
+	_, stampKept := f.n.stamps["sess-gone"]
+	f.n.mu.Unlock()
+	if !stateKept || !stampKept {
+		t.Fatalf("armed resync pruned sess-gone: lastState kept=%v, stamps kept=%v", stateKept, stampKept)
+	}
+
+	f.closeWindow()
+	f.n.resync()
+
+	f.n.mu.Lock()
+	defer f.n.mu.Unlock()
+	if _, ok := f.n.lastState["sess-gone"]; ok {
+		t.Fatal("resync after the window closed kept an absent run")
+	}
+}
+
+// TestNotifyStartupWaitsForSourceReadiness covers a slow first scan: with an
+// awaited source the window outlasts armTicksMax, so a blocked run the source
+// reports for the first time late is baseline, not a needs-you push; the window
+// closes on the tick after the source reports ready, so a later edge fires.
+func TestNotifyStartupWaitsForSourceReadiness(t *testing.T) {
+	const idA = "sess-blocked-before-restart"
+
+	f := newNotifyFixture(t)
+	f.n.awaitSource = "crew"
+	stop := f.startNoTick(t)
+	defer stop()
+	f.armed(t)
+
+	for range armTicksMax + 5 {
+		f.tick()
+	}
+	f.n.mu.Lock()
+	arming := f.n.armPending
+	f.n.mu.Unlock()
+	if !arming {
+		t.Fatalf("the window closed after %d ticks with the crew source still scanning", armTicksMax+5)
+	}
+
+	// The slow scan finally lists the already-blocked run.
+	f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+	f.src.setDirty()
+	f.tick()
+	if got := f.send.pushes(); len(got) != 0 {
+		t.Fatalf("a run first seen by the slow scan fired: %v", got)
+	}
+
+	f.src.setReady("crew")
+	f.tick()
+	f.n.mu.Lock()
+	arming = f.n.armPending
+	f.n.mu.Unlock()
+	if arming {
+		t.Fatal("the window stayed open after the crew source reported ready")
+	}
+
+	// Closed: a run settling and turning blocked again is an edge.
+	f.src.setSnapshot(localRun(idA, runs.StateRunning))
+	f.src.setDirty()
+	f.tick()
+	f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+	f.src.setDirty()
+	f.tick()
+	if got := f.send.pushes(); len(got) != 1 {
+		t.Fatalf("pushes after the window closed = %d, want 1: %v", len(got), got)
+	}
+}
+
+// TestNotifyReadinessNeverShortensTheWindow covers a fast crew scan: the other
+// sources (hooks, tmux) report on their own schedule, so a blocked run one of
+// them lists after crew is ready is still baseline inside the armTicksMax floor.
+func TestNotifyReadinessNeverShortensTheWindow(t *testing.T) {
+	const idA = "sess-blocked-hook-late"
+
+	f := newNotifyFixture(t)
+	f.n.awaitSource = "crew"
+	f.src.setReady("crew")
+	stop := f.startNoTick(t)
+	defer stop()
+	f.armed(t)
+
+	f.tick()
+	f.src.setSnapshot(localRun(idA, runs.StateBlocked))
+	f.src.setDirty()
+	f.tick()
+	if got := f.send.pushes(); len(got) != 0 {
+		t.Fatalf("a late hook run fired inside the floor: %v", got)
+	}
+	for range armTicksMax {
+		f.tick()
+	}
+	f.n.mu.Lock()
+	arming := f.n.armPending
+	f.n.mu.Unlock()
+	if arming {
+		t.Fatal("the window stayed open past the floor with crew ready")
 	}
 }

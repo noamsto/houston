@@ -128,6 +128,7 @@ func (s *CrewSource) Run(ctx context.Context, out chan<- Delta) error {
 	defer t.Stop()
 
 	seen := map[string]bool{}
+	announced := false
 	for {
 		current, ok := s.scan()
 		// A transient tmux error is not evidence that every crew-sourced
@@ -139,6 +140,15 @@ func (s *CrewSource) Run(ctx context.Context, out chan<- Delta) error {
 			for _, d := range deltas {
 				select {
 				case out <- d:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			// A failed scan is not a first scan: readiness waits for one that listed.
+			if !announced {
+				announced = true
+				select {
+				case out <- Delta{Source: "crew", Ready: true}:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
