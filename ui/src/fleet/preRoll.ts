@@ -58,7 +58,7 @@ export function startPreRoll(stream: MediaStream): void {
   }
 }
 
-/** The ring is emptied when a clip is taken from it, so the next turn never starts with the previous one's tail. */
+/** Called when a turn's clip stops, so the next turn never starts with the previous one's tail. */
 export function clearPreRoll(): void {
   chunks = []
   held = 0
