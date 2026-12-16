@@ -104,7 +104,7 @@ func (s *Server) threadCrew(run runs.Run) string {
 	if isSuperChatRun(run) {
 		return run.Crew.Name
 	}
-	if run.Session == "" || s.chat == nil || !(run.SuperPane || run.ContinuedFrom != "") {
+	if run.Session == "" || s.chat == nil || (!run.SuperPane && run.ContinuedFrom == "") {
 		return ""
 	}
 	reader := chat.For(run.Agent)
