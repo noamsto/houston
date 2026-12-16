@@ -19,7 +19,7 @@ const voice = vi.hoisted(() => {
     cancel: (() => {}) as () => void,
     onTranscript: undefined as unknown as (t: string) => void,
     onError: undefined as unknown as (m: string) => void,
-    onStream: undefined as undefined | ((s: MediaStream) => void),
+    onStream: undefined as undefined | ((s: MediaStream, preRoll?: { loudMs(t: number): number; prepended?: boolean } | null) => void),
     onDropped: undefined as undefined | (() => void),
     set(next: Partial<{ listening: boolean; transcribing: boolean }>) {
       state.snap = { ...state.snap, ...next }
@@ -36,7 +36,7 @@ vi.mock('../components/composerHooks', async (importActual) => {
   const { useSyncExternalStore } = await import('react')
   return {
     ...(await importActual<typeof import('../components/composerHooks')>()),
-    useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void, _key: string, _label?: string, onStream?: (s: MediaStream) => void, onDropped?: () => void) => {
+    useVoiceInput: (onTranscript: (t: string) => void, onError: (m: string) => void, _key: string, _label?: string, onStream?: (s: MediaStream, preRoll?: { loudMs(t: number): number; prepended?: boolean } | null) => void, onDropped?: () => void) => {
       voice.onTranscript = onTranscript
       voice.onError = onError
       voice.onStream = onStream
@@ -418,6 +418,21 @@ describe('hands-free conversation', () => {
     // A retryable failure: the store saved the clip and reported nothing.
     act(() => voice.set({ transcribing: false }))
     expect(screen.getByRole('alert').textContent).toBe("Conversation off — couldn't transcribe — the clip was saved to retry")
+  })
+
+  it('counts the voice in the pre-roll when judging a short transcript of the longer clip', async () => {
+    setup()
+    fireEvent.click(conversation())
+    await tick(REOPEN_MS)
+    act(() => voice.onStream?.(stream, { loudMs: () => 400, prepended: true }))
+    await speak(300)
+    await tick(2100)
+    // One word is trusted only with 600 ms of voice: 300 ms heard live plus 400 ms before the recorder.
+    act(() => {
+      voice.set({ transcribing: false })
+      voice.onTranscript('yes')
+    })
+    expect(probe.mechanics?.text).toBe('yes')
   })
 
   it('drops a turn under the minimum length quietly and keeps listening', async () => {

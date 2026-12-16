@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import { useTranscribeEnabled } from '../hooks/useTranscribeEnabled'
 import { composerMaxHeight } from './composerMaxHeight'
 import { dictation, type DictationHandle } from './dictation'
+import type { PreRoll } from '../fleet/preRoll'
 
 // Web Speech API types (not in TS lib by default)
 interface SpeechRecognitionEvent extends Event {
@@ -74,7 +75,7 @@ export function useVoiceInput(
   onError: (message: string) => void,
   key: string,
   label?: string,
-  onStream?: (stream: MediaStream) => void,
+  onStream?: (stream: MediaStream, preRoll?: PreRoll | null) => void,
   onDropped?: () => void,
 ) {
   const transcribeEnabled = useTranscribeEnabled()
@@ -99,7 +100,7 @@ export function useVoiceInput(
       sink: {
         onTranscript: (text) => handlers.current.onTranscript(text),
         onError: (message) => handlers.current.onError(message),
-        onStream: (stream) => handlers.current.onStream?.(stream),
+        onStream: (stream, preRoll) => handlers.current.onStream?.(stream, preRoll),
         onDropped: () => handlers.current.onDropped?.(),
       },
     }),

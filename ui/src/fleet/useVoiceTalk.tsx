@@ -15,7 +15,8 @@ import { holdMic, releaseMic } from './micSession'
 import { isNoiseTranscript } from './transcriptFilter'
 import { nameLabel } from './format'
 import { watchMicLevel } from './micLevel'
-import { createTurnDetector, type TurnDetector } from './turnDetector'
+import { createTurnDetector, MIN_LEVEL, ON_RATIO, type TurnDetector } from './turnDetector'
+import type { PreRoll } from './preRoll'
 import { cueError, cueListen, cueReady, cueSent, primeVoiceCues } from './voiceCues'
 import { graceSeconds, loadConversationSilence, markVoice, nextConversationSilence } from './voiceTalk'
 
@@ -76,6 +77,9 @@ interface Conversation {
   emptyTurns: number
   /** Voiced speech heard in the turn silence ended, read when its transcript arrives. */
   voiceMs: number | undefined
+  /** How long the pre-roll prepended to the open turn's clip was loud: its words count as voice too. */
+  preRollVoiceMs: number
+  preRoll: PreRoll | null
 }
 
 interface ConversationActions {
@@ -192,7 +196,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const [dropped, setDropped] = useState(false)
   const droppedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [silenceMs, setSilenceMs] = useState(loadConversationSilence)
-  const conversation = useRef<Conversation>({ live: false, detector: null, floor: undefined, stopMeter: null, idle: undefined, ended: false, awaitingReply: false, quiet: false, emptyTurns: 0, voiceMs: undefined })
+  const conversation = useRef<Conversation>({ live: false, detector: null, floor: undefined, stopMeter: null, idle: undefined, ended: false, awaitingReply: false, quiet: false, emptyTurns: 0, voiceMs: undefined, preRollVoiceMs: 0, preRoll: null })
   const transcribeKnown = useTranscribeEnabled() !== null
   // The meter, timers, listeners and effects reach the newest render's recorder state and
   // actions through these, never a stale closure; both are set after every render.
@@ -280,7 +284,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const onTranscript = (spoken: string) => {
     if (spoken.trim() === '') return onVoiceError('no speech detected')
     const c = conversation.current
-    if (c.live && c.ended && isNoiseTranscript(spoken, c.voiceMs ?? Infinity)) {
+    if (c.live && c.ended && isNoiseTranscript(spoken, (c.voiceMs ?? Infinity) + (c.preRoll?.prepended ? c.preRollVoiceMs : 0))) {
       // Words nobody said, or too little voice for the words: nothing is sent, listening goes on.
       setDropped(true)
       clearTimeout(droppedTimer.current)
@@ -339,15 +343,18 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // Silence ended the turn: the clip stops and is transcribed like a released Talk.
   const endTurn = () => {
     if (!voiceRef.current?.listening) return
-    conversation.current.voiceMs = conversation.current.detector?.voiceMs()
+    const c = conversation.current
+    c.voiceMs = c.detector?.voiceMs()
     stopMeter(conversation.current)
     conversation.current.ended = true
     voiceRef.current?.toggle()
   }
 
-  const onStream = (stream: MediaStream) => {
+  const onStream = (stream: MediaStream, preRoll?: PreRoll | null) => {
     const c = conversation.current
     if (!c.live) return
+    c.preRoll = preRoll ?? null
+    c.preRollVoiceMs = preRoll ? preRoll.loudMs(Math.max((c.floor ?? 0) * ON_RATIO, MIN_LEVEL)) : 0
     stopMeter(conversation.current)
     const detector = createTurnDetector({ endSilenceMs: latest.current.silenceMs, floor: c.floor })
     c.detector = detector
