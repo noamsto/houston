@@ -120,6 +120,9 @@ func TestAppendHebrewClipsIsIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if m == nil {
+		t.Fatal("nil manifest")
+	}
 	want := 1 + len(HebrewPrompts()) + len(HebrewNoisyIndices)
 	if len(m.Clips) != want || m.Clips[0].ID != "p01" {
 		t.Fatalf("clips = %d (first %s), want %d starting with p01", len(m.Clips), m.Clips[0].ID, want)
