@@ -34,7 +34,7 @@ var (
 	extraCrewRole     = flat("@crew_role")
 )
 
-var paneExtraFormats = []string{extraClaudeStatus, extraAgentScreen, extraClaudeTask, extraCrewRole, "start_time"}
+var paneExtraFormats = []string{extraClaudeStatus, extraAgentScreen, extraClaudeTask, extraCrewRole, "start_time", "pane_start_path"}
 
 // WindowOptions is lazytmux's per-window enrichment. Every field may be empty:
 // a window with no linked issue or PR simply has none.
@@ -83,6 +83,9 @@ type PaneOptions struct {
 	ServerStart int64
 	PanePID     int    // #{pane_pid}: the pane's first process — usually the login shell; 0 when unparseable
 	Cwd         string // #{pane_current_path}
+	// StartPath is #{pane_start_path}: the folder the pane was launched in. Unlike
+	// Cwd it does not follow the agent into repos as it works.
+	StartPath string
 }
 
 // CrewRoleLead is the @crew_role the dispatcher's grid contract stamps on the
@@ -197,6 +200,6 @@ func paneOptionsFromRow(r rtmux.PaneRow) PaneOptions {
 		ClaudeStatus: x[extraClaudeStatus], AgentScreen: x[extraAgentScreen],
 		ClaudeTask: x[extraClaudeTask], Command: r.Command, Index: r.PaneIndex,
 		Active: r.Active, CrewRole: x[extraCrewRole], Cwd: r.Cwd,
-		ServerPID: serverPID, ServerStart: start, PanePID: r.PID,
+		ServerPID: serverPID, ServerStart: start, PanePID: r.PID, StartPath: x["pane_start_path"],
 	}
 }

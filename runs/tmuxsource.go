@@ -109,10 +109,16 @@ func deltasFromTmux(wins []tmux.WindowOptions, panes []tmux.PaneOptions, project
 		if !ok {
 			continue
 		}
-		// A super pane in a worker's (or unnamed) window must not inherit that
-		// window's branch, repo, issue or PR: they describe someone else.
-		if p.IsSuper() && w.CrewName != dispatcherCrewName {
-			w = tmux.WindowOptions{Session: w.Session, Window: w.Window}
+		// A super pane must not inherit its window's branch, repo, issue or PR:
+		// in a worker's window they describe someone else, in a dispatcher's
+		// they follow the agent's cwd into whatever repo it works in. It keeps
+		// only a dispatcher window's crew identity.
+		if p.IsSuper() {
+			keep := tmux.WindowOptions{Session: w.Session, Window: w.Window}
+			if w.CrewName == dispatcherCrewName {
+				keep.CrewName, keep.CrewColor = w.CrewName, w.CrewColor
+			}
+			w = keep
 		}
 
 		r := Run{
