@@ -30,7 +30,11 @@ export interface TurnDetector {
   heard(): boolean
 }
 
-export function createTurnDetector(opts: { endSilenceMs: number; floor?: number }): TurnDetector {
+export function createTurnDetector(opts: { endSilenceMs: number; floor?: number; onRatio?: number; minSpeechMs?: number; fall?: number; minLevel?: number }): TurnDetector {
+  const onRatio = opts.onRatio ?? ON_RATIO
+  const minSpeechMs = opts.minSpeechMs ?? MIN_SPEECH_MS
+  const fall = opts.fall ?? FALL
+  const minLevel = opts.minLevel ?? MIN_LEVEL
   let floor = opts.floor
   let calibrated = opts.floor !== undefined
   let calibration = 0
@@ -44,7 +48,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number 
   const follow = (level: number, dt: number) => {
     if (floor === undefined) return
     if (level < floor) {
-      floor += (level - floor) * FALL
+      floor += (level - floor) * fall
       return
     }
     floor += (level - floor) * (1 - Math.exp(-dt / (heard ? RISE_IN_TURN_MS : RISE_MS)))
@@ -62,8 +66,8 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number 
       return 'quiet'
     }
     const f = floor ?? 0
-    const on = Math.max(f * ON_RATIO, MIN_LEVEL)
-    const off = Math.max(f * OFF_RATIO, MIN_LEVEL)
+    const on = Math.max(f * onRatio, minLevel)
+    const off = Math.max(f * OFF_RATIO, minLevel)
     if (level >= on) {
       loudSince ??= at
       quietSince = undefined
@@ -72,7 +76,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number 
         loudSince = undefined
         return heard ? 'speech' : 'quiet'
       }
-      if (!heard && at - loudSince >= MIN_SPEECH_MS) heard = true
+      if (!heard && at - loudSince >= minSpeechMs) heard = true
       return heard ? 'speech' : 'quiet'
     }
     loudSince = undefined
