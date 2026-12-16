@@ -1,7 +1,9 @@
+import { startPreRoll, stopPreRoll } from './preRoll'
+
 /** One microphone stream for a whole hands-free conversation. iOS re-asks for permission on
  *  every getUserMedia that follows all tracks being stopped, so while a conversation holds the
  *  microphone the turns, the barge-in meter and the dictation clips all reuse the same stream
- *  and never stop its tracks. Outside a conversation each caller gets (and stops) its own. */
+ *  and never stop its tracks, and a short pre-roll of it is kept so a turn's clip can start before its recorder did. Outside a conversation each caller gets (and stops) its own. */
 
 /** Echo-cancelled, so the reply playing through the speaker is not taken for the owner. */
 const ECHO_CANCELLED: MediaStreamConstraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }
@@ -29,6 +31,7 @@ export function releaseMic(): void {
   epoch++
   const s = shared
   shared = null
+  stopPreRoll()
   s?.getTracks().forEach((t) => t.stop())
 }
 
@@ -55,6 +58,7 @@ export async function acquireMic(echoCancelled = false): Promise<MediaStream> {
       return s
     }
     shared = s
+    startPreRoll(s)
     return s
   } finally {
     if (opening === pending) opening = null

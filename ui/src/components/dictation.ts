@@ -1,5 +1,7 @@
 import { transcribeClip } from '../api/transcribe'
-import { acquireMic, stopOwnMic } from '../fleet/micSession'
+import { acquireMic, isSharedMic, stopOwnMic } from '../fleet/micSession'
+import { takePreRoll, type PreRoll } from '../fleet/preRoll'
+import { prependPreRoll } from '../fleet/wavClip'
 import { pendingClips, resetPendingClipsForTest } from './pendingClips'
 import { appendDraft } from './useComposerDraft'
 
@@ -64,7 +66,7 @@ export type DictationSink = {
   onTranscript(text: string): void
   onError(message: string): void
   /** The live clip's microphone stream, once its recorder has started: hands-free conversation meters it. */
-  onStream?(stream: MediaStream): void
+  onStream?(stream: MediaStream, preRoll?: PreRoll | null): void
   /** A clip too short or empty to transcribe was dropped without a word. */
   onDropped?(): void
 }
@@ -318,6 +320,8 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     // Speech stays intelligible at 24 kbps Opus; the browser default is several times larger to upload.
     const recorder = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 24_000 })
     const chunks: Blob[] = []
+    // Taken before the recorder starts: what the owner said while the mic was closed to it leads the clip.
+    const preRoll = isSharedMic(stream) ? takePreRoll() : null
     const startedAt = Date.now()
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data)
@@ -340,12 +344,16 @@ async function startClip(handle: DictationHandle, label: string, generation: num
         if (subscribed.has(handle)) handle.sink.onDropped?.()
         return
       }
-      void transcribe(capture, new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
+      const clip = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' })
+      void (preRoll ? prependPreRoll(clip, preRoll) : Promise.resolve(clip)).then((full) => {
+        if (generation !== generationOf(key)) return
+        return transcribe(capture, full)
+      })
     }
     live = capture
     recorder.start()
     publish()
-    if (subscribed.has(handle)) handle.sink.onStream?.(stream)
+    if (subscribed.has(handle)) handle.sink.onStream?.(stream, preRoll)
   } catch {
     if (timer) clearTimeout(timer)
     live = null

@@ -148,7 +148,7 @@ describe('the clip stream', () => {
     const handle = { key: 'chat:A', sink: { onTranscript: vi.fn(), onError: vi.fn(), onStream } }
     dictation.subscribe(handle)
     dictation.start(handle, { capture: 'clip' })
-    await vi.waitFor(() => expect(onStream).toHaveBeenCalledWith(stream))
+    await vi.waitFor(() => expect(onStream).toHaveBeenCalledWith(stream, null))
     expect(FakeRecorder.instances[0].state).toBe('recording')
   })
 
