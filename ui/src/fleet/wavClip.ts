@@ -8,11 +8,14 @@ function resample(pcm: Float32Array, from: number, to: number): Float32Array {
   if (from === to) return pcm
   const out = new Float32Array(Math.floor((pcm.length * to) / from))
   const ratio = from / to
+  // Each output sample averages the input span it covers: a box low-pass, so the band above the new
+  // Nyquist is not folded into the speech band.
   for (let i = 0; i < out.length; i++) {
-    const at = i * ratio
-    const lo = Math.floor(at)
-    const hi = Math.min(lo + 1, pcm.length - 1)
-    out[i] = pcm[lo] + (pcm[hi] - pcm[lo]) * (at - lo)
+    const lo = Math.floor(i * ratio)
+    const hi = Math.max(lo + 1, Math.min(pcm.length, Math.floor((i + 1) * ratio)))
+    let sum = 0
+    for (let j = lo; j < hi; j++) sum += pcm[j]
+    out[i] = sum / (hi - lo)
   }
   return out
 }
@@ -48,6 +51,7 @@ export async function prependPreRoll(clip: Blob, preRoll: PreRoll): Promise<Blob
     const joined = new Float32Array(pre.length + body.length)
     joined.set(pre)
     joined.set(body, pre.length)
+    preRoll.prepended = true
     return encodeWav(joined, decoded.sampleRate)
   } catch {
     return clip

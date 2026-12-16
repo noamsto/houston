@@ -1,6 +1,6 @@
 import { transcribeClip } from '../api/transcribe'
 import { acquireMic, isSharedMic, stopOwnMic } from '../fleet/micSession'
-import { takePreRoll, type PreRoll } from '../fleet/preRoll'
+import { clearPreRoll, takePreRoll, type PreRoll } from '../fleet/preRoll'
 import { prependPreRoll } from '../fleet/wavClip'
 import { pendingClips, resetPendingClipsForTest } from './pendingClips'
 import { appendDraft } from './useComposerDraft'
@@ -329,6 +329,8 @@ async function startClip(handle: DictationHandle, label: string, generation: num
     timer = setTimeout(() => recorder.stop(), MAX_RECORDING_MS)
     const capture: Capture = { kind: 'clip', key, label, owner: handle, generation, forced: false, recorder, stream, timer }
     recorder.onstop = () => {
+      // What the ring holds now is this turn's own tail: the next turn's pre-roll starts fresh.
+      if (preRoll) clearPreRoll()
       stopTracks(stream)
       clearTimeout(capture.timer)
       if (live === capture) {

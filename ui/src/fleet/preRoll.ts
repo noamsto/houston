@@ -2,7 +2,7 @@ import { voiceAudioContext } from './voiceCues'
 
 /** How much audio before a turn's recorder starts is kept, so the owner's first words survive the reopen delay and a barge-in's detection. */
 export const PRE_ROLL_MS = 800
-const BUFFER_SIZE = 2048
+const BUFFER_SIZE = 1024
 
 export interface PreRoll {
   /** Mono samples, oldest first, ending when the snapshot was taken. */
@@ -10,11 +10,15 @@ export interface PreRoll {
   sampleRate: number
   /** How long the pre-roll was louder than `threshold` (RMS), for the transcript filter's voice minimum. */
   loudMs(threshold: number): number
+  /** Set once the clip was really sent with this pre-roll in front (a clip that could not be decoded goes without it). */
+  prepended?: boolean
 }
 
 interface Chunk {
   samples: Float32Array
   rms: number
+  /** How many of its samples fall inside the snapshot. */
+  used: number
 }
 
 let chunks: Chunk[] = []
@@ -30,13 +34,14 @@ export function startPreRoll(stream: MediaStream): void {
     if (!ctx || typeof ctx.createScriptProcessor !== 'function') return
     const source = ctx.createMediaStreamSource(stream)
     const node = ctx.createScriptProcessor(BUFFER_SIZE, 1, 1)
+    teardown = () => source.disconnect()
     sampleRate = ctx.sampleRate
     const limit = Math.ceil((PRE_ROLL_MS / 1000) * sampleRate)
     node.onaudioprocess = (e) => {
       const samples = new Float32Array(e.inputBuffer.getChannelData(0))
       let sum = 0
       for (const v of samples) sum += v * v
-      chunks.push({ samples, rms: Math.sqrt(sum / samples.length) })
+      chunks.push({ samples, rms: Math.sqrt(sum / samples.length), used: samples.length })
       held += samples.length
       while (chunks.length > 1 && held - chunks[0].samples.length >= limit) held -= chunks.shift()?.samples.length ?? 0
     }
@@ -51,6 +56,12 @@ export function startPreRoll(stream: MediaStream): void {
   } catch {
     stopPreRoll()
   }
+}
+
+/** The ring is emptied when a clip is taken from it, so the next turn never starts with the previous one's tail. */
+export function clearPreRoll(): void {
+  chunks = []
+  held = 0
 }
 
 export function stopPreRoll(): void {
@@ -72,12 +83,12 @@ export function takePreRoll(): PreRoll | null {
     const n = Math.min(samples.length, at)
     pcm.set(samples.subarray(samples.length - n), at - n)
     at -= n
-    taken.push(chunks[i])
+    taken.push({ ...chunks[i], used: n })
   }
   const rate = sampleRate
   return {
     pcm,
     sampleRate: rate,
-    loudMs: (threshold) => taken.reduce((ms, c) => (c.rms >= threshold ? ms + (c.samples.length / rate) * 1000 : ms), 0),
+    loudMs: (threshold) => taken.reduce((ms, c) => (c.rms >= threshold ? ms + (c.used / rate) * 1000 : ms), 0),
   }
 }
