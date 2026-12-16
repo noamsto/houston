@@ -846,3 +846,37 @@ func TestLoadGeminiKey(t *testing.T) {
 		}
 	}
 }
+
+func TestVocabularyCarriesHebrewJargonAndHint(t *testing.T) {
+	got := buildVocabulary(nil, "Nova", true)
+	for _, term := range hebrewJargon {
+		if !strings.Contains(got, term) {
+			t.Errorf("vocabulary lacks Hebrew term %q: %q", term, got)
+		}
+	}
+	if !strings.HasSuffix(got, hebrewHint) {
+		t.Errorf("vocabulary does not end with the hint: %q", got)
+	}
+	if len(got) > maxVocabBytes {
+		t.Errorf("vocabulary is %d bytes, cap is %d", len(got), maxVocabBytes)
+	}
+}
+
+func TestVocabularyHebrewTermsFollowCodenames(t *testing.T) {
+	got := buildVocabulary([]runs.Run{{Project: "proj", Crew: &runs.CrewRef{Codename: "falcon"}}}, "Nova", true)
+	nova, falcon, jargon, proj := strings.Index(got, "Nova"), strings.Index(got, "falcon"), strings.Index(got, hebrewJargon[0]), strings.Index(got, "proj")
+	if nova >= falcon || falcon >= jargon || jargon >= proj {
+		t.Errorf("want name < codename < Hebrew jargon < project in %q", got)
+	}
+}
+
+func TestVocabularyHintSurvivesTheCap(t *testing.T) {
+	var rs []runs.Run
+	for i := range 200 {
+		rs = append(rs, runs.Run{Crew: &runs.CrewRef{Codename: "codename-" + strings.Repeat("x", 10) + string(rune('a'+i%26)) + string(rune('a'+i/26))}})
+	}
+	got := buildVocabulary(rs, "Nova", true)
+	if len(got) > maxVocabBytes || !strings.HasSuffix(got, hebrewHint) {
+		t.Errorf("capped vocabulary is %d bytes and ends %q", len(got), got[max(0, len(got)-40):])
+	}
+}
