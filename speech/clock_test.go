@@ -14,7 +14,7 @@ func TestClockSentenceBoundaries(t *testing.T) {
 		{"hebrew just after half past", "11:32", true, "קצת אחרי אחת עשרה וחצי בבוקר"},
 		{"english just after half past", "11:32", false, "just after half past eleven in the morning"},
 		{"hebrew exact half past", "11:30", true, "אחת עשרה וחצי בבוקר"},
-		{"hebrew almost quarter to, afternoon", "13:47", true, "כמעט רבע לשתיים בצהריים"},
+		{"hebrew just after quarter to, afternoon", "13:47", true, "קצת אחרי רבע לשתיים בצהריים"},
 		{"hebrew morning five past", "09:05", true, "תשע וחמישה בבוקר"},
 		{"hebrew twenty to, afternoon", "16:40", true, "עשרים לחמש אחר הצהריים"},
 		{"hebrew almost twelve at night", "23:58", true, "כמעט שתים עשרה בלילה"},

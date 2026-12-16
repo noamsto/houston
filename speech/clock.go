@@ -99,10 +99,6 @@ func marker(s string, m []int) string {
 	return strings.ToUpper(strings.ReplaceAll(s[m[8]:m[9]], ".", ""))
 }
 
-// clockWords spells one time the way a person says it: rounded to the nearest
-// five-minute mark, with "just after" or "almost" when it was not exact. A
-// Z/UTC marker is spoken as "UTC"; an AM/PM marker names the half of the day
-// itself, and otherwise the 24-hour hour does.
 func clockWords(hours, minutes int, meridian string, hebrew bool) string {
 	total := hours*60 + minutes
 	raw := (total + 2) / 5 * 5
@@ -111,7 +107,7 @@ func clockWords(hours, minutes int, meridian string, hebrew bool) string {
 
 	phrase := clockPhrase(hour12(spoken), hour12(spoken+1), rm, hebrew)
 	if raw != total {
-		phrase = approx(raw > total || rm > 30, hebrew) + phrase
+		phrase = approx(raw > total, hebrew) + phrase
 	}
 	phrase += " " + clockPeriod(hours, spoken, meridian, hebrew)
 	if meridian == "Z" || meridian == "UTC" {
@@ -120,9 +116,8 @@ func clockWords(hours, minutes int, meridian string, hebrew bool) string {
 	return phrase
 }
 
-// approx is the prefix for a time that was rounded. "to" marks read as
-// "almost" even when the time is past them, since "just after a quarter to"
-// is not how anyone says it.
+// approx is the prefix for a rounded time: "almost" when it was rounded up to
+// the mark, "just after" when rounded down to it.
 func approx(almost, hebrew bool) string {
 	switch {
 	case almost && hebrew:
