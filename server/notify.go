@@ -110,7 +110,7 @@ type notifier struct {
 	// run sources feed the registry, so even a non-empty prime races them. It
 	// disarms exactly one thing — a run's first observation, recorded as baseline
 	// instead of pushed — while a run it already knows fires its edges normally.
-	// It closes once awaitSource's first scan is replayed, else at armTicksMax.
+	// It closes at armTicksMax, or later once awaitSource's first scan is replayed.
 	armPending bool
 	// armTicks counts the ticks spent inside the window, for the bound.
 	armTicks int
