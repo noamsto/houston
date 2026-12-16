@@ -8,10 +8,15 @@ import type { AssistantItem, ChatItem } from '../fleet/chatModel'
 const SETTLE_MS = 700
 // Re-check interval while a clip, queue or hold keeps an interim note waiting.
 const BUSY_RECHECK_MS = 1000
+// How long after a same-pane handoff the next epoch change still counts as the successor
+// session's thread arriving rather than a reset of the one that was playing.
+const HANDOFF_EPOCH_MS = 60_000
 
 interface Options {
   enabled: boolean
   runId: string
+  /** The session this run replaced on its pane; a change is a handoff, which must not cut playback. */
+  handoff?: string
   epoch: string | null
   items: ChatItem[]
   liveIds: ReadonlySet<string>
@@ -41,7 +46,7 @@ interface Narration {
 const newestItemSeq = (items: ChatItem[]) => items.reduce((max, it) => Math.max(max, it.seq), 0)
 
 /** Plays assistant messages on demand and, while listening, each reply once the turn has ended. */
-export function useNarration({ enabled, runId, epoch, items, liveIds, runState, hold, forced }: Options): Narration {
+export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, runState, hold, forced }: Options): Narration {
   const [player, setPlayer] = useState(() => new NarrationPlayer(runId))
   if (player.runId !== runId) setPlayer(new NarrationPlayer(runId))
   const [listeningState, setListeningState] = useState(false)
@@ -82,12 +87,38 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
 
   useEffect(() => () => player.dispose(), [player])
 
+  // A same-pane handoff swaps the thread (a new epoch and seq axis) under the same run. The clip
+  // playing is the owner's, not the old thread's, so the first epoch change after one lets it
+  // finish. Replies queued behind it are named by the old epoch's seqs, which the server now
+  // refuses, so they are dropped; the successor's replies queue under the new epoch.
+  const lastHandoff = useRef(handoff)
+  const handoffUntil = useRef(0)
   useEffect(() => {
+    if (lastHandoff.current === handoff) return
+    lastHandoff.current = handoff
+    handoffUntil.current = Date.now() + HANDOFF_EPOCH_MS
+  }, [handoff])
+
+  useEffect(() => clearQueue, [enabled, player, clearQueue])
+
+  // A pump that outlives a handoff must name what it plays under the epoch now served.
+  const epochRef = useRef(epoch)
+  const lastEpoch = useRef<string | null>(null)
+  useEffect(() => {
+    const carried = lastEpoch.current !== null && epoch !== null && lastEpoch.current !== epoch && Date.now() < handoffUntil.current
+    lastEpoch.current = epoch
+    epochRef.current = epoch
+    sinceSeq.current = 0
+    if (carried) {
+      handoffUntil.current = 0
+      queue.current = []
+      interimIds.current.clear()
+      setWaiting(0)
+      return
+    }
     clearQueue()
     narrated.current.clear()
-    sinceSeq.current = 0
     player.stop()
-    return clearQueue
   }, [enabled, epoch, player, clearQueue])
 
   const pump = useCallback(
@@ -97,7 +128,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       const gen = generation.current
       for (let next = queue.current.shift(); next; next = holdRef.current ? undefined : queue.current.shift()) {
         setWaiting(queue.current.length)
-        await player.play({ id: next.id, epoch: ep, seq: next.seq })
+        await player.play({ id: next.id, epoch: epochRef.current ?? ep, seq: next.seq })
         if (gen !== generation.current) return
         if (player.getState().phase !== 'error') quietSince.current = Date.now()
       }

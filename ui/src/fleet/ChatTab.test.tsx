@@ -881,6 +881,24 @@ describe('ChatTab', () => {
       expect(screen.getByText('Continued from previous session').getAttribute('href')).toBe('#/fleet/sess-old/chat')
     })
 
+    it('shows one timeline, with no link out, when the thread reaches into the previous session', async () => {
+      const marker = userChunk('session-start:ab12', 3, '', { _meta: { origin: 'session-start' } })
+      const view = await renderReady(
+        { draft_key: 'lineage-a', continued_from: 'sess-old' },
+        { page: page('t1', [textUpdate('old:a1', 2, 'from the earlier session'), marker, textUpdate('live:a1', 4, 'from the new session')]) },
+      )
+      expect(view.container.querySelector('[data-id="old:a1"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-id="live:a1"]')).not.toBeNull()
+      expect(screen.queryByText('Continued from previous session')).toBeNull()
+      expect(view.container.querySelector('a[href="#/fleet/sess-old/chat"]')).toBeNull()
+    })
+
+    it('shows no link out while earlier messages are still to load', async () => {
+      await renderReady({ draft_key: 'lineage-a', continued_from: 'sess-old' }, { page: page('t1', [textUpdate('live:a1', 4, 'new')], true) })
+      expect(screen.getByRole('button', { name: 'Show earlier' })).toBeTruthy()
+      expect(screen.queryByText('Continued from previous session')).toBeNull()
+    })
+
     it('drops the stored draft after a successful send', async () => {
       await renderReady({}, { page: page('e1', []) })
       fireEvent.change(textarea(), { target: { value: 'ping the server' } })
