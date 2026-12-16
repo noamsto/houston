@@ -1778,3 +1778,23 @@ func TestRunChatPlainRunIgnoresAHandoffPrompt(t *testing.T) {
 		t.Fatalf("page epoch = %q, want the hub's %q", page.Epoch, chatEpoch)
 	}
 }
+
+// A successor session on a pane not tagged super stitches too: it replaced another on
+// its pane, which is what the hooks layer reports.
+func TestRunChatSuccessorSessionStitchesWithoutSuperPane(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	deltas := superChatDeltas(fx.pane, fx.session)
+	deltas = append(deltas[:1], deltas[2:]...)
+	deltas[1].Run.ContinuedFrom = "sess-old"
+
+	s := newReplyServer(t, nil, deltas...)
+	s.chat = fx.src
+	if run := s.runs.Snapshot()[0]; run.SuperPane || run.ContinuedFrom == "" {
+		t.Fatalf("composed run = super_pane %v continued_from %q, want a successor on a plain pane", run.SuperPane, run.ContinuedFrom)
+	}
+	th := superChatThread(t, fx.src, fx)
+	page := getChatPage(t, s, chatRunPath(t, s)+"?limit=50")
+	if got, want := seqsOf(page.Updates), wantRangeSeqs(1, th.total); got != want {
+		t.Fatalf("page seqs = %s, want the whole chain %s", got, want)
+	}
+}

@@ -370,7 +370,9 @@ func (s *Server) handleRunChatStream(w http.ResponseWriter, r *http.Request) {
 			// live session's project directory, per *.jsonl in it one os.Stat and a
 			// memoized canonical path (the symlink walk runs once per spelling per
 			// process), a first-line hash for a file the head cache answers, and one hub
-			// page for the live segment's count. A non-super run pays a mode check.
+			// page for the live segment's count. A run with no crew record that is a super pane or has a
+			// predecessor also pays ChatPath, ChatEpoch and the live-turn cache lookup (a
+			// decode per tick until its first user turn lands); any other run pays a mode check.
 			if e, err := s.chatSourceFor(cur).ChatEpoch(cur.Session); err != nil || e != epoch {
 				reset()
 				return
