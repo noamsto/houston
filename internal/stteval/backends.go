@@ -28,6 +28,11 @@ const (
 	// DefaultVocabPrompt lists developer dictation vocabulary matching Houston's built-in glossary.
 	DefaultVocabPrompt = "Vocabulary: Garage, Claude Code, Claude, Sonnet, Opus, Haiku, Fable, Gemini, Codex, Cursor, OpenCode, Amp, pi, tmux, houston, hookyard, crew, dispatcher, worktree, Nix, NixOS, Hyprland, Go, TypeScript, React, Vite, golangci-lint, nilaway, GitHub, Tailscale, voxtype, agent-browser."
 
+	// HebrewVocabPrompt is DefaultVocabPrompt plus a Hebrew developer-jargon list
+	// and a code-switching instruction: the round-4 prompt variant.
+	HebrewVocabPrompt = DefaultVocabPrompt + " Hebrew developer terms: נפרס, ייפרס, לפרוס, פריסה, מיזוג, למזג, מרג'נו, ריפו, וורקר, באג, קומיט, ענף, תור, הרצה. " +
+		"Hebrew speech with English technical terms; write product and tool names in Latin script; prefer the software-development sense of ambiguous words."
+
 	// DefaultGeminiModelsBaseURL is the base URL for Gemini's models listing API.
 	DefaultGeminiModelsBaseURL = "https://generativelanguage.googleapis.com"
 
@@ -622,8 +627,11 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 			totalWEREdits += wEdits
 			totalWERLen += wLen
 
+			hebHits, _ := MatchTechWords(res.Text, clip.HebrewTerms)
 			summary.TechHits += hits
 			summary.TechTotal += len(clip.TechWords)
+			summary.HebrewHits += hebHits
+			summary.HebrewTotal += len(clip.HebrewTerms)
 
 			summary.Results = append(summary.Results, ClipResult{
 				ID:          clip.ID,
@@ -645,6 +653,8 @@ func Evaluate(ctx context.Context, dir string, m *Manifest, backends []Backend, 
 				TechHits:    hits,
 				TechTotal:   len(clip.TechWords),
 				TechMissed:  missed,
+				HebrewHits:  hebHits,
+				HebrewTotal: len(clip.HebrewTerms),
 			})
 		}
 

@@ -149,6 +149,61 @@ Against that complexity cost, Round 2 shows a clear accuracy regression and high
 
 **Decision**: Stay on batch Gemini (`gemini-3.8-flash` with `thinking=""` recommended) rather than building Live WebSocket plumbing, unless Google adds glossary/prompt steering directly to `inputAudioTranscription`.
 
+## Round 4: Hebrew developer jargon and a Hebrew-aware prompt
+
+Rounds 1-3 used clips that kept English tech terms but no Hebrew developer words. The owner's dictation of "ייפרס" / "נפרס" (deployed) came back as "נטרף" / "נפרץ", so round 4 measures Hebrew jargon directly and tests a prompt that mentions it.
+
+### Corpus
+
+33 clips: the 18 round-1 clips (15 prompts + 3 car-noise variants) plus 13 new clips `h01`-`h13` and 2 car-noise variants (`h10-noisy`, `h11-noisy`, 10 dB SNR), synthesized with the same TTS (`gemini-3.8-flash-lite-tts`, voice `Sulafat`). The new prompts (`HebrewPrompts` in `internal/stteval/hebrew.go`) are spoken instructions to a dispatcher built on נפרס/ייפרס/לפרוס, מיזוג/למזג/מרג'נו, ריפו, וורקר, באג, קומיט, ענף, תור, פריסה, הרצה, with `Houston` and `Garage` inside Hebrew sentences. **Hebrew Jargon** counts, over 52 term occurrences, how many appear verbatim (normalized token match, prefixes included as dictated, e.g. `הוורקר`). A transcript that writes `worker` in Latin script for a spoken `וורקר` counts as a miss here and as a hit in English tech words only when `worker` is a listed term, so the column is strict.
+
+### Prompts
+
+- **Current**: `DefaultVocabPrompt` (Houston's glossary).
+- **Hebrew-aware** (`HebrewVocabPrompt`, `-hebrew-prompt`): the glossary, then `Hebrew developer terms: נפרס, ייפרס, לפרוס, פריסה, מיזוג, למזג, מרג'נו, ריפו, וורקר, באג, קומיט, ענף, תור, הרצה.`, then `Hebrew speech with English technical terms; write product and tool names in Latin script; prefer the software-development sense of ambiguous words.`
+
+### Results
+
+Single window on 2026-12-16, one pass per backend, one warmup clip excluded. "Old clips" is the 18-clip round-1 subset (CER / English tech words), to check the new prompt does not hurt them. Cost per minute follows the round-2 pricing (25 audio tokens/s); `:low` thinking adds output tokens, so its cost is at least the same as without thinking.
+
+**Current prompt**
+
+| Backend | Clips | p50 / p90 | CER (all / clean / noisy) | WER | English Tech Words | Hebrew Jargon | Old clips | Cost / min |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `gemini:gemini-3.8-flash` | 32/33 | 3.81s / 7.50s | 4.3% / 4.5% / 3.0% | 5.8% | 48/56 (86%) | 49/52 (94%) | 6.0% / 43/51 | $0.0020 |
+| `gemini:gemini-3.8-flash:low` | 32/33 | 2.66s / 4.33s | 5.9% / 4.2% / 15.3% | 10.1% | 41/56 (73%) | 50/52 (96%) | 7.9% / 38/51 | ≥$0.0020 |
+| `gemini:gemini-4-hydrogen` | 33/33 | 3.58s / 8.28s | 5.7% / 6.6% / 0.0% | 8.0% | 45/59 (76%) | 49/52 (94%) | 9.0% / 40/54 | $0.0045 |
+| `gemini:gemini-4-hydrogen:low` | 33/33 | 2.48s / 3.59s | 8.1% / 9.0% / 3.0% | 11.0% | 41/59 (69%) | 48/52 (92%) | 10.3% / 38/54 | $0.0045 |
+| `openai:Whisper-Large-v3-Turbo` | 33/33 | 0.52s / 0.58s | 15.1% / 15.7% / 11.0% | 27.0% | 22/59 (37%) | 37/52 (71%) | 20.1% / 21/54 | $0.0000 |
+
+**Hebrew-aware prompt**
+
+| Backend | Clips | p50 / p90 | CER (all / clean / noisy) | WER | English Tech Words | Hebrew Jargon | Old clips | Cost / min |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `gemini:gemini-3.8-flash` | 33/33 | 3.73s / 4.32s | 3.9% / 4.0% / 3.0% | 5.0% | 51/59 (86%) | 50/52 (96%) | 5.8% / 46/54 | $0.0020 |
+| `gemini:gemini-3.8-flash:low` | 33/33 | 3.31s / 5.79s | 4.0% / 4.2% / 3.0% | 5.3% | 49/59 (83%) | 51/52 (98%) | 6.8% / 44/54 | ≥$0.0020 |
+| `gemini:gemini-4-hydrogen` | 33/33 | 2.96s / 4.28s | 7.6% / 8.4% / 3.0% | 10.4% | 40/59 (68%) | 51/52 (98%) | 13.1% / 35/54 | $0.0045 |
+| `gemini:gemini-4-hydrogen:low` | 33/33 | 2.14s / 2.70s | 6.9% / 7.1% / 5.9% | 9.2% | 42/59 (71%) | 50/52 (96%) | 10.9% / 38/54 | $0.0045 |
+
+### Findings
+
+- **Hebrew jargon is not the weak spot of the Gemini models on synthetic audio.** All four Gemini backends hit 92-98% of the Hebrew terms with either prompt; the owner's `ייפרס` / `נפרס` mishearings did not reproduce. The one recurring miss is `ייפרס` heard as `יפרוס` (future "will deploy"), the same on every Gemini backend and both prompts. Whisper Large v3 Turbo reaches 71%.
+- **The Hebrew-aware prompt does not hurt `gemini-3.8-flash` and helps a little.** Flash with the new prompt: Hebrew jargon 94% → 96%, old-clip CER 6.0% → 5.8%, old-clip tech words 43/51 → 46/54 (the current-prompt run lost `p02` to a Gemini safety filter, HTTP 400, so its denominators are smaller). Flash with `thinking=low` gains more (Hebrew 96% → 98%, old-clip CER 7.9% → 6.8%, tech 38/51 → 44/54), but its current-prompt run is also missing `p02`.
+- **Hydrogen does not benefit.** `gemini-4-hydrogen` gets Hebrew jargon 94% → 98% but old-clip CER 9.0% → 13.1% and tech words 40/54 → 35/54: it is the model the prompt hurts, so it is not a reason to keep Hydrogen.
+- **Sizes are small.** Each Hebrew-jargon cell is 52 occurrences, so one term is ~2 points, and one pass per cell is noisy. Treat 1-2 point moves as ties; the only large effects are Whisper's 71% and Hydrogen's old-clip regression.
+- **Latency**: Flash 3.7-3.8s p50 either way; Hydrogen is faster (2.1-3.6s) than the round-1 tail but ~2.2x the price.
+- **ivrit.ai Whisper fine-tune: not run.** Only `ivrit-ai/whisper-large-v3-turbo-ct2` (CTranslate2) is cached locally, and lemonade's `whispercpp` needs a ggml build. Registering a ggml model with the running lemonade changes the live service, and building one from source is out of scope, so the backend was skipped.
+
+### Recommendation
+
+Ship the Hebrew-aware prompt (implemented in `server/transcribe_vocab.go`: Hebrew terms after the super name and codenames, the instruction line reserved inside `maxVocabBytes`). The model switch stays the owner's call; the numbers favour **`gemini-3.8-flash`** with an empty thinking level: best accuracy (3.9% CER, 96% Hebrew jargon, 86% tech words), 3.7s p50 and the lowest price (~$0.002/min). `:low` thinking buys one more Hebrew term at no latency gain; Hydrogen is no better on accuracy and costs ~2.2x:
+
+```fish
+-gemini-transcribe-model gemini-3.8-flash -gemini-transcribe-thinking ""
+```
+
+Real recorded speech is the open question: the synthetic TTS voice says `ייפרס` cleanly, so a run on real owner clips is the next check.
+
 ## 6. Reproducibility
 
 Run the `stteval` tool (`cmd/stteval/main.go`) using a temporary directory outside the repository. Ensure `$HOUSTON_GEMINI_KEY` is exported (or pass `-gemini-key-file`):
@@ -184,4 +239,21 @@ go run -tags tools ./cmd/stteval eval \
   -backend gemini:gemini-3.8-flash \
   -backend gemini:gemini-4-hydrogen:low \
   -backend openai:Whisper-Large-v3-Turbo
+
+# Round 4 (Hebrew jargon: append the h01-h13 clips, then run each prompt)
+go run -tags tools ./cmd/stteval generate \
+  -dir $eval_dir -hebrew
+# current prompt, then the Hebrew-aware one (add -hebrew-prompt)
+go run -tags tools ./cmd/stteval eval \
+  -dir $eval_dir \
+  -backend gemini:gemini-3.8-flash \
+  -backend gemini:gemini-3.8-flash:low \
+  -backend gemini:gemini-4-hydrogen \
+  -backend gemini:gemini-4-hydrogen:low
+go run -tags tools ./cmd/stteval eval \
+  -dir $eval_dir -hebrew-prompt \
+  -backend gemini:gemini-3.8-flash \
+  -backend gemini:gemini-3.8-flash:low \
+  -backend gemini:gemini-4-hydrogen \
+  -backend gemini:gemini-4-hydrogen:low
 ```

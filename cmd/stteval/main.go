@@ -111,6 +111,7 @@ func runGenerate(ctx context.Context, args []string) error {
 	ttsModel := fs.String("tts-model", "gemini-3.8-flash-lite-tts", "Gemini TTS model")
 	ttsVoice := fs.String("tts-voice", "Sulafat", "Gemini TTS voice")
 	snr := fs.Float64("snr", 10.0, "signal-to-noise ratio in dB for noisy clips")
+	hebrew := fs.Bool("hebrew", false, "append the round-4 Hebrew-jargon clips to the manifest.json already in -dir")
 	matrix := fs.Bool("matrix", false, "write the noise matrix (clean + car/babble/wind at 10/5/0 dB for every prompt); ignores -snr")
 	timeout := fs.Duration("timeout", speech.DefaultTimeout, "per-request timeout")
 	if err := fs.Parse(args); err != nil {
@@ -136,9 +137,12 @@ func runGenerate(ctx context.Context, args []string) error {
 
 	g := speech.NewGemini(*geminiURL, geminiKey, *timeout)
 	var m *stteval.Manifest
-	if *matrix {
+	switch {
+	case *hebrew:
+		m, err = stteval.AppendHebrewClips(ctx, *dir, g, *ttsModel, *ttsVoice, *snr)
+	case *matrix:
 		m, err = stteval.GenerateNoiseMatrix(ctx, *dir, g, *ttsModel, *ttsVoice)
-	} else {
+	default:
 		m, err = stteval.GenerateCorpus(ctx, *dir, g, *ttsModel, *ttsVoice, *snr)
 	}
 	if err != nil {
@@ -258,6 +262,7 @@ func runEval(ctx context.Context, args []string) error {
 	openAIURL := fs.String("openai-url", defaultOpenAIURL, "OpenAI-compatible transcription endpoint URL")
 	openAIKeyFile := fs.String("openai-key-file", "", "file holding the OpenAI-compatible bearer key (optional; wins over $HOUSTON_TRANSCRIBE_KEY)")
 	vocab := fs.String("vocab", stteval.DefaultVocabPrompt, "vocabulary prompt passed to STT backends")
+	hebrewPrompt := fs.Bool("hebrew-prompt", false, "use the Hebrew-aware round-4 prompt (overrides -vocab)")
 	var rawBackends stringSliceFlag
 	fs.Var(&rawBackends, "backend", "backend to evaluate: gemini:<model>, gemini:<model>:<thinking>, live:<model>, or openai:<model> (repeatable, required)")
 	warmup := fs.Int("warmup", 1, "number of warmup transcriptions per backend before timing")
@@ -317,6 +322,9 @@ func runEval(ctx context.Context, args []string) error {
 		}
 	}
 
+	if *hebrewPrompt {
+		*vocab = stteval.HebrewVocabPrompt
+	}
 	backends := make([]stteval.Backend, 0, len(specs))
 	for _, spec := range specs {
 		switch spec.provider {

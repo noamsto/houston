@@ -22,8 +22,11 @@ type Clip struct {
 	File      string   `json:"file"`
 	Text      string   `json:"text"`
 	TechWords []string `json:"tech_words"`
-	Noisy     bool     `json:"noisy"`
-	SourceID  string   `json:"source_id,omitempty"`
+	// HebrewTerms are Hebrew developer words the clip dictates, scored as exact
+	// normalized tokens; empty for clips that carry only English terms.
+	HebrewTerms []string `json:"hebrew_terms,omitempty"`
+	Noisy       bool     `json:"noisy"`
+	SourceID    string   `json:"source_id,omitempty"`
 	// Noise names the background-noise type of a matrix clip; empty for clean
 	// audio. SNRdB is its signal-to-noise ratio (0 is a valid level).
 	Noise string  `json:"noise,omitempty"`
@@ -32,9 +35,10 @@ type Clip struct {
 
 // PromptSpec defines a prompt to synthesize into the evaluation corpus.
 type PromptSpec struct {
-	ID        string
-	Text      string
-	TechWords []string
+	ID          string
+	Text        string
+	TechWords   []string
+	HebrewTerms []string
 }
 
 // NoisyVariantIndices selects the DefaultPrompts indices that also receive car-noise variants.

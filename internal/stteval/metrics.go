@@ -159,6 +159,9 @@ type ClipResult struct {
 	TechHitsTol int // tech hits when transliterations count
 	TechTotal   int
 	TechMissed  []string
+	// HebrewHits counts the clip's Hebrew developer terms found verbatim.
+	HebrewHits  int
+	HebrewTotal int
 	Noise       string
 	SNRdB       float64
 	Err         string
@@ -188,12 +191,17 @@ type BackendSummary struct {
 	WER               float64
 	TechHits          int
 	TechTotal         int
+	HebrewHits        int
+	HebrewTotal       int
 	Results           []ClipResult
 }
 
 // FormatMarkdown renders a Markdown comparison table across backend summaries.
 func FormatMarkdown(summaries []BackendSummary) string {
 	hasLive := slices.ContainsFunc(summaries, func(s BackendSummary) bool { return s.Kind == "live" })
+	if slices.ContainsFunc(summaries, func(s BackendSummary) bool { return s.HebrewTotal > 0 }) {
+		return formatHebrewMarkdown(summaries)
+	}
 	var b strings.Builder
 	if hasLive {
 		b.WriteString("| Backend | Clips (ok/total) | Median (p50) | p90 | After-Stop (p50 / p90) | Setup (p50) | CER (all / clean / noisy) | WER | English Tech Words |\n")
@@ -279,4 +287,38 @@ func FormatMarkdown(summaries []BackendSummary) string {
 		}
 	}
 	return b.String()
+}
+
+// formatHebrewMarkdown renders the round-4 table: the batch columns plus the
+// Hebrew-jargon hit count.
+func formatHebrewMarkdown(summaries []BackendSummary) string {
+	var b strings.Builder
+	b.WriteString("| Backend | Clips (ok/total) | Median (p50) | p90 | CER (all / clean / noisy) | WER | English Tech Words | Hebrew Jargon |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, s := range summaries {
+		if s.Succeeded == 0 {
+			fmt.Fprintf(&b, "| %s | %d/%d | — | — | — / — / — | — | — | — |\n", s.Name, s.Succeeded, s.TotalClips)
+			continue
+		}
+		cleanCER, noisyCER := "—", "—"
+		if s.CleanSucceeded > 0 {
+			cleanCER = fmt.Sprintf("%.1f%%", s.CleanCER*100)
+		}
+		if s.NoisySucceeded > 0 {
+			noisyCER = fmt.Sprintf("%.1f%%", s.NoisyCER*100)
+		}
+		fmt.Fprintf(&b, "| %s | %d/%d | %s | %s | %.1f%% / %s / %s | %.1f%% | %s | %s |\n",
+			s.Name, s.Succeeded, s.TotalClips,
+			s.P50.Round(time.Millisecond), s.P90.Round(time.Millisecond),
+			s.CER*100, cleanCER, noisyCER, s.WER*100,
+			hitRatio(s.TechHits, s.TechTotal), hitRatio(s.HebrewHits, s.HebrewTotal))
+	}
+	return b.String()
+}
+
+func hitRatio(hits, total int) string {
+	if total == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%d/%d (%.0f%%)", hits, total, float64(hits)/float64(total)*100)
 }

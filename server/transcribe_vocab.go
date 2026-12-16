@@ -12,7 +12,17 @@ const (
 	// budget speech models give it.
 	maxVocabBytes = 800
 	maxBranchTerm = 60
+	// hebrewHint steers code-switched dictation; it always fits because its
+	// bytes are set aside before any term is added.
+	hebrewHint = "Hebrew speech with English technical terms; write product and tool names in Latin script; prefer the software-development sense of ambiguous words."
 )
+
+// hebrewJargon lists Hebrew developer words Hebrew speech models mis-hear
+// ("ייפרס" came back as "נטרף").
+var hebrewJargon = []string{
+	"נפרס", "ייפרס", "לפרוס", "פריסה", "מיזוג", "למזג", "מרג'נו", "ריפו",
+	"וורקר", "באג", "קומיט", "ענף", "תור", "הרצה",
+}
 
 // glossary lists names the registry cannot supply but a developer dictates to
 // an agent, so the model hears "tmux" rather than "T-mux".
@@ -28,7 +38,8 @@ var glossary = []string{
 // peer's names are another machine's data. Terms keep priority order (crew
 // codenames, projects, glossary, branches, titles) and the first one that
 // does not fit ends the list, so a cap never drops a term ahead of a kept one.
-// The super agent's name leads: it is the word most often dictated.
+// The super agent's name leads: it is the word most often dictated. Hebrew
+// jargon follows the codenames, and hebrewHint closes the prompt.
 //
 // titles adds the free-text task titles, which an outsider can influence (an
 // issue title): see transcribeBackend.vocabTitles.
@@ -53,10 +64,10 @@ func buildVocabulary(rs []runs.Run, name string, titles bool) string {
 
 	var b strings.Builder
 	b.WriteString(vocabPrefix)
-	size := len(vocabPrefix) + len(".")
+	size := len(vocabPrefix) + len(".") + len(" ") + len(hebrewHint)
 	seen := map[string]bool{}
 	first := true
-	groups := [][]string{{name}, codenames, projects, glossary, branches}
+	groups := [][]string{{name}, codenames, hebrewJargon, projects, glossary, branches}
 	if titles {
 		groups = append(groups, taskTitles)
 	}
@@ -72,8 +83,7 @@ func buildVocabulary(rs []runs.Run, name string, titles bool) string {
 				add += len(", ")
 			}
 			if size+add > maxVocabBytes {
-				b.WriteByte('.')
-				return b.String()
+				return closeVocabulary(&b)
 			}
 			if !first {
 				b.WriteString(", ")
@@ -84,6 +94,11 @@ func buildVocabulary(rs []runs.Run, name string, titles bool) string {
 			size += add
 		}
 	}
-	b.WriteByte('.')
+	return closeVocabulary(&b)
+}
+
+func closeVocabulary(b *strings.Builder) string {
+	b.WriteString(". ")
+	b.WriteString(hebrewHint)
 	return b.String()
 }
