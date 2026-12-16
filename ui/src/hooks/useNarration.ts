@@ -8,10 +8,21 @@ import type { AssistantItem, ChatItem } from '../fleet/chatModel'
 const SETTLE_MS = 700
 // Re-check interval while a clip, queue or hold keeps an interim note waiting.
 const BUSY_RECHECK_MS = 1000
+// How long after a same-pane handoff the next epoch change still counts as the successor
+// session's thread arriving rather than a reset of the one that was playing.
+const HANDOFF_EPOCH_MS = 60_000
+
+interface Queued {
+  item: AssistantItem
+  // The epoch the item was read under: its seq means nothing under another one.
+  epoch: string
+}
 
 interface Options {
   enabled: boolean
   runId: string
+  /** The session this run replaced on its pane; a change is a handoff, which must not cut playback. */
+  handoff?: string
   epoch: string | null
   items: ChatItem[]
   liveIds: ReadonlySet<string>
@@ -41,7 +52,7 @@ interface Narration {
 const newestItemSeq = (items: ChatItem[]) => items.reduce((max, it) => Math.max(max, it.seq), 0)
 
 /** Plays assistant messages on demand and, while listening, each reply once the turn has ended. */
-export function useNarration({ enabled, runId, epoch, items, liveIds, runState, hold, forced }: Options): Narration {
+export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, runState, hold, forced }: Options): Narration {
   const [player, setPlayer] = useState(() => new NarrationPlayer(runId))
   if (player.runId !== runId) setPlayer(new NarrationPlayer(runId))
   const [listeningState, setListeningState] = useState(false)
@@ -50,7 +61,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   const listening = enabled && (listeningState || forced === true)
   const state = useSyncExternalStore(player.subscribe, player.getState)
 
-  const queue = useRef<AssistantItem[]>([])
+  const queue = useRef<Queued[]>([])
   const narrated = useRef(new Map<string, Set<string>>())
   const sinceSeq = useRef(0)
   const holdRef = useRef(hold)
@@ -82,22 +93,41 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
 
   useEffect(() => () => player.dispose(), [player])
 
+  // A same-pane handoff swaps the thread (a new epoch and seq axis) under the same run. The clip
+  // playing and the replies queued behind it belong to the owner's session, not to the old
+  // thread, so the first epoch change after one carries them over.
+  const lastHandoff = useRef(handoff)
+  const handoffUntil = useRef(0)
   useEffect(() => {
+    if (lastHandoff.current === handoff) return
+    lastHandoff.current = handoff
+    handoffUntil.current = Date.now() + HANDOFF_EPOCH_MS
+  }, [handoff])
+
+  useEffect(() => clearQueue, [enabled, player, clearQueue])
+
+  const lastEpoch = useRef<string | null>(null)
+  useEffect(() => {
+    const carried = lastEpoch.current !== null && epoch !== null && lastEpoch.current !== epoch && Date.now() < handoffUntil.current
+    lastEpoch.current = epoch
+    sinceSeq.current = 0
+    if (carried) {
+      handoffUntil.current = 0
+      return
+    }
     clearQueue()
     narrated.current.clear()
-    sinceSeq.current = 0
     player.stop()
-    return clearQueue
   }, [enabled, epoch, player, clearQueue])
 
   const pump = useCallback(
-    async (ep: string, force = false) => {
+    async (force = false) => {
       if (pumping.current || (holdRef.current && !force)) return
       pumping.current = true
       const gen = generation.current
       for (let next = queue.current.shift(); next; next = holdRef.current ? undefined : queue.current.shift()) {
         setWaiting(queue.current.length)
-        await player.play({ id: next.id, epoch: ep, seq: next.seq })
+        await player.play({ id: next.item.id, epoch: next.epoch, seq: next.item.seq })
         if (gen !== generation.current) return
         if (player.getState().phase !== 'error') quietSince.current = Date.now()
       }
@@ -109,7 +139,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   // A final reply never waits behind an interim note that has not started: drop the queued ones and cut one still loading.
   const dropInterim = useCallback((seen: Set<string>) => {
     for (const item of interimCandidates(itemsRef.current, liveIdsRef.current, seen, sinceSeq.current)) seen.add(item.id)
-    queue.current = queue.current.filter((q) => !interimIds.current.has(q.id))
+    queue.current = queue.current.filter((q) => !interimIds.current.has(q.item.id))
     const { id, phase } = player.getState()
     if (id !== null && phase === 'loading' && interimIds.current.has(id)) {
       generation.current++
@@ -129,10 +159,10 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       if (finals.length > 0) dropInterim(seen)
       for (const item of finals) {
         seen.add(item.id)
-        queue.current.push(item)
+        queue.current.push({ item, epoch })
       }
       setWaiting(queue.current.length)
-      void pump(epoch)
+      void pump()
     }, SETTLE_MS)
     return () => clearTimeout(timer)
   }, [items, liveIds, runState, listening, epoch, pump, dropInterim])
@@ -166,9 +196,9 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
       if (!newest) return
       for (const note of notes) seen.add(note.id)
       interimIds.current.add(newest.id)
-      queue.current.push(newest)
+      queue.current.push({ item: newest, epoch: ep })
       setWaiting(queue.current.length)
-      void pump(ep)
+      void pump()
     }
     if (interimCandidates(items, liveIds, narrated.current.get(ep) ?? new Set(), sinceSeq.current).length > 0) {
       arm(Math.max(0, quietSince.current + QUIET_MS - Date.now()))
@@ -179,7 +209,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
   // The hold ending is what starts what queued behind it, even while the next turn already works.
   useEffect(() => {
     if (hold || !listening || epoch === null || queue.current.length === 0) return
-    void pump(epoch)
+    void pump()
   }, [hold, listening, epoch, pump])
 
   // Entering forced listening speaks only replies that arrive afterwards, and re-bumps after the
@@ -197,12 +227,12 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     // Restarting the pump replaces the running clip; the old pump sees the new generation and returns.
     generation.current++
     pumping.current = false
-    queue.current = [item, ...queue.current.filter((q) => q.id !== item.id)]
+    queue.current = [{ item, epoch }, ...queue.current.filter((q) => q.item.id !== item.id)]
     setWaiting(queue.current.length)
     let seen = narrated.current.get(epoch)
     if (!seen) narrated.current.set(epoch, (seen = new Set()))
     seen.add(item.id)
-    void pump(epoch)
+    void pump()
   }
 
   const stop = () => {
@@ -217,7 +247,7 @@ export function useNarration({ enabled, runId, epoch, items, liveIds, runState, 
     generation.current++
     pumping.current = false
     player.stop()
-    void pump(epoch, true)
+    void pump(true)
   }
 
   // `stop` is re-created every render, so listing it would re-run this effect on every

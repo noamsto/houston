@@ -119,6 +119,19 @@ narration reads them, while the composer still types into the live pane.
   paging, streaming, scroll-back, optimistic reconciliation and narration are unchanged; the live
   segment is still served by the hub ring (`ChatSubscribe`, the tick and its subscribers are
   untouched), so `/input` still targets the run's own live pane.
+- **Crew id when the crew record lags** (`threadCrew`, `server/runs_chat.go`): the crew layer drops a
+  replaced process's record at once and relists at most every `superRecheck`, so a fresh handoff
+  session would read as a plain run (hub only) for that long. A run with a live session that is a
+  super pane (`super_pane`) or replaced another on its pane (`continued_from`) takes the crew id from
+  its own opening handoff turn instead (`classifyLiveChainFile`); any other run is never read.
+- **No link out of a stitched thread**: `ChatTab`'s "Continued from previous session" link (to the
+  predecessor's chat) is shown only for a chat that is not stitched, i.e. with no `session-start:`
+  marker loaded and nothing earlier to load (`more`). A non-super dispatcher's handoff is not stitched
+  (its prompt names no crew), so it keeps the link.
+- **Narration across a handoff**: `useNarration` takes the run's `continued_from`; the first epoch change
+  within a minute of it changing is the successor's thread arriving, and carries the clip playing and
+  the queue over (each queued reply keeps the epoch it was read under, since seqs differ per epoch).
+  Any other epoch change still stops and clears.
 - **Chain source** (`server/chat_chain.go`): scan the live session's transcript directory (the
   parent of the hub's `Session.transcriptPath`) for `*.jsonl` files whose **first user turn** opens
   with the launcher's fixed handoff prompt `Handoff: you are a fresh dispatcher session for crew

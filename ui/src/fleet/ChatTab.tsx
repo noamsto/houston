@@ -609,6 +609,9 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
 export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: number; streamConnected?: boolean }) {
   const { status, epoch, updates, liveIds, more, earlier, loadEarlier, retry } = useRunChat(run.id, true, run.continued_from)
   const items = useMemo(() => buildItems(updates), [updates])
+  // A thread that reaches into the earlier session (a boundary marker, or older pages to load)
+  // is already one timeline; the link out is only for a chat the server could not stitch.
+  const stitched = more || updates.some((u) => u.id.startsWith('session-start:'))
   const { media } = useRunMedia(run)
   // Entries anchored to a row render under it; the rest belong after the last
   // row (a manifest diagram has no anchor to sit in the thread).
@@ -639,7 +642,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   // iOS needs to start audio. A driving view restored on load starts with it off.
   const [handsFree, setHandsFree] = useState(false)
   const [hold, setHold] = useState(false)
-  const narration = useNarration({ enabled: narrationOn, runId: run.id, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
+  const narration = useNarration({ enabled: narrationOn, runId: run.id, handoff: run.continued_from, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
   const drivingToggle = useRef<HTMLButtonElement>(null)
   // Only the exit path owes the keyboard its place back; a persisted reopen never had it.
   const restoreFocus = useRef(false)
@@ -903,7 +906,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
         <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} handsFree={handsFree} />
       ) : (
         <>
-          {run.continued_from && (
+          {run.continued_from && !stitched && (
             <a className="chat-continued" href={runHash(run.continued_from, 'chat')}>
               Continued from previous session
             </a>

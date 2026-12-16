@@ -1738,3 +1738,43 @@ func TestRunChatSuperCrewWithoutAHubSessionIsNoChat(t *testing.T) {
 		t.Fatalf("super chat chain logged %d times, want once per run id: %q", n, logs.String())
 	}
 }
+
+// The crew layer's record lags a handoff by up to superRecheck; the new session must
+// not read as a plain run for that long. A super pane's own handoff prompt names the
+// crew, so the chain still stitches with no crew record.
+func TestRunChatSuperPaneStitchesBeforeTheCrewRecordIsBack(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	deltas := superChatDeltas(fx.pane, fx.session)
+	deltas = append(deltas[:1], deltas[2:]...) // no crew layer
+	deltas[0].Run.SuperPane = true
+
+	s := newReplyServer(t, nil, deltas...)
+	s.chat = fx.src
+	base := chatRunPath(t, s)
+	if run := s.runs.Snapshot()[0]; run.Crew != nil {
+		t.Fatalf("composed run crew = %+v, want none", run.Crew)
+	}
+
+	th := superChatThread(t, fx.src, fx)
+	page := getChatPage(t, s, base+"?limit=50")
+	if got, want := seqsOf(page.Updates), wantRangeSeqs(1, th.total); got != want {
+		t.Fatalf("page seqs = %s, want the whole chain %s", got, want)
+	}
+	if page.Epoch != th.epoch {
+		t.Fatalf("page epoch = %q, want the thread's %q", page.Epoch, th.epoch)
+	}
+}
+
+// A plain run is never read for a handoff prompt, however its first turn opens.
+func TestRunChatPlainRunIgnoresAHandoffPrompt(t *testing.T) {
+	fx := newSuperChatFixture(t, superChatPane)
+	deltas := superChatDeltas(fx.pane, fx.session)
+	deltas = append(deltas[:1], deltas[2:]...)
+
+	s := newReplyServer(t, nil, deltas...)
+	s.chat = fx.src
+	page := getChatPage(t, s, chatRunPath(t, s)+"?limit=50")
+	if page.Epoch != chatEpoch {
+		t.Fatalf("page epoch = %q, want the hub's %q", page.Epoch, chatEpoch)
+	}
+}

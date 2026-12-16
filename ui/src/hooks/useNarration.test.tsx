@@ -53,6 +53,7 @@ const user = (seq: number): ChatItem => ({ kind: 'user', id: `u${seq}`, text: 'h
 interface Props {
   enabled: boolean
   runId: string
+  handoff?: string
   epoch: string | null
   items: ChatItem[]
   liveIds: ReadonlySet<string>
@@ -508,6 +509,43 @@ describe('useNarration replies that land around a recording', () => {
 })
 
 describe('useNarration identity changes', () => {
+  it('a same-pane handoff keeps the clip playing and the queue, and narrates the successor’s replies', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    expect(ids(player())).toEqual(['a'])
+    expect(m.result.current.waiting).toBe(1)
+
+    const stops = player().stop.mock.calls.length
+    // The run learns of its predecessor first; the successor's thread lands under a new epoch.
+    m.update({ handoff: 'sess-old' })
+    m.update({ epoch: 'e2', items: [asst('a2', 5), asst('b2', 6)], liveIds: new Set(['b2']) })
+    await advance(700)
+    expect(player().stop.mock.calls.length).toBe(stops)
+    expect(m.result.current.listening).toBe(true)
+    expect(ids(player())).toEqual(['a'])
+
+    // The clip in progress finishes, then the reply queued before the handoff, under its own epoch.
+    await finishPlay(player())
+    expect(player().play).toHaveBeenLastCalledWith({ id: 'b', epoch: 'e1', seq: 2 })
+    await finishPlay(player())
+    expect(player().play).toHaveBeenLastCalledWith({ id: 'b2', epoch: 'e2', seq: 6 })
+  })
+
+  it('an epoch change with no handoff still stops playback and clears the queue', async () => {
+    const m = mount()
+    act(() => m.result.current.toggleListen())
+    m.update({ items: [asst('a', 1), asst('b', 2)], liveIds: new Set(['a', 'b']) })
+    await advance(700)
+    m.update({ handoff: 'sess-old' })
+    await advance(61_000)
+    const stops = player().stop.mock.calls.length
+    m.update({ epoch: 'e2' })
+    expect(player().stop.mock.calls.length).toBeGreaterThan(stops)
+    expect(m.result.current.waiting).toBe(0)
+  })
+
   it('a new epoch stops playback, clears the queue and forgets what was narrated', async () => {
     const m = mount()
     act(() => m.result.current.toggleListen())

@@ -66,10 +66,11 @@ func (s *Server) chatRun(w http.ResponseWriter, r *http.Request) (runs.Run, chat
 }
 
 func (s *Server) chatSourceFor(run runs.Run) chatSource {
-	if !isSuperChatRun(run) {
+	crewID := s.threadCrew(run)
+	if crewID == "" {
 		return s.chat
 	}
-	thread, shape, err := buildThread(s.chat, run.Session, run.Crew.Name, run.Agent)
+	thread, shape, err := buildThread(s.chat, run.Session, crewID, run.Agent)
 	if err == nil && thread != nil {
 		return thread
 	}
@@ -89,8 +90,40 @@ func (s *Server) chatSourceFor(run runs.Run) chatSource {
 	// One line per run id per process, at a level the default shows: a poll must not
 	// flood the log, and drift in an engine's prompt or transcript directory must
 	// still surface.
-	superChainLoggedOnce(run.ID, run.Crew.Name, segments, matched, err)
+	superChainLoggedOnce(run.ID, crewID, segments, matched, err)
 	return s.chat
+}
+
+// threadCrew is the crew id whose chain serves run's chat, or "" when the run is no
+// super crew's. The crew layer's record names it, but that record lags a handoff (a
+// replaced process drops it at once and the next listing is up to superRecheck away),
+// and the new session would read as a plain run, with no earlier messages, for that
+// long. A super pane, or a session that replaced another on its pane, names its crew
+// itself in its opening handoff turn, so that turn stands in until the record is back.
+func (s *Server) threadCrew(run runs.Run) string {
+	if isSuperChatRun(run) {
+		return run.Crew.Name
+	}
+	if run.Session == "" || s.chat == nil || !(run.SuperPane || run.ContinuedFrom != "") {
+		return ""
+	}
+	reader := chat.For(run.Agent)
+	if reader == nil {
+		return ""
+	}
+	path, err := s.chat.ChatPath(run.Session)
+	if err != nil {
+		return ""
+	}
+	epoch, err := s.chat.ChatEpoch(run.Session)
+	if err != nil {
+		return ""
+	}
+	live, ok, err := classifyLiveChainFile(reader, path, epoch)
+	if err != nil || !ok {
+		return ""
+	}
+	return live.crew
 }
 
 // isSuperChatRun reports whether run is the super agent's own: the crew layer's
