@@ -1,0 +1,58 @@
+import { watchMicLevel } from './micLevel'
+import { createTurnDetector } from './turnDetector'
+
+/** Speech must be this many times the playback's own level: the reply leaking back through the
+ *  speaker (what echo cancellation does not remove) is steady, the owner's voice is louder than it. */
+export const BARGE_ON_RATIO = 4
+/** Loud this long without a dip: longer than a turn's 150 ms, so a cough, a bump or a clip's own
+ *  peak is not a barge-in; a word the owner means is longer. */
+export const BARGE_MIN_SPEECH_MS = 400
+
+export interface BargeSink {
+  /** The owner began speaking over the reply; the watcher has already stopped itself. */
+  onSpeech(): void
+}
+
+/** Listens for the owner's voice while a reply is read aloud. It opens its own echo-cancelled
+ *  microphone stream, only meters it (nothing is recorded), and calibrates on the playback
+ *  itself. A browser or device that cannot do this just never fires. Returns the stop function. */
+export function watchBargeIn(sink: BargeSink): () => void {
+  let stopped = false
+  let stopMeter: (() => void) | null = null
+  let stream: MediaStream | null = null
+  const stop = () => {
+    stopped = true
+    stopMeter?.()
+    stopMeter = null
+    stream?.getTracks().forEach((t) => t.stop())
+    stream = null
+  }
+  void (async () => {
+    let s: MediaStream
+    try {
+      s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+    } catch {
+      return
+    }
+    if (stopped) {
+      s.getTracks().forEach((t) => t.stop())
+      return
+    }
+    stream = s
+    const detector = createTurnDetector({ endSilenceMs: Infinity, onRatio: BARGE_ON_RATIO, minSpeechMs: BARGE_MIN_SPEECH_MS })
+    try {
+      stopMeter = watchMicLevel(s, {
+        onLevel: (level, at) => {
+          if (stopped || detector.push(level, at) !== 'speech') return
+          stop()
+          sink.onSpeech()
+        },
+        onLost: stop,
+        onSuspended: stop,
+      })
+    } catch {
+      stop()
+    }
+  })()
+  return stop
+}

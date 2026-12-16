@@ -9,6 +9,7 @@ import { useSuperName } from '../hooks/useSuperName'
 import { useTranscribeEnabled } from '../hooks/useTranscribeEnabled'
 import { useVoiceGender } from '../hooks/useVoiceGender'
 import { useWakeLock } from '../hooks/useWakeLock'
+import { watchBargeIn } from './bargeIn'
 import { nameLabel } from './format'
 import { watchMicLevel } from './micLevel'
 import { createTurnDetector, type TurnDetector } from './turnDetector'
@@ -75,6 +76,7 @@ interface ConversationActions {
   endTurn: () => void
   openMic: () => void
   preempt: () => void
+  barge: () => void
 }
 
 function stopMeter(c: Conversation): void {
@@ -177,6 +179,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const [converse, setConverse] = useState(conversationDefault === true)
   const [conversationReason, setConversationReason] = useState<string | null>(null)
   const [heard, setHeard] = useState(false)
+  // The owner cut a reply off by speaking: it was dropped, and Replay is how to hear it again.
+  const [interrupted, setInterrupted] = useState(false)
   const [silenceMs, setSilenceMs] = useState(loadConversationSilence)
   const conversation = useRef<Conversation>({ live: false, detector: null, floor: undefined, stopMeter: null, idle: undefined, ended: false, awaitingReply: false, quiet: false, emptyTurns: 0 })
   const transcribeKnown = useTranscribeEnabled() !== null
@@ -245,6 +249,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       }
       // Eyes-off: the tone is the only confirmation that it left.
       discard()
+      setInterrupted(false)
       cue(cueSent)
       if (conversation.current.live) conversation.current.awaitingReply = true
       // The owner has answered a reply they paused themselves: drop it and speak what waits behind it.
@@ -377,6 +382,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     setConverse(false)
     setConversationReason(reason)
     setHeard(false)
+    setInterrupted(false)
     const v = voiceRef.current
     if (opts?.keepClip || !v || !(v.listening || v.transcribing)) return
     v.cancel()
@@ -401,8 +407,17 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     discard()
   }
 
+  // The owner spoke over a reply: it stops and is dropped for good (the queue behind it too, never
+  // resumed), and the mic opens at once for the turn.
+  const barge = () => {
+    if (!conversation.current.live) return
+    setInterrupted(true)
+    narration.interrupt()
+    openMic()
+  }
+
   useEffect(() => {
-    act.current = { stop: stopConversationNow, endTurn, openMic, preempt }
+    act.current = { stop: stopConversationNow, endTurn, openMic, preempt, barge }
   })
 
   // A hold must never outlive the bar, or queued narration would wait forever.
@@ -655,6 +670,15 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     return () => clearTimeout(t)
   }, [wantMic])
 
+  // While a reply plays the mic is closed to the recorder, so a separate echo-cancelled stream
+  // listens for the owner cutting in. Only while audible: calibrating on the playback is what keeps it
+  // from counting as speech.
+  const watchingBarge = conversationOn && active && run.caps.terminal && stage === 'none' && narrationPhase === 'playing'
+  useEffect(() => {
+    if (!watchingBarge) return
+    return watchBargeIn({ onSpeech: () => act.current?.barge() })
+  }, [watchingBarge])
+
   // A reply queued behind the open mic, before the owner said anything, goes first: the
   // clip is dropped, narration plays, and the mic reopens after it.
   useEffect(() => {
@@ -695,7 +719,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     : !active
       ? 'Paused — a question needs you'
       : stage === 'recording'
-        ? heard ? 'Heard you — pause to send' : 'Listening…'
+        ? heard ? 'Heard you — pause to send' : interrupted && narrationQuiet ? 'Reply stopped — Replay brings it back' : 'Listening…'
         : stage === 'transcribing' || stage === 'checking' || panel || stage === 'handed-off'
           ? null
           : narrationPhase === 'paused'

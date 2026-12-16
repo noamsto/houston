@@ -75,9 +75,10 @@ vi.mock('./voiceCues', () => ({
 const NOISE = 0.02
 const SPEECH = 0.2
 
-let track: EventTarget & { stop: () => void }
+let track: EventTarget & { stop: ReturnType<typeof vi.fn> }
 let stream: MediaStream
 const sentinel = { release: vi.fn(() => Promise.resolve()) }
+const getUserMedia = vi.fn(() => Promise.resolve(stream))
 const wakeRequest = vi.fn(() => Promise.resolve(sentinel))
 const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
 
@@ -97,11 +98,12 @@ beforeEach(() => {
   mic.state = 'running'
   for (const c of Object.values(cues)) c.mockClear()
   // `MediaStreamTrack.stop()` does not fire `ended`; only a real loss does.
-  track = Object.assign(new EventTarget(), { stop: () => {} })
-  stream = { getAudioTracks: () => [track] } as unknown as MediaStream
+  track = Object.assign(new EventTarget(), { stop: vi.fn() })
+  stream = { getAudioTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream
   sentinel.release.mockClear()
   wakeRequest.mockClear()
-  vi.stubGlobal('navigator', { ...navigator, wakeLock: { request: wakeRequest } })
+  getUserMedia.mockClear()
+  vi.stubGlobal('navigator', { ...navigator, wakeLock: { request: wakeRequest }, mediaDevices: { getUserMedia } })
   vi.mocked(readPendingInput).mockResolvedValue({ ok: true, text: '' })
 })
 
@@ -452,5 +454,91 @@ describe('hands-free conversation', () => {
     await listen()
     expect(probe.mechanics?.canTalk).toBe(false)
     expect(probe.mechanics?.conversation.listening).toBe(true)
+  })
+
+  describe('barge-in', () => {
+    const playing = () => narration({ state: { id: 'a1', phase: 'playing' } })
+    // The playback leaking back through the speaker, well under the owner's voice.
+    const LEAK = 0.04
+
+    async function startPlaying(n = playing()) {
+      mic.level = LEAK
+      const view = setup({ narration: n })
+      fireEvent.click(conversation())
+      await tick(0)
+      return view
+    }
+
+    it('stops the reply and opens the turn when the owner speaks over it', async () => {
+      const n = playing()
+      await startPlaying(n)
+      expect(getUserMedia).toHaveBeenCalledTimes(1)
+      expect(voice.snap.listening).toBe(false)
+      await tick(1000)
+      mic.level = SPEECH
+      await tick(300)
+      expect(n.interrupt).not.toHaveBeenCalled()
+      await tick(300)
+      expect(n.interrupt).toHaveBeenCalledTimes(1)
+      expect(voice.snap.listening).toBe(true)
+      expect(track.stop).toHaveBeenCalled()
+    })
+
+    it('never resumes the interrupted reply after the new turn is sent', async () => {
+      const n = playing()
+      const onSend = vi.fn<(text: string) => Promise<string | null>>(() => Promise.resolve(null))
+      const view = await startPlaying(n)
+      await tick(1000)
+      mic.level = SPEECH
+      await tick(700)
+      view.update({ narration: { ...n, state: { id: null, phase: 'idle' } }, onSend })
+      act(() => voice.onStream?.(stream))
+      await speak()
+      await tick(2100)
+      await deliver('do it differently')
+      await tick(3000)
+      expect(onSend).toHaveBeenCalledWith('[voice] do it differently')
+      expect(n.interrupt).toHaveBeenCalledTimes(1)
+      expect(n.resume).not.toHaveBeenCalled()
+      expect(n.skip).not.toHaveBeenCalled()
+      expect(n.play).not.toHaveBeenCalled()
+    })
+
+    it('does not fire on the playback alone, or on a short bump', async () => {
+      const n = playing()
+      await startPlaying(n)
+      await tick(20_000)
+      mic.level = SPEECH
+      await tick(300)
+      mic.level = LEAK
+      await tick(5000)
+      expect(n.interrupt).not.toHaveBeenCalled()
+      expect(voice.snap.listening).toBe(false)
+    })
+
+    it('listens only while a reply plays, and lets go of the mic when it ends', async () => {
+      const view = await startPlaying()
+      expect(getUserMedia).toHaveBeenCalledTimes(1)
+      view.update({ narration: narration() })
+      await tick(0)
+      expect(track.stop).toHaveBeenCalled()
+    })
+
+    it('keeps the stopped reply replayable when the turn turns out to be a false start', async () => {
+      const n = playing()
+      const view = await startPlaying(n)
+      await tick(1000)
+      mic.level = SPEECH
+      await tick(700)
+      view.update({ narration: { ...n, state: { id: null, phase: 'idle' } } })
+      act(() => voice.onStream?.(stream))
+      expect(screen.getByText('Reply stopped — Replay brings it back')).toBeTruthy()
+      act(() => voice.set({ listening: false }))
+      act(() => voice.onError('no speech detected'))
+      await tick(REOPEN_MS)
+      expect(voice.snap.listening).toBe(true)
+      expect(n.resume).not.toHaveBeenCalled()
+      expect(screen.getByText('Reply stopped — Replay brings it back')).toBeTruthy()
+    })
   })
 })
