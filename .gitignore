@@ -21,3 +21,7 @@ tmp/
 
 # Brainstorming companion
 .superpowers/
+
+# Test caches (vitest)
+/node_modules/
+/.vitest/
