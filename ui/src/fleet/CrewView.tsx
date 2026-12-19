@@ -111,7 +111,7 @@ function PolicyList({ group }: { group: OpsPolicies }) {
   )
 }
 
-function RulesCard({ ops, loaded }: { ops: Ops | null; loaded: ReadonlySet<OpsSection> }) {
+function RulesCard({ ops, loaded, failed }: { ops: Ops | null; loaded: ReadonlySet<OpsSection>; failed: boolean }) {
   const rows = ops?.settings ? settingsRows(ops.settings) : []
   const policies = ops?.policies ?? []
   return (
@@ -123,7 +123,7 @@ function RulesCard({ ops, loaded }: { ops: Ops | null; loaded: ReadonlySet<OpsSe
             <div className="ops-row" key={r.label}><span>{r.label}</span><span>{r.value}</span></div>
           ))}
           {ops?.settings_error && <div className="ops-muted">Settings: {ops.settings_error}</div>}
-          {!loaded.has('settings') && <div className="ops-muted">Reading settings…</div>}
+          {!loaded.has('settings') && !failed && <div className="ops-muted">Reading settings…</div>}
         </div>
         {policies.some((g) => g.error || g.policies.length > 0) && (
           <div className="ops-rows">
@@ -143,7 +143,7 @@ function RulesCard({ ops, loaded }: { ops: Ops | null; loaded: ReadonlySet<OpsSe
  *  govern runs, and hand dispatch as a page of its own (`#/dispatch`). */
 export function CrewView({ runs, active, onOpen }: { runs: Run[]; active: boolean; onOpen: (id: string) => void }) {
   const dispatching = useDispatchRoute() !== null
-  const { ops, loaded, error } = useOps(active && !dispatching)
+  const { ops, loaded, errors, error } = useOps(active && !dispatching)
   const now = useNow()
   const cards = crewCards(runs, ops?.crews ?? [], now)
   return (
@@ -161,7 +161,7 @@ export function CrewView({ runs, active, onOpen }: { runs: Run[]; active: boolea
           <div className="ops-body">
             {cards.length === 0 && <div className="fleet-empty">No dispatcher is running here.</div>}
             {cards.map((c) => <CrewCardView key={c.crew} card={c} now={now} onOpen={onOpen} />)}
-            <RulesCard ops={ops} loaded={loaded} />
+            <RulesCard ops={ops} loaded={loaded} failed={errors.settings !== undefined} />
           </div>
         </div>
       )}

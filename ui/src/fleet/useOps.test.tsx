@@ -50,6 +50,18 @@ describe('useOps', () => {
     expect(result.current.ops?.usage?.fetched_at).toBe(7)
   })
 
+  it('keeps the other sections rendered when one fails its first read', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetchOps).mockImplementation((section) =>
+      section === 'usage' ? Promise.reject(new Error('fetchOps: 500')) : Promise.resolve(ops),
+    )
+    const { result } = renderHook(() => useOps(true))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(result.current.errors).toEqual({ usage: 'fetchOps: 500' })
+    expect(result.current.loaded.has('usage')).toBe(false)
+    expect(result.current.loaded.has('crews')).toBe(true)
+  })
+
   it('stops polling once inactive', async () => {
     vi.useFakeTimers()
     vi.mocked(fetchOps).mockResolvedValue(ops)

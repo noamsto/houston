@@ -203,7 +203,6 @@ func TestOpsStaleSectionAnswersAtOnceAndRefreshes(t *testing.T) {
 	f := &opsFake{}
 	s := newOpsServer(t, f)
 	getSection(t, s, "usage")
-	n := len(f.argvs())
 
 	release := make(chan struct{})
 	f.mu.Lock()
@@ -227,13 +226,19 @@ func TestOpsStaleSectionAnswersAtOnceAndRefreshes(t *testing.T) {
 		t.Fatal("stale request waited for the refresh")
 	}
 	close(release)
+	backdated := time.Now().Add(-opsTTL)
 	deadline := time.Now().Add(5 * time.Second)
-	for len(f.argvs()) == n && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		s.ops.mu.Lock()
+		e := s.ops.sections["usage"]
+		refreshed := e.loading == nil && e.at.After(backdated)
+		s.ops.mu.Unlock()
+		if refreshed {
+			return
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(f.argvs()) == n {
-		t.Error("stale request did not start a background refresh")
-	}
+	t.Error("background refresh did not finish and replace the stale read")
 }
 
 func TestOpsUnknownSection(t *testing.T) {

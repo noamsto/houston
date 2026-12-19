@@ -11,7 +11,10 @@ export interface OpsState {
   ops: Ops | null
   /** Sections read at least once, so a view can tell "loading" from "empty". */
   loaded: ReadonlySet<OpsSection>
+  /** The first failing section's message, any section. */
   error: string | null
+  /** Each section's last failed read; cleared by its next success. */
+  errors: Partial<Record<OpsSection, string>>
 }
 
 export const EMPTY_OPS: Ops = { generated_at: 0, hosts: [], crews: [], policies: [] }
@@ -72,5 +75,5 @@ export function useOps(active: boolean): OpsState {
       timers.forEach((t) => window.clearTimeout(t))
     }
   }, [active])
-  return { ops, loaded, error: Object.values(errors).find((e) => e !== undefined) ?? null }
+  return { ops, loaded, errors, error: Object.values(errors).find((e) => e !== undefined) ?? null }
 }

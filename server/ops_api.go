@@ -86,13 +86,24 @@ func (c *opsCache) get(ctx context.Context, section string, fetch func(context.C
 		done := make(chan struct{})
 		e.loading = done
 		go func() {
+			var data *opsResponse
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("ops: crew read panicked", "panic", r)
+				}
+				c.mu.Lock()
+				if data != nil {
+					e.data, e.at = data, time.Now()
+				} else {
+					e.at = time.Now() // retry after a TTL, not in a loop
+				}
+				e.loading = nil
+				c.mu.Unlock()
+				close(done)
+			}()
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opsTimeout)
-			data := fetch(fctx)
-			cancel()
-			c.mu.Lock()
-			e.data, e.at, e.loading = data, time.Now(), nil
-			c.mu.Unlock()
-			close(done)
+			defer cancel()
+			data = fetch(fctx)
 		}()
 	}
 	if e.data != nil {
@@ -129,6 +140,10 @@ func (s *Server) handleOps(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := s.ops.get(r.Context(), section, func(ctx context.Context) *opsResponse { return s.fetchOps(ctx, section) })
 	if err != nil {
+		return
+	}
+	if data == nil {
+		http.Error(w, "crew read failed", http.StatusBadGateway)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

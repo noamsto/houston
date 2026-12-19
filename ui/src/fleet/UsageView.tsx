@@ -140,8 +140,8 @@ function CapacityCard({ capacity, hosts }: { capacity?: Capacity; hosts: OpsHost
 
 /** `loaded` names the sections read so far; an unloaded one shows a loading
  *  line. Omitted, every section counts as loaded. */
-export function UsageBody({ ops, nowSec, loaded }: { ops: Ops; nowSec: number; loaded?: ReadonlySet<OpsSection> }) {
-  const loading = (s: OpsSection) => loaded !== undefined && !loaded.has(s)
+export function UsageBody({ ops, nowSec, loaded, errors }: { ops: Ops; nowSec: number; loaded?: ReadonlySet<OpsSection>; errors?: Partial<Record<OpsSection, string>> }) {
+  const loading = (s: OpsSection) => loaded !== undefined && !loaded.has(s) && !errors?.[s]
   const gates = new Map((ops.capacity?.gates ?? []).map((g) => [g.engine, g]))
   return (
     <div className="ops-body">
@@ -161,7 +161,8 @@ export function UsageBody({ ops, nowSec, loaded }: { ops: Ops; nowSec: number; l
 /** The Usage tab: each engine's quota windows with crew's burn pace, pi's
  *  month, and the machine's capacity. Read-only. */
 export function UsageView({ active }: { active: boolean }) {
-  const { ops, loaded, error } = useOps(active)
+  const { ops, loaded, errors } = useOps(active)
+  const error = errors.usage ?? errors.capacity
   const now = useNow()
   const fetchedAt = ops?.usage?.fetched_at
   return (
@@ -170,8 +171,8 @@ export function UsageView({ active }: { active: boolean }) {
         <h1>Usage</h1>
         {fetchedAt ? <span className="ops-updated">quota read {agoLabel(fetchedAt, now)} ago</span> : null}
       </header>
-      {error && <p className="ops-banner" role="alert">{loaded.size > 0 ? `Showing the last read — ${error}` : error}</p>}
-      <UsageBody ops={ops ?? EMPTY_OPS} nowSec={Math.floor(now / 1000)} loaded={loaded} />
+      {error && <p className="ops-banner" role="alert">{loaded.has('usage') || loaded.has('capacity') ? `Showing the last read — ${error}` : error}</p>}
+      <UsageBody ops={ops ?? EMPTY_OPS} nowSec={Math.floor(now / 1000)} loaded={loaded} errors={errors} />
     </div>
   )
 }
