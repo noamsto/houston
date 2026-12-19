@@ -347,10 +347,11 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 	t.Run("a missing cwd is recorded", func(t *testing.T) {
 		e := newSuperEnv(t)
 		gone := filepath.Join(e.cwd, "gone")
+		t.Setenv("HOME", gone)
 		e.panes = []tmux.PaneOptions{superPane(gone, superPanePID)}
 		s := e.scanner()
 		scanAt(t, s, t0)
-		if got := s.supers["%9"].err; got != "super pane start path is missing: "+gone {
+		if got := s.supers["%9"].err; got != "super pane start path, cwd and home dir are all missing: "+gone {
 			t.Errorf("err = %q, want the missing start path named", got)
 		}
 		if n := len(e.runner.listings()); n != 0 {
@@ -364,6 +365,47 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 		scanAt(t, e.scanner(), t0)
 		if n := len(e.runner.listings()); n != 0 {
 			t.Errorf("crew crews ran %d times with no super pane, want 0", n)
+		}
+	})
+}
+
+// A pane whose launch folder was removed (a reaped worktree) still finds its
+// crew: discovery falls back to the cwd, then the home dir.
+func TestSuperDiscoveryFallsBackFromARemovedStartPath(t *testing.T) {
+	t0 := time.UnixMilli(busFixtureNow)
+	gone := filepath.Join(t.TempDir(), "reaped-worktree")
+
+	t.Run("the cwd stands in for the start path", func(t *testing.T) {
+		e := newSuperEnv(t)
+		e.panes[0].StartPath = gone
+		got := scanAt(t, e.scanner(), t0)
+		if d := got["%9"]; d.Crew == nil || !d.Crew.Super || d.Crew.Name != superCrewID {
+			t.Fatalf("super pane = %+v, want it pinned to %s", d, superCrewID)
+		}
+		if dirs := e.runner.listings(); !slices.Equal(dirs, []string{e.cwd}) {
+			t.Errorf("crew crews ran in %v, want the cwd %s", dirs, e.cwd)
+		}
+		want := [3]string{superBus(superCrewID), e.cwd, superCrewID}
+		if !slices.Contains(e.views.ensuredCrew, want) {
+			t.Errorf("EnsureCrew calls = %v, want %v", e.views.ensuredCrew, want)
+		}
+	})
+
+	t.Run("the home dir stands in when neither folder exists", func(t *testing.T) {
+		e := newSuperEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		e.panes[0].StartPath, e.panes[0].Cwd = gone, gone
+		got := scanAt(t, e.scanner(), t0)
+		if d := got["%9"]; d.Crew == nil || !d.Crew.Super || d.Crew.Name != superCrewID {
+			t.Fatalf("super pane = %+v, want it pinned to %s", d, superCrewID)
+		}
+		if dirs := e.runner.listings(); !slices.Equal(dirs, []string{home}) {
+			t.Errorf("crew crews ran in %v, want the home dir %s", dirs, home)
+		}
+		want := [3]string{superBus(superCrewID), home, superCrewID}
+		if !slices.Contains(e.views.ensuredCrew, want) {
+			t.Errorf("EnsureCrew calls = %v, want %v", e.views.ensuredCrew, want)
 		}
 	})
 }

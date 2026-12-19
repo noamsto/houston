@@ -53,7 +53,7 @@ type superCrew struct {
 
 // discoverSupers maps each listed super pane (@crew_role super, in any window,
 // with an engine status or a live hook session)
-// to its crew: the live crew `crew crews`, run in the pane's start path (`pane_start_path`: the launcher's folder, which does not follow the agent into repos), lists with a
+// to its crew: the live crew `crew crews`, run in the pane's folder (see superDir), lists with a
 // pid under the pane's process, greatest id winning. A known crew is kept only
 // while its pid is alive and still under the same pane process; a failed check
 // drops it at once, and a pane with no crew relists at most every
@@ -79,10 +79,10 @@ func (s *CrewSource) discoverSupers(panes []tmux.PaneOptions, hookPanes map[stri
 			sc = superCrew{checked: sc.checked}
 		}
 		if sc.crew == "" && (sc.checked.IsZero() || now.Sub(sc.checked) >= superRecheck) {
-			if isDir(p.StartPath) {
-				sc = s.listSuper(p, now)
+			if dir := superDir(p); dir != "" {
+				sc = s.listSuper(p, dir, now)
 			} else {
-				sc.err = "super pane start path is missing: " + p.StartPath
+				sc.err = "super pane start path, cwd and home dir are all missing: " + p.StartPath
 			}
 		}
 		if sc.err != "" && sc.err != prev.err {
@@ -101,14 +101,14 @@ func (s *CrewSource) discoverSupers(panes []tmux.PaneOptions, hookPanes map[stri
 	return out
 }
 
-// listSuper runs `crew crews` in p's start path for the crew p's process runs. A
+// listSuper runs `crew crews` in dir for the crew p's process runs. A
 // failed listing (recorded in err) or no match is an entry with no crew, so the
 // backoff holds.
-func (s *CrewSource) listSuper(p tmux.PaneOptions, now time.Time) superCrew {
+func (s *CrewSource) listSuper(p tmux.PaneOptions, dir string, now time.Time) superCrew {
 	sc := superCrew{panePID: p.PanePID, checked: now}
 	ctx, cancel := context.WithTimeout(context.Background(), superListTimeout)
 	defer cancel()
-	rows, err := crewview.ListCrews(ctx, s.crewRun, p.StartPath, false)
+	rows, err := crewview.ListCrews(ctx, s.crewRun, dir, false)
 	if err != nil {
 		sc.err = err.Error()
 		return sc
@@ -117,9 +117,26 @@ func (s *CrewSource) listSuper(p tmux.PaneOptions, now time.Time) superCrew {
 		if !r.Alive || r.PID <= 0 || !fallbackCrewRe.MatchString(r.ID) || r.ID <= sc.crew || !s.ownsPane(r.PID, p.PanePID) {
 			continue
 		}
-		sc.crew, sc.pid, sc.root = r.ID, r.PID, p.StartPath
+		sc.crew, sc.pid, sc.root = r.ID, r.PID, dir
 	}
 	return sc
+}
+
+// superDir is the folder a super pane's discovery runs in: its start path, else
+// its cwd, else the home dir. The start path can be gone while the pane lives on
+// (its worktree was reaped), so the later folders stand in. Empty when none is a
+// directory.
+func superDir(p tmux.PaneOptions) string {
+	if isDir(p.StartPath) {
+		return p.StartPath
+	}
+	if isDir(p.Cwd) {
+		return p.Cwd
+	}
+	if home, err := os.UserHomeDir(); err == nil && isDir(home) {
+		return home
+	}
+	return ""
 }
 
 // ownsPane is the dispatcher join's process check for a pid crew listed.
