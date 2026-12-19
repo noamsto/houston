@@ -82,7 +82,7 @@ func (s *CrewSource) discoverSupers(panes []tmux.PaneOptions, hookPanes map[stri
 			if dir := superDir(p); dir != "" {
 				sc = s.listSuper(p, dir, now)
 			} else {
-				sc.err = "super pane start path is missing: " + p.StartPath
+				sc.err = "super pane start path, cwd and home dir are all missing: " + p.StartPath
 			}
 		}
 		if sc.err != "" && sc.err != prev.err {

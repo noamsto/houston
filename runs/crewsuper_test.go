@@ -351,7 +351,7 @@ func TestSuperDiscoveryCachesAndFailsClosed(t *testing.T) {
 		e.panes = []tmux.PaneOptions{superPane(gone, superPanePID)}
 		s := e.scanner()
 		scanAt(t, s, t0)
-		if got := s.supers["%9"].err; got != "super pane start path is missing: "+gone {
+		if got := s.supers["%9"].err; got != "super pane start path, cwd and home dir are all missing: "+gone {
 			t.Errorf("err = %q, want the missing start path named", got)
 		}
 		if n := len(e.runner.listings()); n != 0 {
