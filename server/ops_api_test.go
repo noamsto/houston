@@ -209,7 +209,12 @@ func TestOpsStaleSectionAnswersAtOnceAndRefreshes(t *testing.T) {
 	f.block = map[string]chan struct{}{"budget": release}
 	f.mu.Unlock()
 	s.ops.mu.Lock()
-	s.ops.sections["usage"].at = time.Now().Add(-2 * opsTTL)
+	e, ok := s.ops.sections["usage"]
+	if !ok || e == nil {
+		s.ops.mu.Unlock()
+		t.Fatal("usage section not cached after its first read")
+	}
+	e.at = time.Now().Add(-2 * opsTTL)
 	s.ops.mu.Unlock()
 
 	done := make(chan opsResponse)
@@ -230,8 +235,8 @@ func TestOpsStaleSectionAnswersAtOnceAndRefreshes(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		s.ops.mu.Lock()
-		e := s.ops.sections["usage"]
-		refreshed := e.loading == nil && e.at.After(backdated)
+		e, ok := s.ops.sections["usage"]
+		refreshed := ok && e != nil && e.loading == nil && e.at.After(backdated)
 		s.ops.mu.Unlock()
 		if refreshed {
 			return
