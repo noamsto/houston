@@ -101,7 +101,7 @@ async function run(ctx) {
         // A handler's own 404 ("no such run", "no crew") would mean the route is registered.
         if (r.status !== 404 || /no such run|no crew|no registry/i.test(r.text)) bad.push(`${label}: ${r.status} ${r.text.trim().slice(0, 60)}`)
       }
-      for (const p of ['/api/dispatch/options', '/api/ops', '/api/repos', '/api/repos/candidates', `/api/runs/${id}/crew/feed`, `/api/runs/${id}/crew/feed/stream`]) {
+      for (const p of ['/api/dispatch/options', '/api/ops/usage', '/api/repos', '/api/repos/candidates', `/api/runs/${id}/crew/feed`, `/api/runs/${id}/crew/feed/stream`]) {
         note(`GET ${p.replace(id, '<id>')}`, await ctx.api(p))
       }
       for (const p of ['/api/dispatch', '/api/dispatch/dispatcher', `/api/runs/${id}/reply`]) {
