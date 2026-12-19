@@ -50,34 +50,87 @@ type opsPolicies struct {
 	Error    string            `json:"error,omitempty"`
 }
 
-// opsCache holds the last read; mu also serialises reads, so concurrent
-// requests past the TTL wait for one fetch instead of each starting crew.
+// opsSections are the independently fetched parts of opsResponse; each costs
+// crew a different time, so each has its own endpoint and cache.
+var opsSections = []string{"usage", "capacity", "settings", "crews", "policies"}
+
+// opsCache holds each section's last read. A section past its TTL answers with
+// the stale read at once and refreshes in the background; only a section never
+// read yet makes its request wait. At most one crew fetch per section runs at
+// a time, whoever asks.
 type opsCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	data *opsResponse
+	mu       sync.Mutex
+	sections map[string]*opsEntry
 }
 
-// handleOps serves the fleet's quota, capacity, run settings, queue and
-// policies. Every command it runs is a read: the budget view reports the cache
-// without probing, and the list subcommands only fold the bus.
+type opsEntry struct {
+	at      time.Time
+	data    *opsResponse
+	loading chan struct{} // non-nil while a fetch runs; closed when it ends
+}
+
+// get returns the section's read, starting a background fetch when it is
+// missing or stale. A request that must wait gives up when ctx ends; the fetch
+// keeps going so the next request finds the read.
+func (c *opsCache) get(ctx context.Context, section string, fetch func(context.Context) *opsResponse) (*opsResponse, error) {
+	c.mu.Lock()
+	if c.sections == nil {
+		c.sections = map[string]*opsEntry{}
+	}
+	e := c.sections[section]
+	if e == nil {
+		e = &opsEntry{}
+		c.sections[section] = e
+	}
+	if (e.data == nil || time.Since(e.at) >= opsTTL) && e.loading == nil {
+		done := make(chan struct{})
+		e.loading = done
+		go func() {
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opsTimeout)
+			data := fetch(fctx)
+			cancel()
+			c.mu.Lock()
+			e.data, e.at, e.loading = data, time.Now(), nil
+			c.mu.Unlock()
+			close(done)
+		}()
+	}
+	if e.data != nil {
+		data := e.data
+		c.mu.Unlock()
+		return data, nil
+	}
+	done := e.loading
+	c.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return e.data, nil
+}
+
+// handleOps serves one section of the fleet's quota, capacity, run settings,
+// queue and policies. Every command it runs is a read: the budget view reports
+// the cache without probing, and the list subcommands only fold the bus.
 //
-//	GET /api/ops → opsResponse
+//	GET /api/ops/{section} → opsResponse holding only that section's fields
 func (s *Server) handleOps(w http.ResponseWriter, r *http.Request) {
 	if s.crewCLI == nil {
 		http.Error(w, "crew is not available", http.StatusServiceUnavailable)
 		return
 	}
-	s.ops.mu.Lock()
-	if s.ops.data == nil || time.Since(s.ops.at) >= opsTTL {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), opsTimeout)
-		s.ops.data = s.fetchOps(ctx)
-		cancel()
-		s.ops.at = time.Now()
+	section := r.PathValue("section")
+	if !slices.Contains(opsSections, section) {
+		http.NotFound(w, r)
+		return
 	}
-	data := s.ops.data
-	s.ops.mu.Unlock()
-
+	data, err := s.ops.get(r.Context(), section, func(ctx context.Context) *opsResponse { return s.fetchOps(ctx, section) })
+	if err != nil {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(data)
@@ -107,20 +160,76 @@ func opsDispatchers(snap []runs.Run) []opsDispatcher {
 	return out
 }
 
-func (s *Server) fetchOps(ctx context.Context) *opsResponse {
-	var dispatchers []opsDispatcher
-	if s.runs != nil {
-		dispatchers = opsDispatchers(s.runs.Snapshot())
+// fetchOps reads one section's crew commands.
+func (s *Server) fetchOps(ctx context.Context, section string) *opsResponse {
+	resp := &opsResponse{GeneratedAt: time.Now().Unix(), Hosts: []crewview.Host{}, Crews: []opsCrew{}, Policies: []opsPolicies{}}
+	switch section {
+	case "usage":
+		u, err := crewview.FetchUsage(ctx, s.crewCLI, "")
+		if err != nil {
+			resp.UsageError = opsError("budget", err)
+		} else {
+			resp.Usage = &u
+		}
+	case "capacity":
+		c, hosts, err := crewview.FetchCapacity(ctx, s.crewCLI, "")
+		if hosts != nil {
+			resp.Hosts = hosts
+		}
+		if err != nil {
+			resp.CapacityError = opsError("fleet", err)
+		} else {
+			resp.Capacity = c
+		}
+	case "settings":
+		st, err := crewview.FetchRunSettings(ctx, s.crewCLI, "")
+		if err != nil {
+			resp.SettingsError = opsError("settings", err)
+		} else {
+			resp.Settings = &st
+		}
+	case "crews":
+		resp.Crews = s.fetchCrews(ctx, s.opsDispatchers())
+	case "policies":
+		resp.Policies = s.fetchPolicies(ctx, s.opsDispatchers())
 	}
-	resp := &opsResponse{
-		GeneratedAt: time.Now().Unix(),
-		Hosts:       []crewview.Host{},
-		Crews:       make([]opsCrew, len(dispatchers)),
-		Policies:    []opsPolicies{},
+	return resp
+}
+
+func (s *Server) opsDispatchers() []opsDispatcher {
+	if s.runs == nil {
+		return nil
 	}
-	// Policies are per repo: one read per distinct repository, keyed by its
-	// git common dir (a project name is only the basename, which two repos can
-	// share), else by the worktree itself.
+	return opsDispatchers(s.runs.Snapshot())
+}
+
+func (s *Server) fetchCrews(ctx context.Context, dispatchers []opsDispatcher) []opsCrew {
+	crews := make([]opsCrew, len(dispatchers))
+	var wg sync.WaitGroup
+	for i, d := range dispatchers {
+		wg.Go(func() {
+			c := opsCrew{Crew: d.crew, Queue: []crewview.QueuedTask{}, Holds: []crewview.Hold{}}
+			if q, err := crewview.FetchQueue(ctx, s.crewCLI, "", d.crew); err != nil {
+				c.QueueError = opsError("queue", err)
+			} else {
+				c.Queue = q
+			}
+			if h, err := crewview.FetchHolds(ctx, s.crewCLI, "", d.crew); err != nil {
+				c.HoldsError = opsError("holds", err)
+			} else {
+				c.Holds = h
+			}
+			crews[i] = c
+		})
+	}
+	wg.Wait()
+	return crews
+}
+
+// fetchPolicies reads policies per repo: one read per distinct repository,
+// keyed by its git common dir (a project name is only the basename, which two
+// repos can share), else by the worktree itself.
+func (s *Server) fetchPolicies(ctx context.Context, dispatchers []opsDispatcher) []opsPolicies {
 	var policyDirs []opsDispatcher
 	repos := map[string]bool{}
 	for _, d := range dispatchers {
@@ -138,51 +247,7 @@ func (s *Server) fetchOps(ctx context.Context) *opsResponse {
 		policyDirs = append(policyDirs, d)
 	}
 	policies := make([]opsPolicies, len(policyDirs))
-
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		u, err := crewview.FetchUsage(ctx, s.crewCLI, "")
-		if err != nil {
-			resp.UsageError = opsError("budget", err)
-			return
-		}
-		resp.Usage = &u
-	})
-	wg.Go(func() {
-		c, hosts, err := crewview.FetchCapacity(ctx, s.crewCLI, "")
-		if hosts != nil {
-			resp.Hosts = hosts
-		}
-		if err != nil {
-			resp.CapacityError = opsError("fleet", err)
-			return
-		}
-		resp.Capacity = c
-	})
-	wg.Go(func() {
-		st, err := crewview.FetchRunSettings(ctx, s.crewCLI, "")
-		if err != nil {
-			resp.SettingsError = opsError("settings", err)
-			return
-		}
-		resp.Settings = &st
-	})
-	for i, d := range dispatchers {
-		wg.Go(func() {
-			c := opsCrew{Crew: d.crew, Queue: []crewview.QueuedTask{}, Holds: []crewview.Hold{}}
-			if q, err := crewview.FetchQueue(ctx, s.crewCLI, "", d.crew); err != nil {
-				c.QueueError = opsError("queue", err)
-			} else {
-				c.Queue = q
-			}
-			if h, err := crewview.FetchHolds(ctx, s.crewCLI, "", d.crew); err != nil {
-				c.HoldsError = opsError("holds", err)
-			} else {
-				c.Holds = h
-			}
-			resp.Crews[i] = c
-		})
-	}
 	for i, d := range policyDirs {
 		wg.Go(func() {
 			p := opsPolicies{Project: d.project, Policies: []crewview.Policy{}}
@@ -196,8 +261,7 @@ func (s *Server) fetchOps(ctx context.Context) *opsResponse {
 		})
 	}
 	wg.Wait()
-	resp.Policies = policies
-	return resp
+	return policies
 }
 
 // opsError logs crew's failure and answers a fixed message: crew's stderr can

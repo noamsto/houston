@@ -719,7 +719,7 @@ func (s *Server) Handler() http.Handler {
 		apiMux.HandleFunc("DELETE /api/repos", s.handleReposRemove)
 		apiMux.HandleFunc("GET /api/repos/candidates", s.handleRepoCandidates)
 		// Local only: quota, capacity and policies are this machine's.
-		apiMux.HandleFunc("GET /api/ops", s.handleOps)
+		apiMux.HandleFunc("GET /api/ops/{section}", s.handleOps)
 		// Forwarded to that peer; a path prefix rather than ?host= so a route
 		// left unwired 404s instead of acting on this machine.
 		apiMux.HandleFunc("GET /api/hosts/{host}/dispatch/options", s.forwardHost(fwdHostOptions))

@@ -9,6 +9,7 @@ import { back, onAppLink, openPage } from './nav'
 import { crewCards, holdLabel, settingsRows, workerMeta, workerTitle, type CrewCard } from './opsModel'
 import { dispatchHash, tabHash, useDispatchRoute } from './routes'
 import { useNow } from './useNow'
+import type { OpsSection } from '../api/ops'
 import { useOps } from './useOps'
 import './fleet.css'
 import './ops.css'
@@ -110,7 +111,7 @@ function PolicyList({ group }: { group: OpsPolicies }) {
   )
 }
 
-function RulesCard({ ops }: { ops: Ops | null }) {
+function RulesCard({ ops, loaded }: { ops: Ops | null; loaded: ReadonlySet<OpsSection> }) {
   const rows = ops?.settings ? settingsRows(ops.settings) : []
   const policies = ops?.policies ?? []
   return (
@@ -122,7 +123,7 @@ function RulesCard({ ops }: { ops: Ops | null }) {
             <div className="ops-row" key={r.label}><span>{r.label}</span><span>{r.value}</span></div>
           ))}
           {ops?.settings_error && <div className="ops-muted">Settings: {ops.settings_error}</div>}
-          {!ops && <div className="ops-muted">Reading settings…</div>}
+          {!loaded.has('settings') && <div className="ops-muted">Reading settings…</div>}
         </div>
         {policies.some((g) => g.error || g.policies.length > 0) && (
           <div className="ops-rows">
@@ -142,7 +143,7 @@ function RulesCard({ ops }: { ops: Ops | null }) {
  *  govern runs, and hand dispatch as a page of its own (`#/dispatch`). */
 export function CrewView({ runs, active, onOpen }: { runs: Run[]; active: boolean; onOpen: (id: string) => void }) {
   const dispatching = useDispatchRoute() !== null
-  const { ops, error } = useOps(active && !dispatching)
+  const { ops, loaded, error } = useOps(active && !dispatching)
   const now = useNow()
   const cards = crewCards(runs, ops?.crews ?? [], now)
   return (
@@ -160,7 +161,7 @@ export function CrewView({ runs, active, onOpen }: { runs: Run[]; active: boolea
           <div className="ops-body">
             {cards.length === 0 && <div className="fleet-empty">No dispatcher is running here.</div>}
             {cards.map((c) => <CrewCardView key={c.crew} card={c} now={now} onOpen={onOpen} />)}
-            <RulesCard ops={ops} />
+            <RulesCard ops={ops} loaded={loaded} />
           </div>
         </div>
       )}

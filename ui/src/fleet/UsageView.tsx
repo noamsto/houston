@@ -13,7 +13,8 @@ import {
   windowName,
 } from './opsModel'
 import { useNow } from './useNow'
-import { useOps } from './useOps'
+import type { OpsSection } from '../api/ops'
+import { EMPTY_OPS, useOps } from './useOps'
 import './fleet.css'
 import './ops.css'
 
@@ -137,15 +138,20 @@ function CapacityCard({ capacity, hosts }: { capacity?: Capacity; hosts: OpsHost
   )
 }
 
-export function UsageBody({ ops, nowSec }: { ops: Ops; nowSec: number }) {
+/** `loaded` names the sections read so far; an unloaded one shows a loading
+ *  line. Omitted, every section counts as loaded. */
+export function UsageBody({ ops, nowSec, loaded }: { ops: Ops; nowSec: number; loaded?: ReadonlySet<OpsSection> }) {
+  const loading = (s: OpsSection) => loaded !== undefined && !loaded.has(s)
   const gates = new Map((ops.capacity?.gates ?? []).map((g) => [g.engine, g]))
   return (
     <div className="ops-body">
+      {loading('usage') && <div className="fleet-empty">Reading quota…</div>}
       {ops.usage_error && <p className="ops-banner" role="alert">Quota: {ops.usage_error}</p>}
       {ops.usage?.warnings?.map((w) => <p key={w} className="ops-banner">{w}</p>)}
       {ops.usage && orderEngines(ops.usage.engines).map((e) => (
         <EngineCard key={e.name} e={e} gate={gates.get(e.name)} nowSec={nowSec} />
       ))}
+      {loading('capacity') && <div className="fleet-empty">Reading capacity…</div>}
       {ops.capacity_error && <p className="ops-banner" role="alert">Capacity: {ops.capacity_error}</p>}
       {(ops.capacity || ops.hosts.length > 0) && <CapacityCard capacity={ops.capacity} hosts={ops.hosts} />}
     </div>
@@ -155,7 +161,7 @@ export function UsageBody({ ops, nowSec }: { ops: Ops; nowSec: number }) {
 /** The Usage tab: each engine's quota windows with crew's burn pace, pi's
  *  month, and the machine's capacity. Read-only. */
 export function UsageView({ active }: { active: boolean }) {
-  const { ops, error } = useOps(active)
+  const { ops, loaded, error } = useOps(active)
   const now = useNow()
   const fetchedAt = ops?.usage?.fetched_at
   return (
@@ -164,10 +170,8 @@ export function UsageView({ active }: { active: boolean }) {
         <h1>Usage</h1>
         {fetchedAt ? <span className="ops-updated">quota read {agoLabel(fetchedAt, now)} ago</span> : null}
       </header>
-      {!ops && !error && <div className="fleet-empty">Reading quota…</div>}
-      {!ops && error && <div className="fleet-empty">{error}</div>}
-      {ops && error && <p className="ops-banner" role="alert">Showing the last read — {error}</p>}
-      {ops && <UsageBody ops={ops} nowSec={Math.floor(now / 1000)} />}
+      {error && <p className="ops-banner" role="alert">{loaded.size > 0 ? `Showing the last read — ${error}` : error}</p>}
+      <UsageBody ops={ops ?? EMPTY_OPS} nowSec={Math.floor(now / 1000)} loaded={loaded} />
     </div>
   )
 }
