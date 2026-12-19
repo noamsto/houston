@@ -122,9 +122,10 @@ func (s *CrewSource) listSuper(p tmux.PaneOptions, dir string, now time.Time) su
 	return sc
 }
 
-// superDir is the folder a super pane's discovery runs in: its start path, or,
-// once that folder is removed (a reaped worktree outlives nothing but its pane),
-// its cwd, else the home dir. Empty when none is a directory.
+// superDir is the folder a super pane's discovery runs in: its start path, else
+// its cwd, else the home dir. The start path can be gone while the pane lives on
+// (its worktree was reaped), so the later folders stand in. Empty when none is a
+// directory.
 func superDir(p tmux.PaneOptions) string {
 	if isDir(p.StartPath) {
 		return p.StartPath
