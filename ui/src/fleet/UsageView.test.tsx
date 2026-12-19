@@ -52,6 +52,13 @@ function card(name: string): HTMLElement {
 }
 
 describe('UsageBody', () => {
+  it('shows a loading line for a section not read yet while another renders', () => {
+    render(<UsageBody ops={ops} nowSec={nowSec} loaded={new Set(['capacity'])} />)
+    expect(screen.getByText('Reading quota…')).toBeTruthy()
+    expect(screen.queryByText('Reading capacity…')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Capacity' })).toBeTruthy()
+  })
+
   it('shows every window with crew\'s used %, burn pace and reset, enabled engines first', () => {
     render(<UsageBody ops={ops} nowSec={nowSec} />)
     const names = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)

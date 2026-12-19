@@ -54,7 +54,7 @@ All `/api/` routes are behind the token gate. (D) = dispatcher mode only, 404 in
 | `GET /api/runs/:id/crew/feed*` (D) | Crew activity feed, SSE |
 | `POST /api/runs/:id/crew/action` (D) | Run an allowlisted action from crew's view |
 | `GET /api/dispatch/options`, `POST /api/dispatch`, `POST /api/dispatch/dispatcher` (D) | Dispatch form, start a worker, new dispatcher |
-| `GET /api/ops` (D) | Crew and Usage tabs: crew's budget, capacity, run settings, queues, holds and policies; read-only, cached 30 s |
+| `GET /api/ops/{section}` (D) | Crew and Usage tabs, one section per call (`usage`, `capacity`, `settings`, `crews`, `policies`): crew's budget, capacity, run settings, queues, holds and policies; read-only, cached 30 s per section, stale served while refreshing |
 | `GET\|POST\|DELETE /api/repos`, `GET /api/repos/candidates` (D) | Repo registry and picker |
 | `/api/hosts/:host/dispatch*\|repos*` (D) | Forwarded to that peer |
 | `GET /*` | React SPA, embedded via `go:embed` |

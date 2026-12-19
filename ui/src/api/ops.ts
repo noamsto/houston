@@ -130,8 +130,13 @@ export interface Ops {
   policies: OpsPolicies[]
 }
 
-export async function fetchOps(signal?: AbortSignal): Promise<Ops> {
-  const res = await fetch('/api/ops', { signal })
+/** The independently loaded parts of Ops; each has its own endpoint because
+ *  each costs crew a different time. */
+export type OpsSection = 'usage' | 'capacity' | 'settings' | 'crews' | 'policies'
+
+/** Reads one section; only that section's fields of the result are meaningful. */
+export async function fetchOps(section: OpsSection, signal?: AbortSignal): Promise<Ops> {
+  const res = await fetch(`/api/ops/${section}`, { signal })
   if (!res.ok) throw new Error(`fetchOps: ${res.status} ${(await res.text()).trim()}`)
   return (await res.json()) as Ops
 }

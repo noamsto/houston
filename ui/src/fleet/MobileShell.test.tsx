@@ -148,7 +148,7 @@ describe('MobileShell tabs', () => {
 
     expect(await screen.findByRole('heading', { name: 'Crew' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Dispatch by hand…' }).getAttribute('href')).toBe('#/dispatch')
-    expect(fetchOps).toHaveBeenCalledTimes(1)
+    expect(fetchOps).toHaveBeenCalledTimes(5)
   })
 
   it('opens the Crew tab on its hand-dispatch page for a dispatch link', async () => {

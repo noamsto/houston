@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/noamsto/houston/mode"
 	"github.com/noamsto/houston/runs"
@@ -18,7 +19,8 @@ import (
 type opsFake struct {
 	mu    sync.Mutex
 	calls [][]string
-	fail  map[string]bool // first arg after "dash --json --view", or the subcommand
+	fail  map[string]bool          // first arg after "dash --json --view", or the subcommand
+	block map[string]chan struct{} // same keys; the call waits until the channel closes
 }
 
 func (f *opsFake) run(_ context.Context, dir string, args ...string) ([]byte, error) {
@@ -31,6 +33,9 @@ func (f *opsFake) run(_ context.Context, dir string, args ...string) ([]byte, er
 	key := args[0]
 	if key == "dash" {
 		key = args[len(args)-1]
+	}
+	if ch := f.block[key]; ch != nil {
+		<-ch
 	}
 	if f.fail[key] {
 		return nil, errors.New("crew " + key + ": exit status 1: /home/someone/secret/path")
@@ -78,9 +83,9 @@ func dispatcherDeltas(key, crew, worktree, project string, inferred bool) []runs
 	}
 }
 
-func getOps(t *testing.T, s *Server) (int, opsResponse) {
+func getSection(t *testing.T, s *Server, section string) (int, opsResponse) {
 	t.Helper()
-	rec := doReply(t, s, replyRequest("GET", "/api/ops", ""))
+	rec := doReply(t, s, replyRequest("GET", "/api/ops/"+section, ""))
 	var body opsResponse
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
@@ -88,6 +93,31 @@ func getOps(t *testing.T, s *Server) (int, opsResponse) {
 		}
 	}
 	return rec.Code, body
+}
+
+// getOps reads every section and merges them into one response.
+func getOps(t *testing.T, s *Server) (int, opsResponse) {
+	t.Helper()
+	var all opsResponse
+	for _, section := range opsSections {
+		code, b := getSection(t, s, section)
+		if code != http.StatusOK {
+			return code, opsResponse{}
+		}
+		switch section {
+		case "usage":
+			all.Usage, all.UsageError = b.Usage, b.UsageError
+		case "capacity":
+			all.Capacity, all.Hosts, all.CapacityError = b.Capacity, b.Hosts, b.CapacityError
+		case "settings":
+			all.Settings, all.SettingsError = b.Settings, b.SettingsError
+		case "crews":
+			all.Crews = b.Crews
+		case "policies":
+			all.Policies = b.Policies
+		}
+	}
+	return http.StatusOK, all
 }
 
 func TestOpsServesEverySection(t *testing.T) {
@@ -143,6 +173,83 @@ func TestOpsCachesOneRead(t *testing.T) {
 	getOps(t, s)
 	if got := len(f.argvs()); got != n {
 		t.Errorf("second request ran crew again: %d calls, want %d", got, n)
+	}
+}
+
+func TestOpsSlowSectionDoesNotDelayAFastOne(t *testing.T) {
+	release := make(chan struct{})
+	f := &opsFake{block: map[string]chan struct{}{"budget": release}}
+	s := newOpsServer(t, f, dispatcherDeltas("%1", "17-1", "/repo/houston", "houston", false)...)
+
+	slow := make(chan struct{})
+	go func() {
+		getSection(t, s, "usage")
+		close(slow)
+	}()
+	_, body := getSection(t, s, "crews")
+	if len(body.Crews) != 1 || len(body.Crews[0].Queue) != 1 {
+		t.Errorf("crews %+v", body.Crews)
+	}
+	select {
+	case <-slow:
+		t.Fatal("usage answered while its crew read was still blocked")
+	default:
+	}
+	close(release)
+	<-slow
+}
+
+func TestOpsStaleSectionAnswersAtOnceAndRefreshes(t *testing.T) {
+	f := &opsFake{}
+	s := newOpsServer(t, f)
+	getSection(t, s, "usage")
+
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.block = map[string]chan struct{}{"budget": release}
+	f.mu.Unlock()
+	s.ops.mu.Lock()
+	e, ok := s.ops.sections["usage"]
+	if !ok || e == nil {
+		s.ops.mu.Unlock()
+		t.Fatal("usage section not cached after its first read")
+	}
+	e.at = time.Now().Add(-2 * opsTTL)
+	s.ops.mu.Unlock()
+
+	done := make(chan opsResponse)
+	go func() {
+		_, b := getSection(t, s, "usage")
+		done <- b
+	}()
+	select {
+	case b := <-done:
+		if b.Usage == nil {
+			t.Error("stale request did not carry the cached usage")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale request waited for the refresh")
+	}
+	close(release)
+	backdated := time.Now().Add(-opsTTL)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s.ops.mu.Lock()
+		e, ok := s.ops.sections["usage"]
+		refreshed := ok && e != nil && e.loading == nil && e.at.After(backdated)
+		s.ops.mu.Unlock()
+		if refreshed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("background refresh did not finish and replace the stale read")
+}
+
+func TestOpsUnknownSection(t *testing.T) {
+	s := newOpsServer(t, &opsFake{})
+	if code, _ := getSection(t, s, "nope"); code != http.StatusNotFound {
+		t.Errorf("status %d, want 404", code)
 	}
 }
 

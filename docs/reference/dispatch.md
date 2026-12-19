@@ -121,8 +121,9 @@ execution from an HTTP request, so the handler is closed by construction:
 
 Dispatcher mode's shell tabs are Fleet · Crew · Usage (`tabsFor`, both shells;
 tmux mode has only Fleet, so the phone shows no tab bar and the desktop rail no
-Views). Both tabs read one endpoint, `GET /api/ops` (`server/ops_api.go`,
-`crewview/ops.go`), which only reads; houston never writes the budget cache or
+Views). Both tabs read `GET /api/ops/{section}` (`usage`, `capacity`,
+`settings`, `crews`, `policies`; `server/ops_api.go`, `crewview/ops.go`), which
+only reads; houston never writes the budget cache or
 the crew bus from them:
 
 - **Reads**: `crew dash --json --view budget|fleet|settings` once each, then per
@@ -132,6 +133,12 @@ the crew bus from them:
   (`Host == ""`), role dispatcher, a crew name, not inferred and not history;
   a crew id must match `crewIDRe` before it reaches argv. The budget view wraps
   `refresh-budget --report`, which reads the cache and never probes.
+- **Per-section loading**: each section has its own endpoint, cache (30 s TTL)
+  and single-flight, so the 0.2 s queue never waits for the 8 s fleet view.
+  Past its TTL a section answers its stale read at once and refreshes in the
+  background; only a never-read section makes its request wait. `useOps` polls
+  each section on its own and reports `loaded`, so a view shows each section as
+  it arrives and a loading line for the rest. An unknown section is 404.
 - **Allowlists**: each decoder keeps named fields only. Settings carry the
   dispatcher agent, its model/effort/auto-compact, the handoff warning and the
   enabled-engines map, never `openrouter.keyFile` or any other path or key;
