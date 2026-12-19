@@ -175,7 +175,6 @@ func opsDispatchers(snap []runs.Run) []opsDispatcher {
 	return out
 }
 
-// fetchOps reads one section's crew commands.
 func (s *Server) fetchOps(ctx context.Context, section string) *opsResponse {
 	resp := &opsResponse{GeneratedAt: time.Now().Unix(), Hosts: []crewview.Host{}, Crews: []opsCrew{}, Policies: []opsPolicies{}}
 	switch section {
