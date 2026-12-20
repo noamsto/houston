@@ -2751,7 +2751,7 @@ describe('narration', () => {
     it('says Reply ready while a clip is fetched, with Pause and Stop in the action row', async () => {
       speech.enabled = true
       speech.part.mockReturnValue(new Promise(() => {}))
-      await renderReady(superRun, { page: page('e1', turn) })
+      await renderReady({ ...superRun, state: 'idle' }, { page: page('e1', turn) })
       fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
       expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
 
@@ -2783,6 +2783,35 @@ describe('narration', () => {
         expect(driveStatus().textContent).toMatch(/^Working 0:4[23] · Bash$/)
         view.rerender(<ChatTab run={{ ...view.run, state: 'thinking', since: Date.now() / 1000, activity: {} }} now={now} />)
         expect(driveStatus().textContent).toMatch(/^Working 0:4[23]$/)
+      })
+
+      it('shows Working, not Reply ready, while the run works and a clip is fetched', async () => {
+        speech.enabled = true
+        speech.part.mockReturnValue(new Promise(() => {}))
+        const view = await open({ state: 'idle' })
+        fireEvent.click(screen.getByRole('button', { name: 'Replay' }))
+        await waitFor(() => expect(driveStatus().textContent).toBe('Reply ready'))
+        view.rerender(<ChatTab run={{ ...view.run, state: 'running', activity: { tool: 'Bash' } }} now={now} />)
+        expect(driveStatus().getAttribute('data-state')).toBe('working')
+        expect(driveStatus().textContent).toMatch(/^Working.* · Bash$/)
+        // The clip's controls stay.
+        expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
+      })
+
+      it('shows the background task count on an idle run', async () => {
+        await open({ state: 'idle', background: [{ id: 'b1', kind: 'shell' }, { id: 'b2', kind: 'monitor' }] })
+        expect(driveStatus().getAttribute('data-state')).toBe('background')
+        expect(driveStatus().textContent).toBe('Background task running2 bg')
+      })
+
+      it('shows how many messages are queued behind the running turn', async () => {
+        const enq = (id: string, seq: number, text: string): ChatUpdate => ({
+          id, seq, ts: seq * 1000, sessionUpdate: 'queue_operation', _meta: { operation: 'enqueue' },
+          content: [{ type: 'content', content: { type: 'text', text } }],
+        })
+        await renderReady({ ...superRun, state: 'running' }, { page: page('e1', [enq('q1', 1, 'one'), enq('q2', 2, 'two')]) })
+        fireEvent.click(screen.getByRole('button', { name: 'Driving' }))
+        await waitFor(() => expect(driveStatus().textContent).toMatch(/2 queued$/))
       })
 
       it('says how many workers are running while the super is idle', async () => {

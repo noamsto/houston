@@ -1368,10 +1368,11 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   padding: 0 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg-raised);
   font-size: 20px; font-weight: 600; line-height: 1.1; color: var(--text); overflow: hidden;
 }
+.drive-chip { flex: none; padding: 4px 10px; border-radius: 999px; font-size: 18px; font-weight: 700; color: var(--bg); background: var(--state-running); }
 .drive-status-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .drive-status > .icon { flex: none; }
 .drive-status[data-state="listening"], .drive-status[data-state="answer"] { color: var(--accent); border-color: var(--accent); }
-.drive-status[data-state="speaking"], .drive-status[data-state="ready"], .drive-status[data-state="working"] {
+.drive-status[data-state="speaking"], .drive-status[data-state="ready"], .drive-status[data-state="working"], .drive-status[data-state="background"] {
   color: var(--state-running); border-color: var(--state-running); background: color-mix(in srgb, var(--state-running) 14%, var(--bg-raised));
 }
 .drive-status[data-state="failed"], .drive-status[data-state="error"], .drive-status[data-state="needs-you"], .drive-status[data-state="saved"] {

@@ -38,7 +38,7 @@ export type DriveState =
   | 'offline' | 'ended' | 'needs-you'
   | 'listening' | 'transcribing' | 'sending' | 'held' | 'failed'
   | 'saved' | 'error' | 'ready' | 'speaking' | 'paused'
-  | 'answer' | 'working' | 'workers' | 'your-turn'
+  | 'answer' | 'working' | 'background' | 'workers' | 'your-turn'
 
 export interface DriveStatus {
   state: DriveState
@@ -73,6 +73,10 @@ export interface DriveInput {
   /** Seconds the run has been in its current state; undefined when unknown. */
   elapsed?: number
   liveWorkers: number
+  /** Messages queued behind the running turn. */
+  queued?: number
+  /** Background shells and monitors still running. */
+  background?: number
 }
 
 /** When the current working stretch began, in ms: kept across running, thinking and tool
@@ -115,20 +119,35 @@ export function driveStatus(input: DriveInput): DriveStatus {
   switch (input.narration) {
     case 'error': return { state: 'error', label: 'Could not speak' }
     case 'playing': return { state: 'speaking', label: 'Speaking' }
-    case 'loading': return { state: 'ready', label: 'Reply ready' }
-    case 'paused': return { state: 'paused', label: input.waiting > 0 ? `Paused · ${input.waiting} new` : 'Paused' }
+  }
+  const working = WORKING_STATES.has(input.runState)
+  // A reply that is only loaded or paused is stale once the agent works again: the
+  // band says so, and only audio actually playing keeps it.
+  if (!working) {
+    if (input.narration === 'loading') return { state: 'ready', label: 'Reply ready' }
+    if (input.narration === 'paused') return { state: 'paused', label: input.waiting > 0 ? `Paused · ${input.waiting} new` : 'Paused' }
   }
   if (input.runState === 'blocked' && input.questionKind === 'turn') return { state: 'answer', label: 'Answer by voice' }
-  if (WORKING_STATES.has(input.runState)) {
+  if (working) {
     const parts = ['Working']
     if (input.elapsed !== undefined) parts[0] += ` ${clock(input.elapsed)}`
     if (input.tool) parts.push(input.tool)
     return { state: 'working', label: parts.join(' · ') }
   }
+  if (input.runState === 'idle' && (input.background ?? 0) > 0) return { state: 'background', label: 'Background task running' }
   if (input.runState === 'idle' && input.liveWorkers > 0) {
     return { state: 'workers', label: `${input.liveWorkers} worker${input.liveWorkers === 1 ? '' : 's'} running — a report may come` }
   }
   return { state: 'your-turn', label: 'Your turn' }
+}
+
+/** Big words for what is going on behind the status: queued messages and background tasks. */
+export function driveBadges(input: Pick<DriveInput, 'online' | 'runState' | 'queued' | 'background'>): string[] {
+  if (!input.online || input.runState === 'done' || input.runState === 'failed') return []
+  const badges: string[] = []
+  if ((input.queued ?? 0) > 0) badges.push(`${input.queued} queued`)
+  if ((input.background ?? 0) > 0) badges.push(`${input.background} bg`)
+  return badges
 }
 
 export type DriveRow = 'resend' | 'countdown' | 'saved' | 'narration-error' | 'speaking' | 'paused' | 'idle'
