@@ -13,6 +13,8 @@
 .composer-field:disabled { opacity: 0.6; }
 .composer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .composer-spacer { flex: 1; }
+/* The primary controls stay together at the right; if the row is too narrow they wrap as a group, never off screen. */
+.composer-actions-end { display: flex; align-items: center; gap: inherit; margin-left: auto; }
 .composer-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   min-width: var(--tap, 44px); min-height: var(--tap, 44px); padding: 0 12px; border-radius: 10px;
@@ -88,12 +90,16 @@
 /* Phone: Send is an arrow so it shares the button row instead of wrapping onto its own. */
 @media (max-width: 640px) {
   .composer { gap: 6px; padding: 6px 8px; }
-  .composer-actions { gap: 4px; flex-wrap: nowrap; }
+  .composer-actions { gap: 4px; flex-wrap: wrap; }
   .composer-btn { padding: 0; }
   .composer-btn--send { min-width: var(--tap, 44px); padding: 0; }
   .composer-btn--send .composer-send-label { display: none; }
   .composer-btn--send .composer-send-icon { display: inline; }
-  /* Six 44px buttons already fill a 360px row: the pulsing dot stays, the word goes. */
+  /* Six 44px buttons already fill a 360px row: the pulsing dot stays, the word goes.
+     Stop replaces Esc while working (same key), so a new button must replace one, not join them;
+     scripts/qa/composer-fit.sh measures the row at 320/360/390. */
   .composer-working-label { display: none; }
+  /* The red Stop button already says working; the dot stays for screen readers only. */
+  .composer-working { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .composer-btn.composer-btn--stop { margin-right: 0; }
 }

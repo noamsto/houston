@@ -627,23 +627,25 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
               <AttachButton disabled={disabled || sending || staging} onClick={() => fileInputRef.current?.click()} />
               {!talk && voice.supported && <VoiceButton listening={voice.listening} busy={voice.transcribing} disabled={disabled} onClick={voice.toggle} />}
               {!disabled && commandsToggle}
-              {escButton}
+              {/* Stop sends the same Escape, so it takes Esc's place while working: the row keeps its button count. */}
+              {!working && escButton}
               {talk?.listen}
-              <div className="composer-spacer" />
-              {working && (
-                <>
-                  <span className="composer-working" role="status">
-                    <Icon name="dot" size={8} className="icon chat-working-dot" />
-                    <span className="composer-working-label">working…</span>
-                  </span>
-                  <button type="button" className="composer-btn composer-btn--stop" aria-label="Stop agent" style={{ minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }} disabled={disabled} onClick={() => void attempt(() => sendKey(address, 'Escape'), null)}>
-                    Stop
-                  </button>
-                </>
-              )}
-              {talk?.converse}
-              {talk?.talk}
-              <SendButton disabled={disabled || sending || staging} onClick={() => handleSend(true)} />
+              <div className="composer-actions-end">
+                {working && (
+                  <>
+                    <span className="composer-working" role="status">
+                      <Icon name="dot" size={8} className="icon chat-working-dot" />
+                      <span className="composer-working-label">working…</span>
+                    </span>
+                    <button type="button" className="composer-btn composer-btn--stop" aria-label="Stop agent" style={{ minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }} disabled={disabled} onClick={() => void attempt(() => sendKey(address, 'Escape'), null)}>
+                      Stop
+                    </button>
+                  </>
+                )}
+                {talk?.converse}
+                {talk?.talk}
+                <SendButton disabled={disabled || sending || staging} onClick={() => handleSend(true)} />
+              </div>
             </div>
           </>
         )}

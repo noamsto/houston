@@ -112,6 +112,7 @@ Not covered: WebKit and iOS Safari (no WebKit browser launches on this host), so
 
 `scripts/qa/voice-init.js` is an `agent-browser` init script, registered before the first navigation. It stubs only what fixture data cannot supply: the microphone (a synthetic tone stream the real `MediaRecorder` records), the super flag and terminal capability on one fixture run, and that run's `/input` and `/pending-input` (fixture runs have no pane; sent text lands in `window.__voiceCheckInputs`). Everything else runs against the built houston and the fake Gemini.
 
+`scripts/qa/composer-fit.sh <dir>` is the phone-width guard for the chat composer: it starts the voice-check fixture in `<dir>`, loads it with `agent-browser` (`voice-init.js` plus `composer-init.js`, which shows the fixture's chat run as running or idle) at 320, 360 and 390 px, and fails if any composer button leaves the viewport or Send is under 44 px. Screenshots go to `<dir>/shots`. jsdom does no layout, so run it after changing the composer row. While a run is working, Stop (the same Escape key) takes Esc's place so the row keeps its button count, and `.composer-actions` wraps its primary group as a fallback rather than overflowing.
 
 ### Vite Proxy
 

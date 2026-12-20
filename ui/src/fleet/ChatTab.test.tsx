@@ -46,7 +46,7 @@ const REVEAL_TICK_MS = 1000 / 16
 
 function run(p: Partial<Run> = {}): Run {
   return {
-    id: 'r1', agent: 'claude', state: 'running',
+    id: 'r1', agent: 'claude', state: 'idle',
     activity: {}, tokens: { input: 0, output: 0 },
     caps: { terminal: true, reply: true, kill: true, chat: true },
     updated_at: Math.floor(now / 1000),
@@ -346,6 +346,19 @@ describe('ChatTab', () => {
       expect(container.querySelector('.composer-actions .composer-working')).not.toBeNull()
       expect(container.querySelector('.chat-timeline .chat-working-dot')).toBeNull()
       expect(container.querySelector('.chat-working')).toBeNull()
+    })
+
+    it('takes Esc\'s place while working, so the row gains no button', async () => {
+      await renderReady({ state: 'running' }, { page: page('e1', []) })
+      expect(screen.getByRole('button', { name: 'Stop agent' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Esc' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+    })
+
+    it('shows Esc, not Stop, while idle', async () => {
+      await renderReady({ state: 'idle' }, { page: page('e1', []) })
+      expect(screen.getByRole('button', { name: 'Esc' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Stop agent' })).toBeNull()
     })
 
     it.each(['idle', 'done', 'failed'] as const)('is absent while %s', async (state) => {
