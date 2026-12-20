@@ -129,4 +129,34 @@ describe('createTurnDetector', () => {
     }
     expect(d.heard()).toBe(false)
   })
+
+  it('ends the turn when loud non-voiced noise follows speech', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    at = feed(d, SPEECH, 1000, at).at
+    const events: TurnEvent[] = []
+    for (let t = 0; t < 2000; t += FRAME) events.push(d.push(SPEECH, at + t, false))
+    expect(events).toContain('end')
+  })
+
+  it('keeps short non-voiced frames inside speech from ending the turn', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    at = feed(d, SPEECH, 1000, at).at
+    const events: TurnEvent[] = []
+    for (let i = 0; i < 10; i++) {
+      for (let t = 0; t < 250; t += FRAME) events.push(d.push(SPEECH, at + t, false))
+      at += 250
+      for (let t = 0; t < 500; t += FRAME) events.push(d.push(SPEECH, at + t, true))
+      at += 500
+    }
+    expect(events).not.toContain('end')
+  })
+
+  it('treats an unknown spectrum as voiced', () => {
+    const d = createTurnDetector({ endSilenceMs: 1500 })
+    let at = feed(d, NOISE, 1000, 0).at
+    at = feed(d, SPEECH, 1000, at).at
+    expect(feed(d, SPEECH, 1900, at).events).not.toContain('end')
+  })
 })
