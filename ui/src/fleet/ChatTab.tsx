@@ -632,9 +632,9 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
               <div className="composer-spacer" />
               {working && (
                 <>
-                  <span className="composer-working">
+                  <span className="composer-working" role="status">
                     <Icon name="dot" size={8} className="icon chat-working-dot" />
-                    working…
+                    <span className="composer-working-label">working…</span>
                   </span>
                   <button type="button" className="composer-btn composer-btn--stop" aria-label="Stop agent" style={{ minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }} disabled={disabled} onClick={() => void attempt(() => sendKey(address, 'Escape'), null)}>
                     Stop
@@ -765,9 +765,8 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   }
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
-  const working = run.state === 'running' || run.state === 'thinking'
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
-    [items, provisional, reconciled.bubbles, strips, revealVersion, working],
+    [items, provisional, reconciled.bubbles, strips, revealVersion],
     items[0]?.seq,
   )
 

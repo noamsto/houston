@@ -93,4 +93,7 @@
   .composer-btn--send { min-width: var(--tap, 44px); padding: 0; }
   .composer-btn--send .composer-send-label { display: none; }
   .composer-btn--send .composer-send-icon { display: inline; }
+  /* Six 44px buttons already fill a 360px row: the pulsing dot stays, the word goes. */
+  .composer-working-label { display: none; }
+  .composer-btn.composer-btn--stop { margin-right: 0; }
 }
