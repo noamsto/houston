@@ -5,7 +5,7 @@ import type { Run } from '../api/runs'
 import type { useNarration } from '../hooks/useNarration'
 import { useWakeLock } from '../hooks/useWakeLock'
 import type { AssistantItem } from './chatModel'
-import { DRIVING_VOICE_MODE, driveRow, driveStatus, type DriveState } from './driving'
+import { DRIVING_VOICE_MODE, driveBadges, driveRow, driveStatus, type DriveState } from './driving'
 import { useDriveCues, useOnline, useWorkingClock } from './useDriveActivity'
 import { useVoiceTalk } from './useVoiceTalk'
 
@@ -27,12 +27,14 @@ interface DrivingViewProps {
   connected: boolean
   /** Hands-free conversation starts on (the owner tapped into driving). */
   handsFree: boolean
+  /** Messages queued behind the running turn. */
+  queued: number
 }
 
 /** One icon per state, so the band reads without its words. */
 const STATE_ICON: Record<DriveState, IconName> = {
   offline: 'offline', ended: 'square', 'needs-you': 'alert', listening: 'dot', transcribing: 'dots', sending: 'send', held: 'pause', failed: 'cross',
-  saved: 'download', error: 'cross', ready: 'speaker', speaking: 'play', paused: 'pause', answer: 'help', working: 'loader', workers: 'dots', 'your-turn': 'check',
+  saved: 'download', error: 'cross', ready: 'speaker', speaking: 'play', paused: 'pause', answer: 'help', working: 'loader', background: 'dots', workers: 'dots', 'your-turn': 'check',
 }
 
 /** The overlay is a modal `<dialog>`: the top layer paints it above every
@@ -56,7 +58,7 @@ function DriveDialog({ onExit, children }: { onExit: () => void; children: React
  *  reflow: a status band, the reply (the only scrolling zone) and a dock of one
  *  action row over one big hold-to-talk button. It renders the same
  *  `useVoiceTalk` machine the composer uses, over its own controls. */
-export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected, handsFree }: DrivingViewProps) {
+export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected, handsFree, queued }: DrivingViewProps) {
   // The phone is propped up in a car: it must not sleep while the mode is on.
   useWakeLock(voiceOn)
   const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode: talkBlocked, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE, conversationDefault: handsFree })
@@ -70,6 +72,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   const online = useOnline(connected)
   const phase = narration.state.phase
   const questionKind = run.question?.kind
+  const background = run.background?.length ?? 0
   const workingFor = useWorkingClock(run.state, run.since)
   useDriveCues({ online, runState: run.state, stage: talk?.mechanics.stage ?? 'none', needsYou: talkBlocked, narration: phase, waiting: narration.waiting, questionKind })
 
@@ -102,7 +105,10 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
     tool: run.activity.tool,
     elapsed: workingFor,
     liveWorkers: run.crew?.live_workers ?? 0,
+    queued,
+    background,
   })
+  const badges = driveBadges({ online, runState: run.state, queued, background })
   const row = driveRow({ stage, saved: saved.length, narration: phase })
   const sending = stage === 'sending'
   const showTranscript = stage === 'grace' || stage === 'held' || sending || stage === 'failed'
@@ -128,7 +134,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   return (
     <DriveDialog onExit={exit}>
       <div className="drive-top">
-        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} ><Icon name={STATE_ICON[status.state]} size={22} /><span className="drive-status-label">{status.label}</span></p>
+        <p className="drive-status" role="status" aria-live="polite" data-state={status.state} ><Icon name={STATE_ICON[status.state]} size={22} /><span className="drive-status-label">{status.label}</span>{badges.map((b) => <span key={b} className="drive-chip">{b}</span>)}</p>
         <button
           type="button"
           className="drive-handsfree"

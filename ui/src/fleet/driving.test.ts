@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { answerBlocksTalk, clock, DRIVING_VOICE_MODE, driveRow, driveStatus, loadDriving, saveDriving, type DriveInput } from './driving'
+import { answerBlocksTalk, clock, DRIVING_VOICE_MODE, driveBadges, driveRow, driveStatus, loadDriving, saveDriving, type DriveInput } from './driving'
 
 describe('DRIVING_VOICE_MODE', () => {
   it('names the mode the marker and the stored flag agree on', () => {
@@ -47,6 +47,19 @@ describe('driveStatus', () => {
     ['error', 'error', 'Could not speak'],
   ] as const)('shows narration %s as %s / %s', (narration, state, label) => {
     expect(status({ narration })).toEqual({ state, label })
+  })
+
+  it.each(['loading', 'paused'] as const)('shows working, not a stale %s reply, while the run works', (narration) => {
+    expect(status({ narration, runState: 'running', tool: 'Bash', waiting: 2 })).toEqual({ state: 'working', label: 'Working · Bash' })
+  })
+
+  it('keeps the speaking band while narration plays over a working run', () => {
+    expect(status({ narration: 'playing', runState: 'running' }).state).toBe('speaking')
+  })
+
+  it('shows background tasks running on an idle run, under a finished reply', () => {
+    expect(status({ runState: 'idle', background: 2 })).toEqual({ state: 'background', label: 'Background task running' })
+    expect(status({ runState: 'idle', background: 2, narration: 'loading' }).state).toBe('ready')
   })
 
   it('says how many replies wait behind a paused one', () => {
@@ -173,5 +186,20 @@ describe('loadDriving / saveDriving', () => {
       throw new Error('denied')
     })
     expect(loadDriving('run-a')).toBe(false)
+  })
+})
+
+describe('driveBadges', () => {
+  const badges = (over: Partial<Parameters<typeof driveBadges>[0]>) => driveBadges({ online: true, runState: 'running', ...over })
+
+  it('counts queued messages and background tasks', () => {
+    expect(badges({ queued: 3, background: 1 })).toEqual(['3 queued', '1 bg'])
+    expect(badges({ queued: 0, background: 0 })).toEqual([])
+    expect(badges({})).toEqual([])
+  })
+
+  it('says nothing offline or once the session ended', () => {
+    expect(badges({ queued: 2, online: false })).toEqual([])
+    expect(badges({ queued: 2, runState: 'done' })).toEqual([])
   })
 })
