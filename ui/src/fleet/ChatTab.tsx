@@ -765,8 +765,9 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   }
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
+  const working = run.state === 'running' || run.state === 'thinking'
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
-    [items, provisional, reconciled.bubbles, strips, revealVersion],
+    [items, provisional, reconciled.bubbles, strips, revealVersion, working],
     items[0]?.seq,
   )
 
