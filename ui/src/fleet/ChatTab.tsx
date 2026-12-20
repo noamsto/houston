@@ -387,6 +387,7 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const disabled = !run.caps.terminal
+  const working = run.state === 'running' || run.state === 'thinking'
   const address: TerminalAddress = { kind: 'run', id: run.id }
   const voice = useVoiceInput(setText, setError, chatKey, nameLabel(run))
   const talk = useVoiceTalk({ run, questionMode, onSend: (t) => talkSend(t), ...voiceTalk })
@@ -629,6 +630,17 @@ function Composer({ run, onFocusChange, suggestion, questionMode, onSend, voiceT
               {escButton}
               {talk?.listen}
               <div className="composer-spacer" />
+              {working && (
+                <>
+                  <span className="composer-working">
+                    <Icon name="dot" size={8} className="icon chat-working-dot" />
+                    working…
+                  </span>
+                  <button type="button" className="composer-btn composer-btn--stop" aria-label="Stop agent" style={{ minWidth: COMPOSER_TAP_PX, minHeight: COMPOSER_TAP_PX }} disabled={disabled} onClick={() => void attempt(() => sendKey(address, 'Escape'), null)}>
+                    Stop
+                  </button>
+                </>
+              )}
               {talk?.converse}
               {talk?.talk}
               <SendButton disabled={disabled || sending || staging} onClick={() => handleSend(true)} />
@@ -753,7 +765,6 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   }
   const provisional = toolShown ? provisionalTool(run, updates, toolShown.since) : null
 
-  // The "working…" row renders on this and adds height under the pin.
   const working = run.state === 'running' || run.state === 'thinking'
   const { ref: scroller, stuck, onScroll, preserveAnchor, scrollToLatest } = useStickyScroll<HTMLDivElement>(
     [items, provisional, reconciled.bubbles, strips, revealVersion, working],
@@ -999,13 +1010,6 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
                   <span className="chat-tool-name">{provisional.tool}</span>
                   {provisional.hint && <span className="chat-hint">{provisional.hint}</span>}
                   <span className="chat-provisional-marker" aria-hidden="true"><Icon name="dots" /></span>
-                </div>
-              )}
-
-              {working && (
-                <div className="chat-working">
-                  <Icon name="dot" size={8} className="icon chat-working-dot" />
-                  working…
                 </div>
               )}
             </div>
