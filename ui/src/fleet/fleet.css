@@ -1101,7 +1101,6 @@ button.chat-divider::after { content: ''; position: absolute; left: -6px; right:
   border-radius: 6px; background: var(--fill); color: var(--text-faint); font-size: 12px;
 }
 .chat-provisional-marker { flex: none; }
-.chat-working { align-self: flex-start; display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 12px; color: var(--text-faint); }
 .chat-working-dot { font-size: 8px; color: var(--state-running); animation: chat-working-pulse 1.2s ease-in-out infinite; }
 @keyframes chat-working-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

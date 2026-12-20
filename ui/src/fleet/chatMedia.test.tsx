@@ -123,9 +123,9 @@ describe('ChatTab inline media', () => {
     const strip = strips(container)[0]
     expect(strip.querySelector('.media-badge svg')?.getAttribute('data-icon')).toBe('sparkle')
     expect(thumbImg(strip).getAttribute('src')).toBe('/api/runs/r1/media/diag-1/dark')
-    // After the assistant bubble, before the working row.
+    // After the assistant bubble, last in the list.
     expect(strip.previousElementSibling?.className).toContain('chat-assistant')
-    expect(strip.nextElementSibling?.className).toContain('chat-working')
+    expect(strip.nextElementSibling).toBeNull()
   })
 
   it('renders a trailing strip on a run with no items at all', async () => {

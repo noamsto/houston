@@ -334,9 +334,33 @@ describe('ChatTab', () => {
     const row = within(container.querySelector('.chat-tools-calls')!).getByRole('button', { name: 'Task completed subagent' })
     expect(row.querySelector('.chat-tool-subagent svg[aria-hidden="true"]')?.getAttribute('data-icon')).toBe('fork')
 
-    const working = container.querySelector('.chat-working')!
+    const working = container.querySelector('.composer-working')!
     expect(working.querySelector('.chat-working-dot')?.getAttribute('aria-hidden')).toBe('true')
     expect(working.textContent).toBe('working…')
+  })
+
+  describe('Stop control', () => {
+    it.each(['running', 'thinking'] as const)('shows the indicator beside Send, not in the message list, while %s', async (state) => {
+      const { container } = await renderReady({ state }, { page: page('e1', [textUpdate('a1', 1, 'hi')]) })
+      expect(screen.getByRole('button', { name: 'Stop agent' })).toBeTruthy()
+      expect(container.querySelector('.composer-actions .composer-working')).not.toBeNull()
+      expect(container.querySelector('.chat-timeline .chat-working-dot')).toBeNull()
+      expect(container.querySelector('.chat-working')).toBeNull()
+    })
+
+    it.each(['idle', 'done', 'failed'] as const)('is absent while %s', async (state) => {
+      const { container } = await renderReady({ state }, { page: page('e1', []) })
+      expect(screen.queryByRole('button', { name: 'Stop agent' })).toBeNull()
+      expect(container.querySelector('.composer-working')).toBeNull()
+    })
+
+    it('one tap posts an Escape key to the run input route', async () => {
+      const { fetchMock } = await renderReady({ state: 'running' }, { page: page('e1', []) })
+      fireEvent.click(screen.getByRole('button', { name: 'Stop agent' }))
+      await waitFor(() => expect(fetchMock.mock.calls.some((c: unknown[]) => String(c[0]).endsWith('/api/runs/r1/input'))).toBe(true))
+      const [, init] = fetchMock.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith('/input')).at(-1) as [string, RequestInit]
+      expect(JSON.parse(String(init.body))).toMatchObject({ type: 'key', key: 'Escape' })
+    })
   })
 
   it('fetches and shows a diff when an edit call is tapped', async () => {
