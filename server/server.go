@@ -689,6 +689,8 @@ func (s *Server) Handler() http.Handler {
 	apiMux.HandleFunc("GET /api/runs/{id}/media", s.peerOr(fwdMedia, s.handleRunMedia))
 	apiMux.HandleFunc("GET /api/runs/{id}/media/{mediaId}/{variant}", s.peerOr(fwdMediaFile, s.handleRunMediaFile))
 	apiMux.HandleFunc("GET /api/mode", s.handleMode)
+	// The running build is this houston's own, so it is never forwarded to a peer.
+	apiMux.HandleFunc("GET /api/build", s.handleBuild)
 	apiMux.HandleFunc("GET /api/hosts", s.handleHosts)
 	apiMux.HandleFunc("GET /api/transcribe", s.handleTranscribeInfo)
 	apiMux.HandleFunc("POST /api/transcribe", s.handleTranscribe)

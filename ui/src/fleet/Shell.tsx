@@ -5,6 +5,8 @@ import { useNow } from './useNow'
 import { useAppBadge } from './useAppBadge'
 import { ConsoleShell } from './ConsoleShell'
 import { MobileShell } from './MobileShell'
+import { UpdateNotice } from './UpdateNotice'
+import { useBuildNotice } from './useBuildNotice'
 import { useSuperLanding } from './superHome'
 import '../theme/mocha.css'
 import './fleet.css'
@@ -18,6 +20,12 @@ export function Shell() {
   const isDesktop = useIsDesktop()
   const mode = useMode()
   useSuperLanding(mode, hasSnapshot, runs, !isDesktop)
+  const update = useBuildNotice(connected)
   const Layout = isDesktop ? ConsoleShell : MobileShell
-  return <Layout runs={runs} connected={connected} hasSnapshot={hasSnapshot} now={now} mode={mode} />
+  return (
+    <>
+      <Layout runs={runs} connected={connected} hasSnapshot={hasSnapshot} now={now} mode={mode} />
+      <UpdateNotice build={update.build} onDismiss={update.dismiss} />
+    </>
+  )
 }

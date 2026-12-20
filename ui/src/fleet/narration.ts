@@ -36,6 +36,13 @@ interface Run {
   release: (() => void) | null
 }
 
+const speaking = new Set<NarrationPlayer>()
+
+/** Whether any run's narration is loading or playing right now. */
+export function isNarrating(): boolean {
+  return speaking.size > 0
+}
+
 /** Plays one assistant message at a time from object URLs on a single shared audio element. */
 export class NarrationPlayer {
   readonly runId: string
@@ -130,6 +137,8 @@ export class NarrationPlayer {
   private set(next: NarrationState): void {
     if (next === this.state || (next.phase === 'idle' && this.state.phase === 'idle')) return
     this.state = next
+    if (next.phase === 'loading' || next.phase === 'playing') speaking.add(this)
+    else speaking.delete(this)
     for (const fn of [...this.listeners]) fn()
   }
 

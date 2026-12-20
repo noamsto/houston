@@ -15,6 +15,8 @@ const NEW_REPLY: Tone[] = [{ hz: 740, seconds: 0.06 }]
 // Three beats, higher than anything else: the one cue that asks for the driver.
 const NEEDS_YOU: Tone[] = [{ hz: 988, seconds: 0.12 }, { hz: 740, seconds: 0.12 }, { hz: 988, seconds: 0.16 }]
 const OFFLINE: Tone[] = [{ hz: 440, seconds: 0.1 }, { hz: 330, seconds: 0.16 }]
+// Two rising notes: a new build is live.
+const UPDATED: Tone[] = [{ hz: 587, seconds: 0.08 }, { hz: 880, seconds: 0.12 }]
 const ERROR: Tone[] = [{ hz: 220, seconds: 0.25 }]
 /** Gap between the tones of one cue. */
 const GAP = 0.03
@@ -121,6 +123,11 @@ export function cueNeedsYou(): void {
 /** The run stream dropped. */
 export function cueOffline(): void {
   play(...OFFLINE)
+}
+
+/** Houston was updated to a new build. */
+export function cueUpdated(): void {
+  play(...UPDATED)
 }
 
 /** A send or a narration failed. */
