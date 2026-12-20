@@ -288,3 +288,7 @@ WebKit there); they are from Apple's documented behaviour and the code, not from
 browser-side checks ran in Chromium, and the notification control and the badge are covered by
 Vitest with the APIs mocked (`NotificationsControl.test.tsx`, `useAppBadge.test.ts`,
 `presence.test.ts`, `main.test.ts`). Confirm on the phone before trusting the install path.
+
+## Update notice
+
+`GET /api/build` reports the revision houston runs (`-X .../server.buildRevision`, stamped by `flake.nix` from the flake's `shortRev`; else the Go VCS settings; else `dev`). The Nix build has no commit subject, so `subject` stays empty there. `useBuildNotice` (mounted in `Shell`, so both layouts) remembers the revision the page loaded with and re-checks on every stream reconnect and every five minutes; a different non-`dev` revision shows `UpdateNotice` (Reload and dismiss) once per revision. If any run is in Driving mode and no narration is loading or playing (`isNarrating`), it also plays the `cueUpdated` tone. The route is local only.

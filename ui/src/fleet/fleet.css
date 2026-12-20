@@ -1737,3 +1737,18 @@ button.model-chip { cursor: pointer; min-height: 32px; }
 .model-sheet-option[aria-pressed='true'] { border-color: var(--text-secondary); color: var(--text-primary, inherit); }
 .model-sheet-option:disabled { opacity: 0.5; cursor: default; }
 .model-sheet-note, .model-sheet-error { margin: 0; font-size: 13px; color: var(--text-secondary); }
+
+.update-notice {
+  position: fixed; z-index: 50; left: 8px; right: 8px; top: calc(env(safe-area-inset-top, 0px) + 8px);
+  display: flex; align-items: center; gap: 8px; max-width: 520px; margin: 0 auto;
+  padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--bg-sunken); color: var(--text); font-size: 13px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+}
+.update-notice-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.update-notice-rev { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-notice-btn {
+  flex: none; min-height: var(--tap); min-width: var(--tap); padding: 0 12px; border: 1px solid var(--line-strong);
+  border-radius: 6px; background: none; color: var(--text); font: inherit; cursor: pointer;
+}
+.update-notice-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

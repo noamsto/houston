@@ -16,6 +16,19 @@ export function loadDriving(runId: string): boolean {
   }
 }
 
+/** Whether any run on this device was left in Driving mode. */
+export function anyDriving(): boolean {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k?.startsWith(KEY) && localStorage.getItem(k) === 'true') return true
+    }
+  } catch {
+    // ignore
+  }
+  return false
+}
+
 export function saveDriving(runId: string, on: boolean): void {
   try {
     localStorage.setItem(KEY + runId, String(on))

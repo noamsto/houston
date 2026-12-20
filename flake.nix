@@ -69,6 +69,14 @@
 
             nativeBuildInputs = [pkgs.makeWrapper];
 
+            # The UI announces an update by comparing this revision. A dirty or
+            # git-less build has none and reports "dev", which never announces.
+            ldflags = let
+              rev = inputs.self.shortRev or "";
+            in lib.optionals (rev != "") [
+              "-X github.com/noamsto/houston/server.buildRevision=${rev}"
+            ];
+
             preBuild = ''
               mkdir -p ui/dist
               cp -r ${ui}/* ui/dist/
