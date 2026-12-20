@@ -77,7 +77,9 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     const f = floor ?? 0
     const on = Math.max(f * onRatio, minLevel)
     const off = Math.max(f * OFF_RATIO, minLevel)
-    if (level >= on) {
+    // Inside a turn only voice holds it open: noise, however loud, counts as quiet.
+    const nonVoice = heard && voiced === false
+    if (level >= on && !nonVoice) {
       loudSince ??= at
       quietSince = undefined
       dipSince = undefined
@@ -97,7 +99,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
       if (at - dipSince >= DIP_MS) voicedMs = 0
       return 'quiet'
     }
-    if (level >= off) {
+    if (level >= off && !nonVoice) {
       quietSince = undefined
       if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
       return 'speech'
