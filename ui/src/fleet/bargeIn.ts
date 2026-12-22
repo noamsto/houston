@@ -65,7 +65,7 @@ export function watchBargeIn(sink: BargeSink, opts: BargeOptions = {}): () => vo
         onLevel: (level, at, voiced) => {
           armedAt ??= at
           if (stopped || at - armedAt < (opts.settleMs ?? 0)) return
-          if (stopped || detector.push(level, at, voiced) !== 'speech') return
+          if (detector.push(level, at, voiced) !== 'speech') return
           stop()
           sink.onSpeech()
         },
