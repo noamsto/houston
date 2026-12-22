@@ -15,7 +15,13 @@ export const OFF_RATIO = 2
 export const MIN_LEVEL = 0.01
 /** Loud without a single dip for this long is a new steady noise (a window opened), not speech: the floor moves up to it. */
 export const RESEAT_MS = 6000
-/** The floor follows quieter frames at once and louder ones slowly: about 2 s before speech, 6 s within a turn. */
+/** The same for frames that look voiced (`voiced === true`; an unknown spectrum keeps the plain bound). A phone mic that
+ *  levels speech leaves no dips in a long sentence, so only a bound beyond any sentence (a steady tone the spectrum takes
+ *  for a voice) moves the floor. It also bounds an unbroken voiced run between the end and start levels. */
+export const VOICED_RESEAT_MS = 20000
+/** The floor follows quieter frames at once and louder ones slowly: about 2 s before speech, 6 s within a turn.
+ *  Voiced frames within a turn never pull it up: that is the owner talking, and a floor that creeps up to
+ *  the speech level counts the rest of the sentence as quiet. */
 const RISE_MS = 2000
 const RISE_IN_TURN_MS = 6000
 const FALL = 0.5
@@ -53,13 +59,15 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
   let heard = false
   let voicedMs = 0
   let dipSince: number | undefined
+  let holdSince: number | undefined
 
-  const follow = (level: number, dt: number) => {
+  const follow = (level: number, dt: number, rise: boolean) => {
     if (floor === undefined) return
     if (level < floor) {
       floor += (level - floor) * fall
       return
     }
+    if (!rise) return
     floor += (level - floor) * (1 - Math.exp(-dt / (heard ? RISE_IN_TURN_MS : RISE_MS)))
   }
 
@@ -83,8 +91,9 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
       loudSince ??= at
       quietSince = undefined
       dipSince = undefined
+      holdSince = undefined
       if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
-      if (at - loudSince >= RESEAT_MS) {
+      if (at - loudSince >= (voiced === true ? VOICED_RESEAT_MS : RESEAT_MS)) {
         floor = level
         loudSince = undefined
         return heard ? 'speech' : 'quiet'
@@ -93,7 +102,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
       return heard ? 'speech' : 'quiet'
     }
     loudSince = undefined
-    follow(level, dt)
+    follow(level, dt, !(heard && voiced === true))
     if (!heard) {
       dipSince ??= at
       if (at - dipSince >= DIP_MS) voicedMs = 0
@@ -102,8 +111,14 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     if (level >= off && !nonVoice) {
       quietSince = undefined
       if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
+      if (voiced !== true) return 'speech'
+      holdSince ??= at
+      if (at - holdSince < VOICED_RESEAT_MS) return 'speech'
+      floor = level
+      holdSince = undefined
       return 'speech'
     }
+    holdSince = undefined
     quietSince ??= at
     return at - quietSince >= opts.endSilenceMs ? 'end' : 'speech'
   }
