@@ -15,10 +15,9 @@ export const OFF_RATIO = 2
 export const MIN_LEVEL = 0.01
 /** Loud without a single dip for this long is a new steady noise (a window opened), not speech: the floor moves up to it. */
 export const RESEAT_MS = 6000
-/** The same for frames that look voiced (`voiced === true`; an unknown spectrum keeps the plain bound): a long sentence on a
- *  phone mic that levels speech has no dips either, so only a bound beyond any sentence (a steady tone the spectrum takes for
- *  a voice) reseats the floor, never mid-sentence. The same bound applies to voiced frames that stay between the end and
- *  start levels without a louder or quieter frame. */
+/** The same for frames that look voiced (`voiced === true`; an unknown spectrum keeps the plain bound). A phone mic that
+ *  levels speech leaves no dips in a long sentence, so only a bound beyond any sentence (a steady tone the spectrum takes
+ *  for a voice) moves the floor. It also bounds an unbroken voiced run between the end and start levels. */
 export const VOICED_RESEAT_MS = 20000
 /** The floor follows quieter frames at once and louder ones slowly: about 2 s before speech, 6 s within a turn.
  *  Voiced frames within a turn never pull it up: that is the owner talking, and a floor that creeps up to
@@ -112,7 +111,6 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
     if (level >= off && !nonVoice) {
       quietSince = undefined
       if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
-      // Voiced frames here never raise the floor (it is the owner talking), so a steady one would hold the turn open for good.
       if (voiced !== true) return 'speech'
       holdSince ??= at
       if (at - holdSince < VOICED_RESEAT_MS) return 'speech'
