@@ -15,7 +15,12 @@ export const OFF_RATIO = 2
 export const MIN_LEVEL = 0.01
 /** Loud without a single dip for this long is a new steady noise (a window opened), not speech: the floor moves up to it. */
 export const RESEAT_MS = 6000
-/** The floor follows quieter frames at once and louder ones slowly: about 2 s before speech, 6 s within a turn. */
+/** The same for frames that look voiced: a long sentence on a phone mic that levels speech has no dips either, so only a
+ *  bound beyond any sentence (a steady tone the spectrum takes for a voice) reseats the floor, never mid-sentence. */
+export const VOICED_RESEAT_MS = 20000
+/** The floor follows quieter frames at once and louder ones slowly: about 2 s before speech, 6 s within a turn.
+ *  Voiced frames within a turn never pull it up: that is the owner talking, and a floor that creeps up to
+ *  the speech level counts the rest of the sentence as quiet. */
 const RISE_MS = 2000
 const RISE_IN_TURN_MS = 6000
 const FALL = 0.5
@@ -54,12 +59,13 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
   let voicedMs = 0
   let dipSince: number | undefined
 
-  const follow = (level: number, dt: number) => {
+  const follow = (level: number, dt: number, rise: boolean) => {
     if (floor === undefined) return
     if (level < floor) {
       floor += (level - floor) * fall
       return
     }
+    if (!rise) return
     floor += (level - floor) * (1 - Math.exp(-dt / (heard ? RISE_IN_TURN_MS : RISE_MS)))
   }
 
@@ -84,7 +90,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
       quietSince = undefined
       dipSince = undefined
       if (voiced !== false) voicedMs += Math.min(dt, MAX_FRAME_MS)
-      if (at - loudSince >= RESEAT_MS) {
+      if (at - loudSince >= (voiced === true ? VOICED_RESEAT_MS : RESEAT_MS)) {
         floor = level
         loudSince = undefined
         return heard ? 'speech' : 'quiet'
@@ -93,7 +99,7 @@ export function createTurnDetector(opts: { endSilenceMs: number; floor?: number;
       return heard ? 'speech' : 'quiet'
     }
     loudSince = undefined
-    follow(level, dt)
+    follow(level, dt, !(heard && voiced === true))
     if (!heard) {
       dipSince ??= at
       if (at - dipSince >= DIP_MS) voicedMs = 0

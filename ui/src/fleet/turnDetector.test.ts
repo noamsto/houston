@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CALIBRATE_MS, createTurnDetector, MIN_SPEECH_MS, type TurnEvent } from './turnDetector'
+import { CALIBRATE_MS, createTurnDetector, MIN_SPEECH_MS, RESEAT_MS, type TurnEvent, VOICED_RESEAT_MS } from './turnDetector'
 
 const FRAME = 50
 const NOISE = 0.02
@@ -158,5 +158,46 @@ describe('createTurnDetector', () => {
     let at = feed(d, NOISE, 1000, 0).at
     at = feed(d, SPEECH, 1000, at).at
     expect(feed(d, SPEECH, 1900, at).events).not.toContain('end')
+  })
+
+  // Invariant: voiced speech is never counted as quiet, so a pause shorter than endSilenceMs
+  // inside it never ends the turn, however long the sentence has run.
+  describe('voiced speech is never counted as quiet', () => {
+    /** Voiced frames at `level` for `ms`, a little jitter on top so no two are alike. */
+    const speak = (d: ReturnType<typeof createTurnDetector>, level: number, ms: number, at: number) => {
+      const events: TurnEvent[] = []
+      for (let t = 0; t < ms; t += FRAME) events.push(d.push(level * (1 + 0.1 * Math.sin(t)), at + t, true))
+      return { events, at: at + ms }
+    }
+
+    it('keeps a long unbroken sentence and the pause inside it in one turn', () => {
+      const d = createTurnDetector({ endSilenceMs: 1500 })
+      const at = feed(d, NOISE, 1000, 0).at
+      // Every frame well above the floor for longer than RESEAT_MS: a phone mic that levels speech leaves no dips.
+      const run = speak(d, 0.12, RESEAT_MS + 1000, at)
+      // A hesitation, then the rest of the sentence at the same level.
+      const pause = feed(d, NOISE, 1000, run.at)
+      const rest = speak(d, 0.12, 4000, pause.at)
+      expect([...run.events, ...pause.events, ...rest.events]).not.toContain('end')
+    })
+
+    it('keeps speech that trails off softer than it began', () => {
+      const d = createTurnDetector({ endSilenceMs: 1500 })
+      let at = feed(d, NOISE, 1000, 0).at
+      at = speak(d, 0.2, 1000, at).at
+      // Above the end threshold (2x the floor) but under the start one (3x), for longer than the floor takes to follow it.
+      const soft = speak(d, NOISE * 2.5, 20000, at)
+      expect(soft.events).not.toContain('end')
+    })
+
+    it('still ends on steady voice-like noise, after a bound longer than any sentence', () => {
+      const d = createTurnDetector({ endSilenceMs: 1500 })
+      let at = feed(d, NOISE, 1000, 0).at
+      at = speak(d, 0.2, 1000, at).at
+      // A steady tone the spectrum calls voiced: no dips, no change, nobody speaking.
+      const events: TurnEvent[] = []
+      for (let t = 0; t < VOICED_RESEAT_MS + 5000; t += FRAME) events.push(d.push(0.1, at + t, true))
+      expect(events).toContain('end')
+    })
   })
 })
