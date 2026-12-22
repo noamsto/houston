@@ -18,6 +18,8 @@ interface DrivingViewProps {
   /** ChatTab's gate: the super, non-peer run with a live terminal. */
   voiceOn: boolean
   latest: AssistantItem | null
+  /** The reply narration is on, shown instead of `latest` so it can be followed. */
+  reading: AssistantItem | null
   /** A live dialog a transcript must not be typed into (see `answerBlocksTalk`). */
   talkBlocked: boolean
   onSend: (text: string) => Promise<string | null>
@@ -58,7 +60,7 @@ function DriveDialog({ onExit, children }: { onExit: () => void; children: React
  *  reflow: a status band, the reply (the only scrolling zone) and a dock of one
  *  action row over one big hold-to-talk button. It renders the same
  *  `useVoiceTalk` machine the composer uses, over its own controls. */
-export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, talkBlocked, onSend, onHold, onExit, connected, handsFree, queued }: DrivingViewProps) {
+export function DrivingView({ run, narration, narrationEnabled, narrationKnown, voiceOn, latest, reading, talkBlocked, onSend, onHold, onExit, connected, handsFree, queued }: DrivingViewProps) {
   // The phone is propped up in a car: it must not sleep while the mode is on.
   useWakeLock(voiceOn)
   const talk = useVoiceTalk({ run, narration, narrationEnabled, questionMode: talkBlocked, enabled: voiceOn, onSend, onHold, mode: DRIVING_VOICE_MODE, conversationDefault: handsFree })
@@ -71,6 +73,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
   const saved = useSyncExternalStore(dictation.subscribeStore, dictation.getSnapshot).pending
   const online = useOnline(connected)
   const phase = narration.state.phase
+  const shown = reading ?? latest
   const questionKind = run.question?.kind
   const background = run.background?.length ?? 0
   const workingFor = useWorkingClock(run.state, run.since)
@@ -168,7 +171,7 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
             {stage === 'grace' && <p className="drive-note">Tap the text to hold it</p>}
             {mechanics.error && <p className="drive-error" role="alert">{mechanics.error}</p>}
           </>
-        ) : latest ? latest.text : <p className="drive-waiting">Waiting for a reply…</p>}
+        ) : shown ? <span data-speech-id={shown.id}>{shown.text}</span> : <p className="drive-waiting">Waiting for a reply…</p>}
       </div>
 
       <div className="drive-row" role="group" aria-label={row === 'saved' ? `Saved dictation for ${clipName}` : 'Actions'}>
@@ -179,14 +182,14 @@ export function DrivingView({ run, narration, narrationEnabled, narrationKnown, 
           {button('Discard', () => void dictation.discardPending(clip.id), { title: `Discard the saved dictation for ${clipName}` })}
         </>}
         {row === 'narration-error' && <>
-          {button(soundOff ? 'Tap to turn sound on' : 'Replay', () => { if (latest) narration.play(latest) }, { disabled: !latest })}
+          {button(soundOff ? 'Tap to turn sound on' : 'Replay', () => { if (shown) narration.play(shown) }, { disabled: !shown })}
           {button('Dismiss', narration.stop)}
         </>}
         {row === 'speaking' && <>{button('Pause', narration.pause)}{button('Stop', narration.stop)}</>}
         {row === 'paused' && <>{button('Resume', narration.resume)}{button('Stop', narration.stop)}</>}
         {/* Without a Gemini key `narration.play` returns at once, so the button would do nothing
             at all — the owner gets no signal that replies will not be spoken. */}
-        {row === 'idle' && button('Replay', () => { if (latest) narration.play(latest) }, { disabled: !narrationEnabled || !latest })}
+        {row === 'idle' && button('Replay', () => { if (shown) narration.play(shown) }, { disabled: !narrationEnabled || !shown })}
       </div>
 
       {converse.on ? (

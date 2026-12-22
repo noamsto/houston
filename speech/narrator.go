@@ -19,9 +19,11 @@ var (
 
 // Clip is one spoken part of a reply. Parts, Truncated and ETag describe the
 // whole reply as it reads now; WAV is nil and Timing is zero when NotModified.
-// Parts is the served count of parts, which may exceed MaxParts.
+// Parts is the served count of parts, which may exceed MaxParts. Text is the
+// part's words before the pronunciation list, set even when NotModified.
 type Clip struct {
 	WAV         []byte
+	Text        string
 	Parts       int
 	Truncated   bool
 	ETag        string
@@ -189,6 +191,7 @@ func (n *Narrator) Clip(ctx context.Context, text string, part int, ifNoneMatch 
 	spoken := n.lex.Apply(parts[part])
 	key := Key(n.model, n.voice, Style, spoken)
 	clip := Clip{
+		Text:      parts[part],
 		Parts:     len(parts),
 		Truncated: truncated,
 		ETag:      `"` + Key(key, strconv.Itoa(len(parts)), strconv.FormatBool(truncated))[:32] + `"`,

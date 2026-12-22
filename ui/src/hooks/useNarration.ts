@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { interimCandidates, listenCandidates, NarrationPlayer, QUIET_MS, WORKING_STATES } from '../fleet/narration'
-import type { NarrationState } from '../fleet/narration'
+import type { NarrationState, SpeechPosition } from '../fleet/narration'
 import type { AssistantItem, ChatItem } from '../fleet/chatModel'
 
 // Run state and chat chunks arrive on two streams; a text block only turns into
@@ -39,6 +39,8 @@ interface Narration {
   skip: () => void
   /** Replies queued behind the current one. */
   waiting: number
+  /** Where the clip being read is; stable for one run. */
+  position: () => SpeechPosition | null
   /** Unlocks audio inside the caller's gesture; the browser only lets a tap start playback. */
   prime: () => void
 }
@@ -276,5 +278,5 @@ export function useNarration({ enabled, runId, handoff, epoch, items, liveIds, r
     setListeningState(true)
   }
 
-  return { state, play, stop, listening, toggleListen, interrupt: stop, pause: () => player.pause(), resume: () => player.resume(), skip, waiting, prime: () => player.prime() }
+  return { state, play, stop, listening, toggleListen, interrupt: stop, pause: () => player.pause(), resume: () => player.resume(), skip, waiting, position: player.position, prime: () => player.prime() }
 }

@@ -38,6 +38,7 @@ import { useRunMedia } from './useRunMedia'
 import { QuestionCard } from './QuestionCard'
 import { RunQuestion, RunStatusStrip } from './RunStatusStrip'
 import { useVoiceTalk, type VoiceTalkProps } from './useVoiceTalk'
+import { useSpeechHighlight } from './useSpeechHighlight'
 import { primeVoiceCues } from './voiceCues'
 
 const REVEAL_TICKS = 16
@@ -691,6 +692,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   const [handsFree, setHandsFree] = useState(false)
   const [hold, setHold] = useState(false)
   const narration = useNarration({ enabled: narrationOn, runId: run.id, handoff: run.continued_from, epoch, items, liveIds, runState: run.state, hold, forced: drivingOn })
+  const { stopFollowing } = useSpeechHighlight(narration.state, narration.position)
   const drivingToggle = useRef<HTMLButtonElement>(null)
   // Only the exit path owes the keyboard its place back; a persisted reopen never had it.
   const restoreFocus = useRef(false)
@@ -728,6 +730,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
     }
     return null
   }, [items])
+  const reading = items.find((i): i is AssistantItem => i.kind === 'assistant' && i.id === narration.state.id) ?? null
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set())
   const markRevealed = (id: string) => setRevealedIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
   const [revealVersion, setRevealVersion] = useState(0)
@@ -788,8 +791,9 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
     if (!el) return
     const target = ownerJumpTarget(ownerMessageTops(el), el.scrollTop, jump)
     if (target === null) return
+    stopFollowing()
     el.scrollTo({ top: target, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
-  }, [scroller])
+  }, [scroller, stopFollowing])
 
   // Alt+↑/↓ steps between the owner's messages, Alt+Shift+↑ jumps to the latest one.
   useEffect(() => {
@@ -815,6 +819,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
   const handleSend = async (text: string, opts?: SendOpts) => {
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`
     // The owner's own message is always shown, even when they had scrolled up.
+    stopFollowing()
     scrollToLatest()
     setPending((p) => [...p, { localId, text, sentAt: Date.now(), anchorTs: newestTs(updates), epoch: epoch ?? '' }])
     const err = await sendText({ kind: 'run', id: run.id }, text, opts)
@@ -873,6 +878,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
     const card = Array.from(el.querySelectorAll<HTMLElement>('.chat-question')).find((c) => c.dataset.id === modeQuestionId)
     if (!card) return
     align.current.left--
+    stopFollowing()
     el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top
     onScroll()
     // onScroll is recreated each render; only a new question or layout bump should re-align.
@@ -950,7 +956,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
       {drivingOn ? (
         // `drivingOn` swaps the composer for the overlay, which `talkBlocked` covers from
         // the run's data (the wizard the mode unmounts cannot report itself any more).
-        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} handsFree={handsFree} queued={reconciled.bubbles.filter((b) => b.state === 'queued').length} />
+        <DrivingView run={run} narration={narration} narrationEnabled={narrationOn} narrationKnown={speech !== null} voiceOn={voiceOn} latest={latest} reading={reading} talkBlocked={talkBlocked} onSend={handleSend} onHold={setHold} onExit={() => setDrivingMode(false)} connected={streamConnected} handsFree={handsFree} queued={reconciled.bubbles.filter((b) => b.state === 'queued').length} />
       ) : (
         <>
           {run.continued_from && !stitched && (
@@ -1018,7 +1024,7 @@ export function ChatTab({ run, now, streamConnected = true }: { run: Run; now: n
 
             <div className={`chat-jump-bar${stuck || composing ? ' chat-jump-bar--rest' : ''}`}>
               {!stuck && (
-                <button type="button" className="chat-latest" onClick={scrollToLatest}>
+                <button type="button" className="chat-latest" onClick={() => { stopFollowing(); scrollToLatest() }}>
                   ↓ Latest
                 </button>
               )}

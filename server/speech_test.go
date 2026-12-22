@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -668,3 +669,23 @@ func (l *lockedBuffer) String() string {
 }
 
 func itoa(n uint64) string { return strconv.FormatUint(n, 10) }
+
+func TestSpeechTextHeader(t *testing.T) {
+	spoken := "Hi there, שלום."
+	f := newFakeChat(0)
+	seq := addChunk(f, "agent_message_chunk", "m1", spoken)
+	s := newSpeechServer(t, &speechUpstream{}, f, chatSID)
+	query := "epoch=" + chatEpoch + "&seq=" + strconv.FormatUint(seq, 10)
+
+	rec := doSpeech(t, s, query)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %q, want 200", rec.Code, rec.Body.String())
+	}
+	cached := doSpeech(t, s, query, "If-None-Match", rec.Header().Get("ETag"))
+	for name, r := range map[string]*httptest.ResponseRecorder{"200": rec, "304": cached} {
+		got, err := url.PathUnescape(r.Header().Get("X-Houston-Speech-Text"))
+		if err != nil || got != spoken {
+			t.Errorf("%s text = %q (%v), want %q", name, got, err, spoken)
+		}
+	}
+}

@@ -73,6 +73,7 @@ function narration(p: Partial<ReturnType<typeof useNarration>> = {}): ReturnType
     resume: vi.fn(),
     skip: vi.fn(),
     waiting: 0,
+    position: () => null,
     prime: vi.fn(),
     ...p,
   }

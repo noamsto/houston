@@ -2410,6 +2410,28 @@ describe('narration', () => {
     expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy()
   })
 
+  it('highlights the word being read and clears it on Stop', async () => {
+    const marked = new Map<string, { range: Range }>()
+    vi.stubGlobal('Highlight', class {
+      range: Range
+      constructor(range: Range) {
+        this.range = range
+      }
+    })
+    vi.stubGlobal('CSS', { highlights: marked })
+    speech.enabled = true
+    speech.part.mockResolvedValue({ ...clip(), text: 'the answer' })
+    await renderReady({}, { page: page('e1', reply) })
+    await screen.findByText('the answer')
+    Object.assign(FakeAudio.prototype, { duration: 2, currentTime: 0 })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+    await waitFor(() => expect(marked.get('narration')?.range.toString()).toBe('the'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(marked.size).toBe(0)
+  })
+
   it('shows a failed clip as an alert next to the bubble', async () => {
     speech.enabled = true
     speech.part.mockResolvedValue({ ok: false, error: 'upstream down' })

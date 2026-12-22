@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ import (
 )
 
 const speechWindow = 100
+
+// maxSpeechTextHeader keeps the response headers within what proxies accept; a
+// part's text past it is left out and the client highlights nothing.
+const maxSpeechTextHeader = 8000
 
 // foldAssistantMessage returns the text of the assistant message whose first
 // chunk has the given seq; a later chunk of a message is not a start. updates
@@ -178,6 +183,9 @@ func (s *Server) handleRunChatSpeech(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("ETag", clip.ETag)
 	h.Set("Cache-Control", "private, no-cache")
+	if text := url.PathEscape(clip.Text); len(text) <= maxSpeechTextHeader {
+		h.Set("X-Houston-Speech-Text", text)
+	}
 	if clip.NotModified {
 		w.WriteHeader(http.StatusNotModified)
 		return
