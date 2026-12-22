@@ -48,6 +48,9 @@ function maskSource(text: string): string {
 /** Longer than any id or hash; past it the pattern below would backtrack badly. */
 const MAX_ID_LENGTH = 64
 
+/** From a word's first letter or number to its last, with the marks on it. */
+const LETTERS = /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?\p{M}*/u
+
 /** The form of a screen word as the voice says it, or null when it never does. */
 function screenNorm(word: string): string | null {
   if (/https?:\/\//i.test(word)) return null
@@ -92,8 +95,11 @@ export function screenWords(root: Element): ScreenWord[] {
   for (const m of source.matchAll(/\S+/g)) {
     const norm = screenNorm(m[0])
     if (norm === null) continue
-    const start = locate(m.index)
-    const last = locate(m.index + m[0].length - 1)
+    // A symbol such as ™ is a word to the voice yet holds no letter: mark it whole.
+    const letters = LETTERS.exec(m[0])
+    const from = m.index + (letters?.index ?? 0)
+    const start = locate(from)
+    const last = locate(from + (letters?.[0] ?? m[0]).length - 1)
     words.push({ norm, start, end: { node: last.node, offset: last.offset + 1 } })
   }
   return words

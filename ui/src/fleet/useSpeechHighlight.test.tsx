@@ -3,11 +3,50 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NarrationState, SpeechPosition } from './narration'
 import { useSpeechHighlight } from './useSpeechHighlight'
 
-const marked = new Map<string, { range: Range }>()
+// Paints as WebKit did before 3de673d8e1: a block is redrawn only when something
+// invalidates it, and replacing a registered name invalidates nothing.
+const dirty = new Set<Element>()
+const pixels = new Map<Element, string[]>()
+const invalidate = (ranges: Iterable<Range>) => {
+  for (const r of ranges) dirty.add(r.startContainer.parentElement!)
+}
+class FakeHighlight extends Set<Range> {
+  constructor(...ranges: Range[]) {
+    super()
+    for (const r of ranges) this.add(r)
+  }
+  add(range: Range) {
+    invalidate([range])
+    return super.add(range)
+  }
+  clear() {
+    invalidate(this)
+    super.clear()
+  }
+}
+class FakeRegistry extends Map<string, Set<Range>> {
+  set(name: string, highlight: Set<Range>) {
+    if (!this.has(name)) invalidate(highlight)
+    return super.set(name, highlight)
+  }
+  delete(name: string) {
+    invalidate(this.get(name) ?? [])
+    return super.delete(name)
+  }
+}
+const marked = new FakeRegistry()
+const lit = () => {
+  for (const block of dirty) {
+    const ranges = [...(marked.get('narration') ?? [])]
+    pixels.set(block, ranges.filter((r) => r.startContainer.parentElement === block).map(String))
+  }
+  dirty.clear()
+  return [...pixels.values()].flat()
+}
 let scroller: HTMLElement
 let at: SpeechPosition | null
 const position = () => at
-const word = () => marked.get('narration')?.range.toString()
+const word = () => [...(marked.get('narration') ?? [])][0]?.toString()
 
 const playing: NarrationState = { id: 'a1', phase: 'playing' }
 const clip = (extra: Partial<SpeechPosition> = {}): SpeechPosition => ({
@@ -21,12 +60,9 @@ const advance = (next: SpeechPosition | null) => {
 beforeEach(() => {
   vi.useFakeTimers()
   marked.clear()
-  vi.stubGlobal('Highlight', class {
-    range: Range
-    constructor(range: Range) {
-      this.range = range
-    }
-  })
+  dirty.clear()
+  pixels.clear()
+  vi.stubGlobal('Highlight', FakeHighlight)
   vi.stubGlobal('CSS', { highlights: marked })
   scroller = document.createElement('div')
   scroller.className = 'chat-timeline'
@@ -60,6 +96,28 @@ describe('useSpeechHighlight', () => {
     expect(word()).toBe('four')
     hook.rerender({ state: { id: null, phase: 'idle' } })
     expect(word()).toBeUndefined()
+  })
+
+  it('lights one word at most across paragraphs, pause and interrupt', () => {
+    scroller.innerHTML =
+      '<div class="chat-assistant" data-id="a1"><p>one two</p><p>three four</p></div>' +
+      '<div class="chat-assistant" data-id="b2"><p>five six</p></div>'
+    const texts = ['one two', 'three four']
+    at = clip({ texts, time: 3.9 })
+    const hook = run()
+    expect(lit()).toEqual(['two'])
+    advance(clip({ texts, part: 1 }))
+    expect(lit()).toEqual(['three'])
+    hook.rerender({ state: { id: 'a1', phase: 'paused' } })
+    expect(lit()).toEqual(['three'])
+    hook.rerender({ state: playing })
+    advance(clip({ texts, part: 1, time: 3.9 }))
+    expect(lit()).toEqual(['four'])
+    hook.rerender({ state: { id: null, phase: 'idle' } })
+    expect(lit()).toEqual([])
+    at = clip({ id: 'b2', play: 2, texts: ['five six'] })
+    hook.rerender({ state: { id: 'b2', phase: 'playing' } })
+    expect(lit()).toEqual(['five'])
   })
 
   it('clears on unmount', () => {

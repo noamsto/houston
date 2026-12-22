@@ -2411,13 +2411,8 @@ describe('narration', () => {
   })
 
   it('highlights the word being read and clears it on Stop', async () => {
-    const marked = new Map<string, { range: Range }>()
-    vi.stubGlobal('Highlight', class {
-      range: Range
-      constructor(range: Range) {
-        this.range = range
-      }
-    })
+    const marked = new Map<string, Set<Range>>()
+    vi.stubGlobal('Highlight', class extends Set<Range> {})
     vi.stubGlobal('CSS', { highlights: marked })
     speech.enabled = true
     speech.part.mockResolvedValue({ ...clip(), text: 'the answer' })
@@ -2426,7 +2421,7 @@ describe('narration', () => {
     Object.assign(FakeAudio.prototype, { duration: 2, currentTime: 0 })
 
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
-    await waitFor(() => expect(marked.get('narration')?.range.toString()).toBe('the'))
+    await waitFor(() => expect([...(marked.get('narration') ?? [])].map(String)).toEqual(['the']))
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     expect(marked.size).toBe(0)
