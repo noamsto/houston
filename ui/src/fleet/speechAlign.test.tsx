@@ -86,6 +86,21 @@ describe('speech to screen mapping', () => {
     expect(got).toEqual(['see', 'at', 'now'])
   })
 
+  it.each([
+    ['quotes and punctuation', () => plain('"התחילה", החדש. (go)!'), ['התחילה', 'החדש', 'go']],
+    ['vowel points on the last letter', () => plain('«שָׁלוֹםָ».'), ['שָׁלוֹםָ']],
+    ['punctuation in another text node', () => markdown('**done**. Next'), ['done', 'Next']],
+    ['a symbol with no letter', () => plain('™.'), ['™.']],
+  ])('marks only the letters of a word: %s', (_, make, expected) => {
+    const marked = screenWords(make()).map((w) => {
+      const range = document.createRange()
+      range.setStart(w.start.node, w.start.offset)
+      range.setEnd(w.end.node, w.end.offset)
+      return range.toString()
+    })
+    expect(marked).toEqual(expected)
+  })
+
   it('holds the previous word through words that are not on screen', () => {
     expect(follow(plain('Meet at 14:45 today'), 'Meet at a quarter to three in the afternoon today')).toEqual(
       ['meet', 'at', 'at', 'at', 'at', 'at', 'at', 'at', 'at', 'today'],

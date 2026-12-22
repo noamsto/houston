@@ -29,10 +29,26 @@ export function useSpeechHighlight(state: NarrationState, position: () => Speech
   const mapped = useRef<Mapped | null>(null)
   const last = useRef<NarrationState>({ id: null, phase: 'idle' })
 
+  const highlight = useRef<Highlight | null>(null)
+
+  // One Highlight, mutated: WebKit can skip repainting one replaced by name, which
+  // leaves its word lit. `clear` and `add` repaint their own ranges.
+  const mark = useCallback((range: Range | null) => {
+    if (!supported()) return
+    const marks = (highlight.current ??= new Highlight())
+    marks.clear()
+    if (!range) {
+      CSS.highlights.delete(HIGHLIGHT)
+      return
+    }
+    marks.add(range)
+    if (CSS.highlights.get(HIGHLIGHT) !== marks) CSS.highlights.set(HIGHLIGHT, marks)
+  }, [])
+
   const clear = useCallback(() => {
     mapped.current = null
-    if (supported()) CSS.highlights.delete(HIGHLIGHT)
-  }, [])
+    mark(null)
+  }, [mark])
 
   const stopFollowing = useCallback(() => {
     following.current = false
@@ -79,14 +95,11 @@ export function useSpeechHighlight(state: NarrationState, position: () => Speech
       const word = m.words[index]
       if (index === m.shown) return
       m.shown = index
-      if (!word) {
-        CSS.highlights.delete(HIGHLIGHT)
-        return
-      }
+      if (!word) return mark(null)
       const range = document.createRange()
       range.setStart(word.start.node, word.start.offset)
       range.setEnd(word.end.node, word.end.offset)
-      CSS.highlights.set(HIGHLIGHT, new Highlight(range))
+      mark(range)
 
       const scroller = root.closest(SCROLLERS)
       if (!scroller || !following.current) return
@@ -97,7 +110,7 @@ export function useSpeechHighlight(state: NarrationState, position: () => Speech
     tick()
     const timer = setInterval(tick, TICK_MS)
     return () => clearInterval(timer)
-  }, [id, phase, position, clear])
+  }, [id, phase, position, clear, mark])
 
   useEffect(() => clear, [clear])
 
