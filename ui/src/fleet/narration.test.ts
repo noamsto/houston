@@ -659,3 +659,35 @@ describe('listenCandidates', () => {
   })
 })
 
+
+describe('NarrationPlayer.position', () => {
+  const spoken = (text: string, parts = 1): SpeechPart => ({ ok: true, blob: new Blob(['wav']), parts, truncated: false, text })
+
+  it('reports the part, the texts so far and the audio time while a clip plays', async () => {
+    fetchPart.mockResolvedValueOnce(spoken('one two', 2)).mockResolvedValueOnce(spoken('three', 2))
+    const p = new NarrationPlayer('r1')
+    expect(p.position()).toBeNull()
+    void p.play(ref('m1'))
+    await vi.waitFor(() => expect(audio().playCalls).toBe(1))
+    Object.assign(audio(), { duration: 3, currentTime: 1 })
+    expect(p.position()).toEqual({ id: 'm1', play: 1, part: 0, texts: ['one two'], time: 1, duration: 3, silences: [] })
+    audio().fire('ended')
+    await vi.waitFor(() => expect(p.position()?.part).toBe(1))
+    expect(p.position()?.texts).toEqual(['one two', 'three'])
+    p.stop()
+    expect(p.position()).toBeNull()
+  })
+
+  it('is null until the duration is known, and counts a replay', async () => {
+    fetchPart.mockResolvedValue(spoken('one'))
+    const p = new NarrationPlayer('r1')
+    void p.play(ref('m1'))
+    await vi.waitFor(() => expect(audio().playCalls).toBe(1))
+    Object.assign(audio(), { duration: NaN, currentTime: 0 })
+    expect(p.position()).toBeNull()
+    void p.play(ref('m1'))
+    await vi.waitFor(() => expect(audio().playCalls).toBe(2))
+    Object.assign(audio(), { duration: 1 })
+    expect(p.position()?.play).toBe(2)
+  })
+})

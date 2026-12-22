@@ -1,7 +1,7 @@
 /** The narrator voice's grammatical gender (Hebrew needs it). */
 export type VoiceGender = 'f' | 'm'
 
-export type SpeechPart = { ok: true; blob: Blob; parts: number; truncated: boolean } | { ok: false; error: string }
+export type SpeechPart = { ok: true; blob: Blob; parts: number; truncated: boolean; text?: string } | { ok: false; error: string }
 
 export interface SpeechPartMeta {
   parts: number
@@ -55,6 +55,16 @@ function partCount(header: string | null): number {
   return Number.isInteger(n) && n >= 1 ? n : 1
 }
 
+/** The part's words, percent-encoded by the server; absent when it sent none. */
+function spokenText(header: string | null): string | undefined {
+  if (!header) return undefined
+  try {
+    return decodeURIComponent(header)
+  } catch {
+    return undefined
+  }
+}
+
 /** One spoken part of an assistant message; `parts` is the count the server reported for this response. */
 export async function fetchSpeechPart(
   runId: string,
@@ -80,7 +90,8 @@ export async function fetchSpeechPart(
     const parts = partCount(res.headers.get('X-Houston-Speech-Parts'))
     const truncated = res.headers.get('X-Houston-Speech-Truncated') === '1'
     onMeta?.({ parts, truncated })
-    return { ok: true, blob: await res.blob(), parts, truncated }
+    const text = spokenText(res.headers.get('X-Houston-Speech-Text'))
+    return { ok: true, blob: await res.blob(), parts, truncated, ...(text !== undefined && { text }) }
   } catch {
     return { ok: false, error: 'narration unavailable' }
   } finally {

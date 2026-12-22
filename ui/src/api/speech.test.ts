@@ -104,6 +104,15 @@ describe('fetchSpeechPart', () => {
     await expect(fetchSpeechPart('r', 'e', 1, 0)).resolves.toMatchObject({ ok: true, truncated: false })
   })
 
+  it.each([
+    [encodeURIComponent('שלום world'), 'שלום world'],
+    ['%E0%A4%A', undefined],
+  ])('decodes the spoken text header %s, and keeps the audio when it cannot', async (header, text) => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(200, '', { 'X-Houston-Speech-Text': header }))))
+    const got = await fetchSpeechPart('r', 'e', 1, 0)
+    expect(got.ok && got.text).toBe(text)
+  })
+
   it('reports the trimmed response text of a non-2xx', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response(502, '  upstream down\n', { 'Content-Type': 'text/plain; charset=utf-8' }))))
 

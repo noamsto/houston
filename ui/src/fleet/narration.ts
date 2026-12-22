@@ -1,5 +1,6 @@
 import { fetchSpeechPart } from '../api/speech'
 import type { AssistantItem, ChatItem } from './chatModel'
+import { pausesIn } from './speechTiming'
 
 /** Run states in which a turn is still in progress. */
 export const WORKING_STATES: ReadonlySet<string> = new Set(['thinking', 'running', 'compacting'])
@@ -9,6 +10,19 @@ export type NarrationState = {
   phase: 'idle' | 'loading' | 'playing' | 'paused' | 'error'
   error?: string
   truncated?: boolean
+}
+
+/** Where playback is inside the message being read. */
+export interface SpeechPosition {
+  id: string
+  /** Counts `play` calls, so a replay of one message is told apart. */
+  play: number
+  part: number
+  /** The spoken text of each part up to this one; '' where the server sent none. */
+  texts: readonly string[]
+  time: number
+  duration: number
+  silences: [number, number][]
 }
 
 export interface MessageRef {
@@ -34,6 +48,12 @@ interface Run {
   truncated: boolean
   /** Set while `narrate` waits at the pause gate. */
   release: (() => void) | null
+  id: string
+  play: number
+  part: number
+  texts: string[]
+  /** The loaded clip's length and pauses; null when it could not be read. */
+  clip: ReturnType<typeof pausesIn>
 }
 
 const speaking = new Set<NarrationPlayer>()
@@ -50,6 +70,7 @@ export class NarrationPlayer {
   private current: Run | null = null
   private state: NarrationState = IDLE
   private listeners = new Set<() => void>()
+  private plays = 0
 
   constructor(runId: string) {
     this.runId = runId
@@ -65,7 +86,7 @@ export class NarrationPlayer {
 
   play = (ref: MessageRef): Promise<void> => {
     this.stop()
-    const run: Run = { ctl: new AbortController(), finish: () => {}, wake: null, url: null, paused: false, playing: false, truncated: false, release: null }
+    const run: Run = { ctl: new AbortController(), finish: () => {}, wake: null, url: null, paused: false, playing: false, truncated: false, release: null, id: ref.id, play: ++this.plays, part: 0, texts: [], clip: null }
     this.current = run
     this.set({ id: ref.id, phase: 'loading' })
     return new Promise<void>((resolve) => {
@@ -107,6 +128,17 @@ export class NarrationPlayer {
   }
 
   getState = (): NarrationState => this.state
+
+  /** Null unless a clip with known spoken text has started. */
+  position = (): SpeechPosition | null => {
+    const run = this.current
+    const audio = this.audio
+    if (!run?.playing || !audio || !run.texts[run.part]) return null
+    const duration = run.clip?.duration ?? audio.duration
+    if (!Number.isFinite(duration) || duration <= 0) return null
+    const { id, play, part, texts, clip } = run
+    return { id, play, part, texts, time: audio.currentTime, duration, silences: clip?.silences ?? [] }
+  }
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn)
@@ -209,12 +241,18 @@ export class NarrationPlayer {
       parts = got.parts
       if (got.truncated) run.truncated = true
       if (part + 1 < parts) void fetchPart(part + 1)
+      // Read before the pause gate, so a stop or pause meanwhile is still honoured.
+      const clip = got.text ? await got.blob.arrayBuffer().then(pausesIn, () => null) : null
+      if (this.current !== run) return
 
       const previous = run.url
       run.url = URL.createObjectURL(got.blob)
       const audio = this.element()
       audio.src = run.url
       if (previous) URL.revokeObjectURL(previous)
+      run.part = part
+      run.texts = [...run.texts.slice(0, part), got.text ?? '']
+      run.clip = clip
       // A pause that lands while a clip loads, or between two parts, keeps the phase `paused`
       // and holds the next clip at its start until Resume.
       if (run.paused) await this.waitForResume(run)

@@ -864,6 +864,10 @@ a.run-chip.crew-feed-link::after, a.run-chip.pr.crew-feed-pr::after { content: '
 
 /* Assistant markdown. The global reset zeroes margin/padding, so block
    spacing and list indentation are restored here. */
+/* The word being read aloud (useSpeechHighlight). A literal colour: not every engine
+   resolves custom properties inside highlight pseudo-elements. */
+::highlight(narration) { background-color: rgb(203 166 247 / 45%); }
+
 .chat-md { min-width: 0; overflow-wrap: anywhere; }
 .chat-md > :first-child { margin-top: 0; }
 .chat-md > :last-child { margin-bottom: 0; }

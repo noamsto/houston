@@ -119,7 +119,7 @@ function narration(p: Partial<ReturnType<typeof useNarration>> = {}): ReturnType
   return {
     state: { id: null, phase: 'idle' },
     play: vi.fn(), stop: vi.fn(), listening: true, toggleListen: vi.fn(), interrupt: vi.fn(),
-    pause: vi.fn(), resume: vi.fn(), skip: vi.fn(), waiting: 0, prime: vi.fn(),
+    pause: vi.fn(), resume: vi.fn(), skip: vi.fn(), waiting: 0, position: () => null, prime: vi.fn(),
     ...p,
   }
 }
