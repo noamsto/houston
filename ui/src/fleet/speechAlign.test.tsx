@@ -49,6 +49,34 @@ describe('speech to screen mapping', () => {
     expect(got[got.length - 1]).toBe('go')
   })
 
+  it.each([
+    ['| a |\n|---|\n| b |\n\nThe fix is in the server.', 'A table with 1 row is in the chat. The fix is in the server.'],
+    ['```\nx\n```\n\nThis code block runs first.', 'Code block skipped. This code block runs first.'],
+  ])('keeps the stand-in for skipped content from using up screen words', (source, said) => {
+    const got = follow(markdown(source), said)
+    const words = said.split(' ').map(normalizeWord)
+    const from = said.split(' ').findIndex((w) => w === 'chat.' || w === 'skipped.') + 1
+    expect(got.slice(from)).toEqual(words.slice(from))
+  })
+
+  it.each([
+    ['rendered', () => markdown('Done.\n\n<!-- the secret note -->\n\nNow.')],
+    ['source', () => plain('Done. <!-- the secret note --> Now.')],
+  ])('leaves a comment off the %s screen words', (_, make) => {
+    expect(screenWords(make()).map((w) => w.norm)).toEqual(['done', 'now'])
+  })
+
+  it('does not let a stray backtick blank the paragraphs after it', () => {
+    const got = screenWords(plain('A stray ` tick here.\n\nAnother paragraph that is rather long, then `foo`.')).map((w) => w.norm)
+    expect(got).toContain('paragraph')
+  })
+
+  it.each([`a | b\n${'-'.repeat(20000)}x`, `${'-'.repeat(20000)}1a${'-'.repeat(20000)}z`])('stays quick on a hostile run of dashes', (source) => {
+    const started = performance.now()
+    screenWords(plain(source))
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
   it('never takes a code block language label for a word', () => {
     expect(screenWords(markdown('```bash\nls\n```\n\nThen bash it.')).map((w) => w.norm)).toEqual(['then', 'bash', 'it'])
   })

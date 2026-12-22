@@ -26,9 +26,8 @@ const spokenWords = (text: string) => text.split(/\s+/).filter(Boolean)
  *  works on the DOM directly, so playback never re-renders the message. */
 export function useSpeechHighlight(state: NarrationState, position: () => SpeechPosition | null): { stopFollowing: () => void } {
   const following = useRef(true)
-  const playRef = useRef(0)
   const mapped = useRef<Mapped | null>(null)
-  const shownId = useRef<string | null>(null)
+  const last = useRef<NarrationState>({ id: null, phase: 'idle' })
 
   const clear = useCallback(() => {
     mapped.current = null
@@ -41,8 +40,12 @@ export function useSpeechHighlight(state: NarrationState, position: () => Speech
 
   const { id, phase } = state
   useEffect(() => {
-    if (shownId.current !== id) clear()
-    shownId.current = id
+    const previous = last.current
+    last.current = { id, phase }
+    if (previous.id !== id) clear()
+    // A new play follows again from the moment it starts loading, so a scroll made
+    // while it loads still counts. Resume also loads when paused between two parts.
+    if (previous.id !== id || (phase === 'loading' && previous.phase !== 'paused')) following.current = true
     if (id === null || phase === 'idle' || phase === 'error') return clear()
     if (phase !== 'playing' || !supported()) return
 
@@ -50,10 +53,6 @@ export function useSpeechHighlight(state: NarrationState, position: () => Speech
       const at = position()
       // Between two parts there is no position: the last word stays marked.
       if (!at || at.id !== id) return
-      if (at.play !== playRef.current) {
-        playRef.current = at.play
-        following.current = true
-      }
       const quoted = id.replace(/["\\]/g, '\\$&')
       const root = document.querySelector(`.chat-assistant[data-id="${quoted}"], [data-speech-id="${quoted}"]`)
       if (!root) return clear()
@@ -109,7 +108,9 @@ export function useSpeechHighlight(state: NarrationState, position: () => Speech
       if (inScroller(e)) stopFollowing()
     }
     const key = (e: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(e.key) && !(e.target instanceof Element && e.target.closest('input, textarea, button, [contenteditable]'))) stopFollowing()
+      // Space presses a focused button; the other keys scroll from there, as after a tap on Play.
+      const typing = e.key === ' ' ? 'input, textarea, button, [contenteditable]' : 'input, textarea, [contenteditable]'
+      if (SCROLL_KEYS.has(e.key) && !(e.target instanceof Element && e.target.closest(typing))) stopFollowing()
     }
     // A mouse press on the scroller itself is its scrollbar (or a gap beside the messages).
     const press = (e: PointerEvent) => {

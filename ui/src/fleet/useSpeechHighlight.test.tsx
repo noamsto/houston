@@ -88,15 +88,30 @@ describe('useSpeechHighlight', () => {
     ['a touch drag', () => fireEvent.touchMove(scroller)],
     ['the wheel', () => fireEvent.wheel(scroller)],
     ['a scroll key', () => fireEvent.keyDown(document.body, { key: 'PageDown' })],
+    ['a scroll key on a focused button', () => {
+      const button = scroller.appendChild(document.createElement('button'))
+      fireEvent.keyDown(button, { key: 'PageDown' })
+    }],
   ])('stops following after %s, until the next play', (_, gesture) => {
-    run()
+    const hook = run()
     gesture()
     advance(clip({ time: 3.9 }))
     expect(word()).toBe('four')
     expect(scroller.scrollTop).toBe(0)
+    hook.rerender({ state: { id: 'a1', phase: 'loading' } })
+    hook.rerender({ state: playing })
     advance(clip({ play: 2, time: 3.9 }))
     advance(clip({ play: 2, time: 1.5 }))
     expect(scroller.scrollTop).toBeGreaterThan(0)
+  })
+
+  it('keeps a scroll made while the clip was still loading', () => {
+    at = null
+    const hook = renderHook(({ state }) => useSpeechHighlight(state, position), { initialProps: { state: { id: 'a1', phase: 'loading' } as NarrationState } })
+    fireEvent.touchMove(scroller)
+    hook.rerender({ state: playing })
+    advance(clip({ time: 3.9 }))
+    expect(scroller.scrollTop).toBe(0)
   })
 
   it('stops following when asked', () => {
