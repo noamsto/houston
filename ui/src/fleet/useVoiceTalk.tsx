@@ -730,6 +730,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   useEffect(() => {
     if (!watchingBarge) return
     const floor = replyPlaying ? undefined : conversation.current.floor
+    // No room floor yet (no turn measured): calibrating on silence would make any noise speech, so stay unarmed.
+    if (!replyPlaying && floor === undefined) return
     return watchBargeIn({ onSpeech: () => act.current?.barge() }, replyPlaying ? {} : { floor, settleMs: BARGE_SETTLE_MS })
   }, [watchingBarge, replyPlaying])
 
