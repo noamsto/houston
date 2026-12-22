@@ -15,6 +15,18 @@ export const BARGE_FALL = 0.01
 /** Below this nothing counts, however quiet the baseline looked. */
 export const BARGE_MIN_LEVEL = 0.02
 
+/** Pending (nothing playing): frames this soon after arming are ignored, so the tail of a clip that
+ *  just ended, or the owner's own send tone, is not taken for speech. */
+export const BARGE_SETTLE_MS = 600
+
+export interface BargeOptions {
+  /** The room's noise floor, carried from the conversation's own turns, for when nothing plays and
+   *  there is no playback to calibrate on (calibrating on silence would make any noise speech). */
+  floor?: number
+  /** Ignore the first frames after arming for this long. */
+  settleMs?: number
+}
+
 export interface BargeSink {
   /** The owner began speaking over the reply; the watcher has already stopped itself. */
   onSpeech(): void
@@ -22,8 +34,8 @@ export interface BargeSink {
 
 /** Listens for the owner's voice while a reply is read aloud. It meters an echo-cancelled microphone
  *  stream (the conversation's own, when one is held), never records it (nothing is recorded), and calibrates on the playback
- *  itself. A browser or device that cannot do this just never fires. Returns the stop function. */
-export function watchBargeIn(sink: BargeSink): () => void {
+ *  itself, or starts from `opts.floor` (the room) when nothing plays yet. A browser or device that cannot do this just never fires. Returns the stop function. */
+export function watchBargeIn(sink: BargeSink, opts: BargeOptions = {}): () => void {
   let stopped = false
   let stopMeter: (() => void) | null = null
   let stream: MediaStream | null = null
@@ -46,11 +58,14 @@ export function watchBargeIn(sink: BargeSink): () => void {
       return
     }
     stream = s
-    const detector = createTurnDetector({ endSilenceMs: Infinity, onRatio: BARGE_ON_RATIO, minSpeechMs: BARGE_MIN_SPEECH_MS, fall: BARGE_FALL, minLevel: BARGE_MIN_LEVEL })
+    const detector = createTurnDetector({ endSilenceMs: Infinity, floor: opts.floor, onRatio: BARGE_ON_RATIO, minSpeechMs: BARGE_MIN_SPEECH_MS, fall: BARGE_FALL, minLevel: BARGE_MIN_LEVEL })
+    let armedAt: number | undefined
     try {
       stopMeter = watchMicLevel(s, {
         onLevel: (level, at, voiced) => {
-          if (stopped || detector.push(level, at, voiced) !== 'speech') return
+          armedAt ??= at
+          if (stopped || at - armedAt < (opts.settleMs ?? 0)) return
+          if (detector.push(level, at, voiced) !== 'speech') return
           stop()
           sink.onSpeech()
         },

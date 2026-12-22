@@ -581,6 +581,70 @@ describe('hands-free conversation', () => {
       expect(track.stop).toHaveBeenCalled()
     })
 
+    describe('while the reply is still pending', () => {
+      /** A turn sent, so the reply is awaited with nothing playing yet. */
+      async function sentAndWaiting(n = narration()) {
+        const view = setup({ narration: n })
+        await listen()
+        await speak()
+        await tick(2100)
+        await deliver('what changed')
+        await tick(3000)
+        return view
+      }
+
+      it('opens a turn when the owner speaks before any reply speech exists', async () => {
+        const n = narration()
+        await sentAndWaiting(n)
+        expect(voice.snap.listening).toBe(false)
+        await tick(1000)
+        mic.level = SPEECH
+        await tick(700)
+        expect(voice.snap.listening).toBe(true)
+        expect(n.interrupt).toHaveBeenCalledTimes(1)
+        // Nothing had played or queued: there is no reply to replay.
+        act(() => voice.onStream?.(stream))
+        expect(screen.queryByText('Reply stopped — Replay brings it back')).toBeNull()
+      })
+
+      it('cuts a reply whose speech is still loading and keeps it replayable', async () => {
+        const n = narration({ state: { id: 'a1', phase: 'loading' } })
+        const view = await sentAndWaiting()
+        view.update({ narration: n })
+        await tick(1000)
+        mic.level = SPEECH
+        await tick(700)
+        expect(n.interrupt).toHaveBeenCalledTimes(1)
+        expect(voice.snap.listening).toBe(true)
+        view.update({ narration: { ...n, state: { id: null, phase: 'idle' } } })
+        act(() => voice.onStream?.(stream))
+        expect(screen.getByText('Reply stopped — Replay brings it back')).toBeTruthy()
+      })
+
+      it('cuts a reply queued behind nothing audible yet', async () => {
+        const n = narration({ waiting: 1 })
+        const view = await sentAndWaiting()
+        view.update({ narration: n })
+        await tick(1000)
+        mic.level = SPEECH
+        await tick(700)
+        expect(n.interrupt).toHaveBeenCalledTimes(1)
+        expect(voice.snap.listening).toBe(true)
+      })
+
+      it('does not fire on room noise, a short bump, or in the settle window', async () => {
+        const n = narration()
+        await sentAndWaiting(n)
+        await tick(1000)
+        mic.level = SPEECH
+        await tick(300)
+        mic.level = NOISE
+        await tick(5000)
+        expect(n.interrupt).not.toHaveBeenCalled()
+        expect(voice.snap.listening).toBe(false)
+      })
+    })
+
     it('keeps the stopped reply replayable when the turn turns out to be a false start', async () => {
       const n = playing()
       const view = await startPlaying(n)

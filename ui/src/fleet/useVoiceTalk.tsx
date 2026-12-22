@@ -10,7 +10,7 @@ import { useSuperName } from '../hooks/useSuperName'
 import { useTranscribeEnabled } from '../hooks/useTranscribeEnabled'
 import { useVoiceGender } from '../hooks/useVoiceGender'
 import { useWakeLock } from '../hooks/useWakeLock'
-import { watchBargeIn } from './bargeIn'
+import { BARGE_SETTLE_MS, watchBargeIn } from './bargeIn'
 import { holdMic, releaseMic } from './micSession'
 import { isNoiseTranscript } from './transcriptFilter'
 import { nameLabel } from './format'
@@ -190,6 +190,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const [converse, setConverse] = useState(conversationDefault === true)
   const [conversationReason, setConversationReason] = useState<string | null>(null)
   const [heard, setHeard] = useState(false)
+  // Mirrors `conversation.awaitingReply` for render: a sent turn's reply has not started speaking.
+  const [awaiting, setAwaiting] = useState(false)
   // The owner cut a reply off by speaking: it was dropped, and Replay is how to hear it again.
   const [interrupted, setInterrupted] = useState(false)
   // A turn the transcript filter dropped, shown briefly.
@@ -265,7 +267,10 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
       discard()
       setInterrupted(false)
       cue(cueSent)
-      if (conversation.current.live) conversation.current.awaitingReply = true
+      if (conversation.current.live) {
+        conversation.current.awaitingReply = true
+        setAwaiting(true)
+      }
       // The owner has answered a reply they paused themselves: drop it and speak what waits behind it.
       // A clip paused only for the recording was resumed by `discard`.
       if (latest.current.paused && !talkPaused) latest.current.skip()
@@ -403,6 +408,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     c.live = false
     c.ended = false
     c.awaitingReply = false
+    setAwaiting(false)
     c.quiet = false
     c.emptyTurns = 0
     stopMeter(conversation.current)
@@ -420,6 +426,7 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     const c = conversation.current
     if (!c.live) return
     c.awaitingReply = false
+    setAwaiting(false)
     c.ended = false
     if (!c.quiet) cue(cueListen)
     c.quiet = false
@@ -438,7 +445,8 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   // resumed), and the mic opens at once for the turn.
   const barge = () => {
     if (!conversation.current.live) return
-    setInterrupted(true)
+    // Nothing to replay when the reply had not started or been queued yet.
+    setInterrupted(latest.current.speaking || narration.waiting > 0)
     narration.interrupt()
     openMic()
   }
@@ -695,7 +703,11 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
   const narrationQuiet = (narrationPhase === 'idle' || narrationPhase === 'error') && narration.waiting === 0
   // The reply's speech began: the mic now waits for it to finish, not for REPLY_WAIT_MS.
   useEffect(() => {
-    if (!narrationQuiet) conversation.current.awaitingReply = false
+    if (!narrationQuiet) {
+      conversation.current.awaitingReply = false
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAwaiting(false)
+    }
   }, [narrationQuiet])
 
   // Half-duplex: the mic opens only when nothing is being recorded, transcribed, counted
@@ -707,14 +719,21 @@ export function useVoiceTalk({ run, narration, narrationEnabled, questionMode, e
     return () => clearTimeout(t)
   }, [wantMic])
 
-  // While a reply plays the mic is closed to the recorder, so a separate echo-cancelled stream
-  // listens for the owner cutting in. Only while audible: calibrating on the playback is what keeps it
-  // from counting as speech.
-  const watchingBarge = conversationOn && active && run.caps.terminal && stage === 'none' && narrationPhase === 'playing'
+  // While a reply is pending or plays the mic is closed to the recorder, so a separate echo-cancelled
+  // stream listens for the owner cutting in. Pending covers the wait after a send, the speech being
+  // fetched and the replies queued behind a clip. Playing calibrates on the playback itself, which is
+  // what keeps it from counting as speech; pending has no playback, so it starts from the room floor
+  // the conversation's own turns measured. A restart at the playing edge never lets one meet the other's baseline.
+  const replyPlaying = narrationPhase === 'playing'
+  const replyPending = narrationPhase === 'loading' || narration.waiting > 0 || awaiting
+  const watchingBarge = conversationOn && active && run.caps.terminal && stage === 'none' && (replyPlaying || replyPending)
   useEffect(() => {
     if (!watchingBarge) return
-    return watchBargeIn({ onSpeech: () => act.current?.barge() })
-  }, [watchingBarge])
+    const floor = replyPlaying ? undefined : conversation.current.floor
+    // No room floor yet (no turn measured): calibrating on silence would make any noise speech, so stay unarmed.
+    if (!replyPlaying && floor === undefined) return
+    return watchBargeIn({ onSpeech: () => act.current?.barge() }, replyPlaying ? {} : { floor, settleMs: BARGE_SETTLE_MS })
+  }, [watchingBarge, replyPlaying])
 
   // A reply queued behind the open mic, before the owner said anything, goes first: the
   // clip is dropped, narration plays, and the mic reopens after it.
