@@ -186,8 +186,17 @@ describe('createTurnDetector', () => {
       let at = feed(d, NOISE, 1000, 0).at
       at = speak(d, 0.2, 1000, at).at
       // Above the end threshold (2x the floor) but under the start one (3x), for longer than the floor takes to follow it.
-      const soft = speak(d, NOISE * 2.5, 20000, at)
+      const soft = speak(d, NOISE * 2.5, 15000, at)
       expect(soft.events).not.toContain('end')
+    })
+
+    it('still ends on steady voice-like noise between the end and start levels, after the same bound', () => {
+      const d = createTurnDetector({ endSilenceMs: 1500 })
+      let at = feed(d, NOISE, 1000, 0).at
+      at = speak(d, 0.2, 1000, at).at
+      const held = speak(d, NOISE * 2.5, VOICED_RESEAT_MS - 2000, at)
+      expect(held.events).not.toContain('end')
+      expect(speak(d, NOISE * 2.5, 6000, held.at).events).toContain('end')
     })
 
     it('still ends on steady voice-like noise, after a bound longer than any sentence', () => {
